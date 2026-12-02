@@ -168,6 +168,7 @@ def gallery_payload(gallery: CoupleGallery) -> dict:
         "gallery_url": _gallery_url(gallery),
         "qr_url": f"{be}/api/gallery/{gallery.slug}/qr.png",
         "has_passcode": gallery.has_passcode,
+        "cover_media_id": gallery.cover_media_id,
         "media_count": _gallery_media_count(gallery),
         "created_at": gallery.created_at.isoformat() if gallery.created_at else None,
     }
@@ -454,6 +455,35 @@ def set_gallery_passcode(gallery_id):
     return jsonify({"has_passcode": True, "gallery_url": _gallery_url(gallery)})
 
 
+@app.put("/api/admin/galleries/<int:gallery_id>/cover")
+@admin_required
+def set_gallery_cover(gallery_id):
+    """Pick the display picture for the WhatsApp link preview (2026-12-02).
+
+    Send {"media_id": <photo id>} to use that photo, or {"media_id": null}
+    to go back to the first photo uploaded. Only photos from this gallery.
+    """
+    gallery = _own_gallery_or_404(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    media_id = data.get("media_id")
+    if media_id is None:
+        gallery.cover_media_id = None
+        db.session.commit()
+        return jsonify({"cover_media_id": None, "cover_url": _gallery_cover_url(gallery)})
+    try:
+        media_id = int(media_id)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid photo."}), 400
+    item = GalleryMedia.query.get(media_id)
+    if item is None or item.gallery_id != gallery.id:
+        return jsonify({"error": "That photo is not in this gallery."}), 400
+    gallery.cover_media_id = item.id
+    db.session.commit()
+    return jsonify({"cover_media_id": item.id, "cover_url": _gallery_cover_url(gallery)})
+
+
 @app.post("/api/admin/galleries/<int:gallery_id>/media")
 @admin_required
 def upload_gallery_media(gallery_id):
@@ -545,6 +575,7 @@ def list_gallery_media(gallery_id):
         "media": [gallery_media_payload(p) for p in items],
         "gallery_url": _gallery_url(gallery),
         "has_passcode": gallery.has_passcode,
+        "cover_media_id": gallery.cover_media_id,
     })
 
 
@@ -554,6 +585,8 @@ def delete_gallery_media(media_id):
     item = GalleryMedia.query.get_or_404(media_id)
     if item.gallery.admin_id != request.current_user.id:
         return jsonify({"error": "Not your gallery."}), 403
+    if item.gallery.cover_media_id == item.id:
+        item.gallery.cover_media_id = None
     _delete_gallery_media_files(item)
     db.session.delete(item)
     db.session.commit()
@@ -638,16 +671,25 @@ def update_user(user_id):
 
 
 def _gallery_cover_url(gallery):
-    """Display URL of the gallery's cover photo: the first photo uploaded.
+    """Display URL of the gallery's cover photo.
 
-    The cover is the watermarked display copy, so it is safe to expose in
-    a link preview. Returns None when the gallery has no media yet.
+    The admin-picked display picture wins; otherwise the first photo
+    uploaded. The cover is the watermarked display copy, so it is safe
+    to expose in a link preview. Returns None when the gallery has no
+    media yet.
     """
-    cover = (
-        gallery.media.filter_by(media_type="photo")
-        .order_by(GalleryMedia.created_at.asc()).first()
-        or gallery.media.order_by(GalleryMedia.created_at.asc()).first()
-    )
+    cover = None
+    cover_id = getattr(gallery, "cover_media_id", None)
+    if cover_id:
+        cover = GalleryMedia.query.get(cover_id)
+        if cover is not None and cover.gallery_id != gallery.id:
+            cover = None
+    if cover is None:
+        cover = (
+            gallery.media.filter_by(media_type="photo")
+            .order_by(GalleryMedia.created_at.asc()).first()
+            or gallery.media.order_by(GalleryMedia.created_at.asc()).first()
+        )
     if not cover:
         return None
     try:
@@ -747,6 +789,9 @@ with app.app_context():
             # Gallery folders (2026-11-11): optional per-item folder
             # ('Haldi', 'Wedding', ...) chosen at upload time.
             "ALTER TABLE gallery_media ADD COLUMN folder VARCHAR(80)",
+            # Display picture for the WhatsApp link preview (2026-12-02):
+            # admin-picked cover photo id. NULL = first photo uploaded.
+            "ALTER TABLE couple_galleries ADD COLUMN cover_media_id INTEGER",
         ):
             try:
                 db.session.execute(_sa_text(_ddl))

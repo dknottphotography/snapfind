@@ -12,6 +12,7 @@ import {
   createGallery,
   deleteGallery,
   setGalleryPasscode,
+  setGalleryCover,
   listGalleryMedia,
   deleteGalleryMedia,
   galleryQrUrl,
@@ -198,6 +199,10 @@ export default function AdminPage() {
   // PIN (it only reports has_passcode), so this is the only copy the
   // WhatsApp message can include. Cleared when another gallery is picked.
   const [savedPin, setSavedPin] = useState("");
+  // WhatsApp display picture: the admin-picked cover photo for the link
+  // preview (NULL = first photo uploaded).
+  const [coverSaving, setCoverSaving] = useState(false);
+  const [coverNote, setCoverNote] = useState("");
   const [galleryCopied, setGalleryCopied] = useState(false);
   const [galleryFolder, setGalleryFolder] = useState("General");
   const [galleryFolderCustom, setGalleryFolderCustom] = useState("");
@@ -307,6 +312,7 @@ export default function AdminPage() {
                 media_count: data.media?.length ?? g.media_count,
                 has_passcode: data.has_passcode ?? g.has_passcode,
                 gallery_url: data.gallery_url ?? g.gallery_url,
+                cover_media_id: data.cover_media_id ?? g.cover_media_id,
               }
             : g
         )
@@ -327,6 +333,7 @@ export default function AdminPage() {
   useEffect(() => {
     setSavedPin("");
     setPasscodeNote("");
+    setCoverNote("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGalleryId]);
 
@@ -417,6 +424,38 @@ export default function AdminPage() {
     return lines.join("\n");
   };
 
+  const handleSetCover = async (mediaId) => {
+    if (!selectedGalleryId || coverSaving) return;
+    setCoverSaving(true);
+    setCoverNote("");
+    setError("");
+    try {
+      const data = await setGalleryCover(selectedGalleryId, mediaId);
+      setGalleries((prev) =>
+        prev.map((g) =>
+          g.id === selectedGalleryId
+            ? { ...g, cover_media_id: data.cover_media_id }
+            : g
+        )
+      );
+      setCoverNote(
+        data.cover_media_id
+          ? "Display picture updated — this photo will show in the WhatsApp preview."
+          : "Display picture reset — the first photo is used again."
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCoverSaving(false);
+    }
+  };
+
+  // Current display picture for the WhatsApp preview: the admin-picked
+  // photo, else the first photo uploaded (media list is newest-first).
+  const dpMedia =
+    galleryMedia.find((m) => m.id === selectedGallery?.cover_media_id) ||
+    (galleryMedia.length > 0 ? galleryMedia[galleryMedia.length - 1] : null);
+
   const copyGalleryLink = async (url) => {
     try {
       await navigator.clipboard.writeText(url);
@@ -490,10 +529,16 @@ export default function AdminPage() {
     try {
       await deleteGalleryMedia(item.id);
       setGalleryMedia((prev) => prev.filter((m) => m.id !== item.id));
+      setCoverNote("");
       setGalleries((prev) =>
         prev.map((g) =>
           g.id === selectedGalleryId
-            ? { ...g, media_count: Math.max(0, (g.media_count || 1) - 1) }
+            ? {
+                ...g,
+                media_count: Math.max(0, (g.media_count || 1) - 1),
+                cover_media_id:
+                  item.id === g.cover_media_id ? null : g.cover_media_id,
+              }
             : g
         )
       );
@@ -824,6 +869,49 @@ export default function AdminPage() {
                           </p>
                         )}
                       </form>
+
+                      {/* WhatsApp display picture */}
+                      <div className="mt-6 border-t border-[rgba(255,255,255,0.1)] pt-5">
+                        <p className="text-[13px] font-medium" style={{ color: MUTED }}>
+                          WhatsApp display picture
+                        </p>
+                        {dpMedia ? (
+                          <div className="mt-2.5 flex items-center gap-3">
+                            <img
+                              src={dpMedia.display_url || dpMedia.url}
+                              alt="Display picture for the WhatsApp preview"
+                              className="h-16 w-16 shrink-0 rounded-lg object-cover ring-1 ring-[rgba(255,255,255,0.15)]"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-sm" style={{ color: PAPER }}>
+                                {selectedGallery.cover_media_id
+                                  ? "This photo shows in the WhatsApp link preview."
+                                  : "First photo uploaded — it shows in the WhatsApp link preview."}
+                              </p>
+                              <p className="mt-0.5 truncate text-[13px]" style={{ color: MUTED }}>
+                                {dpMedia.filename}
+                              </p>
+                              {selectedGallery.cover_media_id && (
+                                <button
+                                  onClick={() => handleSetCover(null)}
+                                  disabled={coverSaving}
+                                  className="mt-1 text-[13px] font-medium underline-offset-2 hover:underline disabled:opacity-50"
+                                  style={{ color: TEAL_BRIGHT }}
+                                >
+                                  Reset to first photo
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-[13px]" style={{ color: MUTED }}>
+                            Upload a photo first — the first one becomes the preview picture.
+                          </p>
+                        )}
+                        {coverNote && (
+                          <p className="mt-2 text-[13px]" style={{ color: TEAL_BRIGHT }}>{coverNote}</p>
+                        )}
+                      </div>
                     </div>
 
                     {/* QR stub */}
@@ -1022,6 +1110,23 @@ export default function AdminPage() {
                             >
                               Delete
                             </button>
+                            {m.id === selectedGallery.cover_media_id ? (
+                              <span
+                                className="absolute bottom-2 right-2 rounded-md px-2 py-1 text-xs font-semibold"
+                                style={{ backgroundColor: TEAL, color: "#ffffff" }}
+                              >
+                                DP ✓
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handleSetCover(m.id)}
+                                disabled={coverSaving}
+                                className="absolute bottom-2 right-2 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white opacity-0 transition hover:bg-black/90 group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100 disabled:opacity-50"
+                                title="Use this photo in the WhatsApp link preview"
+                              >
+                                Set as DP
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>

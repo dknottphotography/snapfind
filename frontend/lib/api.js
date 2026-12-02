@@ -169,6 +169,12 @@ export const setGalleryPasscode = (galleryId, passcode) =>
     body: { passcode },
   });
 
+export const setGalleryCover = (galleryId, mediaId) =>
+  api(`/api/admin/galleries/${galleryId}/cover`, {
+    method: "PUT",
+    body: { media_id: mediaId },
+  });
+
 export const listGalleryMedia = (galleryId) =>
   api(`/api/admin/galleries/${galleryId}/media`);
 

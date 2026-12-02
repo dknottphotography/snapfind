@@ -57,6 +57,11 @@ class CoupleGallery(db.Model):
     # NULL = no passcode set yet; the gallery stays locked until one is set.
     passcode_hash = db.Column(db.String(255), nullable=True)
 
+    # Display picture for the WhatsApp link preview (2026-12-02): the
+    # admin-picked cover photo id. Plain integer, no FK — a deleted photo
+    # just falls back to the first photo uploaded. NULL = first photo.
+    cover_media_id = db.Column(db.Integer, nullable=True)
+
     media = db.relationship(
         "GalleryMedia", backref="gallery", cascade="all, delete-orphan", lazy="dynamic"
     )
