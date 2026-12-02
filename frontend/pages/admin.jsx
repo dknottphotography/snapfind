@@ -329,9 +329,30 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, selectedGalleryId]);
 
-  // A PIN saved for one gallery must never leak into another gallery's message.
+  // Remember each gallery's PIN on this browser, so the WhatsApp message
+  // includes it every time — not just in the visit where it was set. The
+  // backend never sends the PIN back (it only stores a hash), so the
+  // browser is the only place it can live. A PIN saved for one gallery
+  // must never leak into another gallery's message.
+  const pinStorageKey = (galleryId) => `snapfind:pin:${galleryId}`;
+  const readStoredPin = (galleryId) => {
+    try {
+      return window.localStorage.getItem(pinStorageKey(galleryId)) || "";
+    } catch {
+      return "";
+    }
+  };
+  const storePin = (galleryId, pin) => {
+    try {
+      if (pin) window.localStorage.setItem(pinStorageKey(galleryId), pin);
+      else window.localStorage.removeItem(pinStorageKey(galleryId));
+    } catch {
+      // Private mode etc. — the message just won't carry the PIN.
+    }
+  };
+
   useEffect(() => {
-    setSavedPin("");
+    setSavedPin(selectedGalleryId ? readStoredPin(selectedGalleryId) : "");
     setPasscodeNote("");
     setCoverNote("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -368,6 +389,7 @@ export default function AdminPage() {
     setError("");
     try {
       await deleteGallery(selectedGallery.id);
+      storePin(selectedGallery.id, "");
       const rest = galleries.filter((g) => g.id !== selectedGallery.id);
       setGalleries(rest);
       setSelectedGalleryId(rest.length > 0 ? rest[0].id : null);
@@ -397,13 +419,15 @@ export default function AdminPage() {
             : g
         )
       );
-      // Keep the just-saved PIN for the WhatsApp message; the backend
-      // never sends it back, so this is the only place it exists.
+      // Keep the just-saved PIN for the WhatsApp message and remember it
+      // on this browser; the backend never sends it back, so this is the
+      // only place it exists.
       setSavedPin(data.has_passcode ? pin : "");
+      storePin(selectedGalleryId, data.has_passcode ? pin : "");
       setPasscodeInput("");
       setPasscodeNote(
         data.has_passcode
-          ? "PIN saved — it's now included in the WhatsApp message."
+          ? "PIN saved — it's remembered on this browser and included in the WhatsApp message."
           : "PIN removed — the gallery stays locked until a new one is set."
       );
     } catch (err) {
@@ -413,8 +437,8 @@ export default function AdminPage() {
     }
   };
 
-  // WhatsApp share message: gallery link + the PIN saved in this visit
-  // (if any) + DKNOTT's Instagram and YouTube.
+  // WhatsApp share message: gallery link + the PIN remembered for this
+  // gallery on this browser (if any) + DKNOTT's Instagram and YouTube.
   const whatsappShareText = (gallery) => {
     const lines = [
       `Hi! Your private photo gallery is ready: ${gallery.gallery_url}`,
