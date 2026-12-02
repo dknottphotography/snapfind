@@ -34,6 +34,11 @@ const GREEN = "#30a46c";
 const PAPER = "#F5F2EC";
 const MUTED = "#A8A29A";
 
+// DKNOTT social links shared in the WhatsApp gallery message.
+const INSTAGRAM_URL =
+  "https://www.instagram.com/dknottphotography?knvt=MTkyaGh2aXlic3hu";
+const YOUTUBE_URL = "https://m.youtube.com/@dknottphotography";
+
 // Shared dark styling (Tailwind arbitrary rgba values — never
 // text-white / bg-white-* / border-white-*).
 const fieldCls =
@@ -189,6 +194,10 @@ export default function AdminPage() {
   const [passcodeInput, setPasscodeInput] = useState("");
   const [passcodeSaving, setPasscodeSaving] = useState(false);
   const [passcodeNote, setPasscodeNote] = useState("");
+  // PIN most recently saved in this visit. The backend never returns a
+  // PIN (it only reports has_passcode), so this is the only copy the
+  // WhatsApp message can include. Cleared when another gallery is picked.
+  const [savedPin, setSavedPin] = useState("");
   const [galleryCopied, setGalleryCopied] = useState(false);
   const [galleryFolder, setGalleryFolder] = useState("General");
   const [galleryFolderCustom, setGalleryFolderCustom] = useState("");
@@ -314,6 +323,13 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, selectedGalleryId]);
 
+  // A PIN saved for one gallery must never leak into another gallery's message.
+  useEffect(() => {
+    setSavedPin("");
+    setPasscodeNote("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGalleryId]);
+
   const handleCreateGallery = async (e) => {
     e.preventDefault();
     if (!newGalleryName.trim() || galleryCreating) return;
@@ -357,7 +373,8 @@ export default function AdminPage() {
   const handleSavePasscode = async (e) => {
     e.preventDefault();
     if (!selectedGalleryId) return;
-    if (!/^\d{4}$/.test(passcodeInput.trim())) {
+    const pin = passcodeInput.trim();
+    if (!/^\d{4}$/.test(pin)) {
       setError("The PIN must be exactly 4 digits.");
       return;
     }
@@ -365,7 +382,7 @@ export default function AdminPage() {
     setPasscodeNote("");
     setError("");
     try {
-      const data = await setGalleryPasscode(selectedGalleryId, passcodeInput.trim());
+      const data = await setGalleryPasscode(selectedGalleryId, pin);
       setGalleries((prev) =>
         prev.map((g) =>
           g.id === selectedGalleryId
@@ -373,10 +390,13 @@ export default function AdminPage() {
             : g
         )
       );
+      // Keep the just-saved PIN for the WhatsApp message; the backend
+      // never sends it back, so this is the only place it exists.
+      setSavedPin(data.has_passcode ? pin : "");
       setPasscodeInput("");
       setPasscodeNote(
         data.has_passcode
-          ? "PIN saved — send it to the couple in a separate message from the link."
+          ? "PIN saved — it's now included in the WhatsApp message."
           : "PIN removed — the gallery stays locked until a new one is set."
       );
     } catch (err) {
@@ -384,6 +404,17 @@ export default function AdminPage() {
     } finally {
       setPasscodeSaving(false);
     }
+  };
+
+  // WhatsApp share message: gallery link + the PIN saved in this visit
+  // (if any) + DKNOTT's Instagram and YouTube.
+  const whatsappShareText = (gallery) => {
+    const lines = [
+      `Hi! Your private photo gallery is ready: ${gallery.gallery_url}`,
+    ];
+    if (savedPin) lines.push("", `Gallery PIN: ${savedPin}`);
+    lines.push("", `Instagram: ${INSTAGRAM_URL}`, `YouTube: ${YOUTUBE_URL}`);
+    return lines.join("\n");
   };
 
   const copyGalleryLink = async (url) => {
@@ -726,7 +757,7 @@ export default function AdminPage() {
                           </div>
                           <div className="mt-4 flex flex-wrap gap-2.5">
                             <a
-                              href={`https://wa.me/?text=${encodeURIComponent(`Hi! Your private photo gallery is ready: ${selectedGallery.gallery_url}`)}`}
+                              href={`https://wa.me/?text=${encodeURIComponent(whatsappShareText(selectedGallery))}`}
                               target="_blank"
                               rel="noreferrer"
                               className={`${btnTealCls} px-4 py-2.5`}
@@ -786,7 +817,9 @@ export default function AdminPage() {
                         ) : (
                           <p className="mt-2 text-[13px]" style={{ color: MUTED }}>
                             {selectedGallery.has_passcode
-                              ? "Current PIN: ••••. Send it in a different message from the link."
+                              ? savedPin
+                                ? "PIN is set — it's included in the WhatsApp message above."
+                                : "PIN is set — type it again above and save to include it in the WhatsApp message."
                               : "No PIN yet — the gallery stays locked until you set one."}
                           </p>
                         )}
