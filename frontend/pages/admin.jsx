@@ -13,6 +13,7 @@ import {
   deleteGallery,
   setGalleryPasscode,
   setGalleryCover,
+  renameGallery,
   listGalleryMedia,
   deleteGalleryMedia,
   galleryQrUrl,
@@ -203,6 +204,11 @@ export default function AdminPage() {
   // preview (NULL = first photo uploaded).
   const [coverSaving, setCoverSaving] = useState(false);
   const [coverNote, setCoverNote] = useState("");
+  // Rename: inline editor for the couple's name on the ticket card.
+  const [renameEditing, setRenameEditing] = useState(false);
+  const [renameInput, setRenameInput] = useState("");
+  const [renameSaving, setRenameSaving] = useState(false);
+  const [renameNote, setRenameNote] = useState("");
   const [galleryCopied, setGalleryCopied] = useState(false);
   const [galleryFolder, setGalleryFolder] = useState("General");
   const [galleryFolderCustom, setGalleryFolderCustom] = useState("");
@@ -355,6 +361,8 @@ export default function AdminPage() {
     setSavedPin(selectedGalleryId ? readStoredPin(selectedGalleryId) : "");
     setPasscodeNote("");
     setCoverNote("");
+    setRenameEditing(false);
+    setRenameNote("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGalleryId]);
 
@@ -471,6 +479,35 @@ export default function AdminPage() {
       setError(err.message);
     } finally {
       setCoverSaving(false);
+    }
+  };
+
+  // Rename the couple: only the display name changes — the slug (and
+  // therefore the share link and QR code) stays the same.
+  const handleRenameGallery = async (e) => {
+    e.preventDefault();
+    if (!selectedGalleryId || renameSaving) return;
+    const name = renameInput.trim();
+    if (!name) {
+      setError("Please enter the couple's name.");
+      return;
+    }
+    setRenameSaving(true);
+    setRenameNote("");
+    setError("");
+    try {
+      const data = await renameGallery(selectedGalleryId, name);
+      setGalleries((prev) =>
+        prev.map((g) =>
+          g.id === selectedGalleryId ? { ...g, name: data.gallery.name } : g
+        )
+      );
+      setRenameEditing(false);
+      setRenameNote("Renamed — the share link and QR stay the same.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRenameSaving(false);
     }
   };
 
@@ -781,11 +818,60 @@ export default function AdminPage() {
                     style={panelStyle}
                   >
                     <div className="min-w-0 flex-1 p-6 sm:p-7">
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                        <h2 style={serif} className="text-[28px] font-normal leading-tight">
-                          {selectedGallery.name}
-                        </h2>
-                      </div>
+                      {renameEditing ? (
+                        <form onSubmit={handleRenameGallery} className="flex flex-wrap items-center gap-2">
+                          <input
+                            value={renameInput}
+                            onChange={(e) => setRenameInput(e.target.value)}
+                            placeholder="Couple's name"
+                            maxLength={120}
+                            autoFocus
+                            className="min-w-0 flex-1 rounded-lg border border-[rgba(255,255,255,0.15)] bg-[rgba(255,255,255,0.04)] px-3 py-2 text-[17px]"
+                            style={{ color: PAPER }}
+                          />
+                          <button
+                            type="submit"
+                            disabled={renameSaving || !renameInput.trim()}
+                            className={`${btnTealCls} px-4 py-2`}
+                            style={{ backgroundColor: TEAL, color: "#ffffff" }}
+                          >
+                            {renameSaving ? "Saving…" : "Save"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenameEditing(false);
+                              setRenameNote("");
+                            }}
+                            className={`${btnOutlineCls} px-4 py-2`}
+                            style={{ color: PAPER }}
+                          >
+                            Cancel
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                          <h2 style={serif} className="text-[28px] font-normal leading-tight">
+                            {selectedGallery.name}
+                          </h2>
+                          <button
+                            onClick={() => {
+                              setRenameInput(selectedGallery.name);
+                              setRenameEditing(true);
+                            }}
+                            className={`${btnOutlineCls} px-3 py-1.5 text-[13px]`}
+                            style={{ color: PAPER }}
+                            aria-label="Rename this couple's gallery"
+                          >
+                            Rename
+                          </button>
+                        </div>
+                      )}
+                      {renameNote && (
+                        <p className="mt-2 text-[13px]" style={{ color: "#4ade80" }}>
+                          {renameNote}
+                        </p>
+                      )}
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                         {selectedGallery.has_passcode ? (
                           <span

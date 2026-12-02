@@ -175,6 +175,12 @@ export const setGalleryCover = (galleryId, mediaId) =>
     body: { media_id: mediaId },
   });
 
+export const renameGallery = (galleryId, name) =>
+  api(`/api/admin/galleries/${galleryId}/rename`, {
+    method: "PUT",
+    body: { name },
+  });
+
 export const listGalleryMedia = (galleryId) =>
   api(`/api/admin/galleries/${galleryId}/media`);
 

@@ -484,6 +484,28 @@ def set_gallery_cover(gallery_id):
     return jsonify({"cover_media_id": item.id, "cover_url": _gallery_cover_url(gallery)})
 
 
+@app.put("/api/admin/galleries/<int:gallery_id>/rename")
+@admin_required
+def rename_gallery(gallery_id):
+    """Rename a couple's gallery (2026-12-02).
+
+    Send {"name": "<new couple name>"}. Only the display name changes —
+    the slug stays the same, so the share link and QR code keep working.
+    """
+    gallery = _own_gallery_or_404(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "Please enter the couple's name."}), 400
+    if len(name) > 120:
+        return jsonify({"error": "That name is too long."}), 400
+    gallery.name = name
+    db.session.commit()
+    return jsonify({"gallery": gallery_payload(gallery)})
+
+
 @app.post("/api/admin/galleries/<int:gallery_id>/media")
 @admin_required
 def upload_gallery_media(gallery_id):
