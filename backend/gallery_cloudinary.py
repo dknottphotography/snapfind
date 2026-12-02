@@ -109,15 +109,26 @@ WATERMARK_LOGOS = {
 # Mean luminance (0-255) of the bottom-left corner at/above which the
 # black logo reads better than the white one.
 WATERMARK_BRIGHT_THRESHOLD = 150
+# Logo width as a percent of the photo width. The admin can resize the
+# logo per photo (or for a whole gallery) between MIN and MAX; NULL in
+# the database means the standard size.
+WATERMARK_SIZE_DEFAULT = 9
+WATERMARK_SIZE_MIN = 5
+WATERMARK_SIZE_MAX = 25
 
 
-def _watermark_steps(variant: str) -> list:
+def _watermark_steps(variant: str, size=None) -> list:
     """Overlay transformation steps for one watermark variant (or none)."""
     logo = WATERMARK_LOGOS.get(variant or "")
     if not logo:
         return []
+    try:
+        pct = float(size) if size is not None else WATERMARK_SIZE_DEFAULT
+    except (TypeError, ValueError):
+        pct = WATERMARK_SIZE_DEFAULT
+    pct = max(WATERMARK_SIZE_MIN, min(WATERMARK_SIZE_MAX, pct))
     return [
-        {"overlay": logo, "width": 0.09, "flags": "relative", "opacity": 85},
+        {"overlay": logo, "width": pct / 100, "flags": "relative", "opacity": 85},
         {"flags": "layer_apply", "gravity": "south_west", "x": 18, "y": 18},
     ]
 
@@ -170,7 +181,8 @@ def variant_for_public_id(public_id: str) -> str:
     return variant
 
 
-def display_url(public_id: str, media_type: str, variant: str = None) -> str:
+def display_url(public_id: str, media_type: str, variant: str = None,
+                size=None) -> str:
     """Grid-friendly URL: a resized image, or the video's first-frame poster."""
     if media_type == "video":
         url, _ = cloudinary.utils.cloudinary_url(
@@ -178,16 +190,16 @@ def display_url(public_id: str, media_type: str, variant: str = None) -> str:
         )
         return url
     steps = [{"width": 900, "height": 900, "crop": "limit"}]
-    steps += _watermark_steps(variant)
+    steps += _watermark_steps(variant, size)
     url, _ = cloudinary.utils.cloudinary_url(
         public_id, resource_type="image", secure=True, transformation=steps,
     )
     return url
 
 
-def full_url(public_id: str, variant: str = None) -> str:
+def full_url(public_id: str, variant: str = None, size=None) -> str:
     """Full-size image URL (lightbox / original view), watermarked."""
-    steps = _watermark_steps(variant)
+    steps = _watermark_steps(variant, size)
     kwargs = {"resource_type": "image", "secure": True}
     if steps:
         kwargs["transformation"] = steps
@@ -195,7 +207,8 @@ def full_url(public_id: str, variant: str = None) -> str:
     return url
 
 
-def download_url(public_id: str, media_type: str, variant: str = None) -> str:
+def download_url(public_id: str, media_type: str, variant: str = None,
+                 size=None) -> str:
     """URL that forces a download (fl_attachment) instead of opening inline."""
     kwargs = {
         "resource_type": "video" if media_type == "video" else "image",
@@ -203,7 +216,7 @@ def download_url(public_id: str, media_type: str, variant: str = None) -> str:
         "secure": True,
     }
     if media_type != "video":
-        steps = _watermark_steps(variant)
+        steps = _watermark_steps(variant, size)
         if steps:
             kwargs["transformation"] = steps
     url, _ = cloudinary.utils.cloudinary_url(public_id, **kwargs)

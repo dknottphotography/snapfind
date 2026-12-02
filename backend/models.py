@@ -99,6 +99,9 @@ class GalleryMedia(db.Model):
     # Watermark colour for photos ('white' | 'black' | NULL = not yet
     # computed). Videos are not watermarked.
     wm_variant = db.Column(db.String(10), nullable=True)
+    # Watermark size for photos: logo width as a percent of the photo
+    # width (NULL = the standard 9%). Videos are not watermarked.
+    wm_size = db.Column(db.Float, nullable=True)
     # Optional folder inside the gallery ('Haldi', 'Wedding', ...), chosen
     # at upload time. ''/NULL = no folder (shown as "General").
     folder = db.Column(db.String(80), nullable=True, default="")

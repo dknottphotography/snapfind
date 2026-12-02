@@ -204,12 +204,13 @@ def gallery_media_payload(item: GalleryMedia) -> dict:
             # Photos are delivered watermarked (DKNOTT logo, bottom-left);
             # the clean original URL is never exposed.
             variant = _ensure_wm_variant(item)
-            url = gallery_cloudinary.full_url(item.cloudinary_public_id, variant)
+            size = getattr(item, "wm_size", None)
+            url = gallery_cloudinary.full_url(item.cloudinary_public_id, variant, size)
             display_url = gallery_cloudinary.display_url(
-                item.cloudinary_public_id, media_type, variant
+                item.cloudinary_public_id, media_type, variant, size
             )
             download_url = gallery_cloudinary.download_url(
-                item.cloudinary_public_id, media_type, variant
+                item.cloudinary_public_id, media_type, variant, size
             )
         else:
             display_url = gallery_cloudinary.display_url(
@@ -228,6 +229,7 @@ def gallery_media_payload(item: GalleryMedia) -> dict:
         "display_url": display_url,
         "download_url": download_url,
         "media_type": item.media_type or "photo",
+        "wm_size": getattr(item, "wm_size", None),
         "folder": item.folder or "",
         "created_at": item.created_at.isoformat() if item.created_at else None,
     }
@@ -615,6 +617,77 @@ def delete_gallery_media(media_id):
     return jsonify({"ok": True})
 
 
+def _parse_wm_size(data):
+    """Validate a watermark size from the request body (2026-12-02).
+
+    Returns the size as a float percent (5-25), None to reset to the
+    standard size, or raises ValueError with a user-facing message.
+    """
+    size = data.get("size")
+    if size is None:
+        return None
+    try:
+        size = float(size)
+    except (TypeError, ValueError):
+        raise ValueError("Logo size must be a number.")
+    if size < gallery_cloudinary.WATERMARK_SIZE_MIN or size > gallery_cloudinary.WATERMARK_SIZE_MAX:
+        raise ValueError(
+            "Logo size must be between "
+            f"{gallery_cloudinary.WATERMARK_SIZE_MIN} and "
+            f"{gallery_cloudinary.WATERMARK_SIZE_MAX}."
+        )
+    return size
+
+
+@app.put("/api/admin/gallery-media/<int:media_id>/watermark")
+@admin_required
+def set_media_watermark(media_id):
+    """Resize the logo on one photo (2026-12-02).
+
+    Send {"size": <percent 5-25>} or {"size": null} to go back to the
+    standard 9%. Only photos — videos carry no watermark.
+    """
+    item = GalleryMedia.query.get_or_404(media_id)
+    if item.gallery.admin_id != request.current_user.id:
+        return jsonify({"error": "Not your gallery."}), 403
+    if (item.media_type or "photo") != "photo":
+        return jsonify({"error": "Only photos carry the logo."}), 400
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        size = _parse_wm_size(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    item.wm_size = size
+    db.session.commit()
+    return jsonify({"media": gallery_media_payload(item)})
+
+
+@app.put("/api/admin/galleries/<int:gallery_id>/watermark")
+@admin_required
+def set_gallery_watermark(gallery_id):
+    """Resize the logo on every photo in a gallery (2026-12-02).
+
+    Send {"size": <percent 5-25>} or {"size": null} to reset all photos
+    to the standard 9%.
+    """
+    gallery = _own_gallery_or_404(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        size = _parse_wm_size(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    items = gallery.media.filter_by(media_type="photo").all()
+    for item in items:
+        item.wm_size = size
+    db.session.commit()
+    return jsonify({
+        "media": [gallery_media_payload(p) for p in items],
+        "updated": len(items),
+    })
+
+
 def _delete_gallery_media_files(item: GalleryMedia) -> None:
     # Destroy the remote asset (best effort — destroy needs an API secret,
     # which unsigned-preset setups don't have, so a deleted gallery item
@@ -814,6 +887,9 @@ with app.app_context():
             # Display picture for the WhatsApp link preview (2026-12-02):
             # admin-picked cover photo id. NULL = first photo uploaded.
             "ALTER TABLE couple_galleries ADD COLUMN cover_media_id INTEGER",
+            # Watermark size (2026-12-02): per-photo logo width as a
+            # percent of the photo width. NULL = the standard 9%.
+            "ALTER TABLE gallery_media ADD COLUMN wm_size FLOAT",
         ):
             try:
                 db.session.execute(_sa_text(_ddl))

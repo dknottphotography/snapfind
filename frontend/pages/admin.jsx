@@ -14,6 +14,8 @@ import {
   setGalleryPasscode,
   setGalleryCover,
   renameGallery,
+  setMediaWatermark,
+  setGalleryWatermark,
   listGalleryMedia,
   deleteGalleryMedia,
   galleryQrUrl,
@@ -209,6 +211,13 @@ export default function AdminPage() {
   const [renameInput, setRenameInput] = useState("");
   const [renameSaving, setRenameSaving] = useState(false);
   const [renameNote, setRenameNote] = useState("");
+  // Logo size: resize the DKNOTT watermark on one photo or a whole
+  // gallery (slider = logo width as % of the photo width, 5-25;
+  // standard is 9%). Videos carry no watermark.
+  const [wmEditingId, setWmEditingId] = useState(null);
+  const [wmSize, setWmSize] = useState(9);
+  const [wmSaving, setWmSaving] = useState(false);
+  const [wmNote, setWmNote] = useState("");
   const [galleryCopied, setGalleryCopied] = useState(false);
   const [galleryFolder, setGalleryFolder] = useState("General");
   const [galleryFolderCustom, setGalleryFolderCustom] = useState("");
@@ -363,6 +372,8 @@ export default function AdminPage() {
     setCoverNote("");
     setRenameEditing(false);
     setRenameNote("");
+    setWmEditingId(null);
+    setWmNote("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGalleryId]);
 
@@ -508,6 +519,63 @@ export default function AdminPage() {
       setError(err.message);
     } finally {
       setRenameSaving(false);
+    }
+  };
+
+  // Logo size editor: open it for one photo, then apply the slider
+  // value to that photo alone or to every photo in the gallery.
+  const openWatermarkEditor = (m) => {
+    setWmEditingId(m.id);
+    setWmSize(m.wm_size || 9);
+    setWmNote("");
+    setError("");
+  };
+
+  const handleApplyWatermark = async (scope) => {
+    if (!selectedGalleryId || !wmEditingId || wmSaving) return;
+    setWmSaving(true);
+    setWmNote("");
+    setError("");
+    try {
+      const data =
+        scope === "all"
+          ? await setGalleryWatermark(selectedGalleryId, wmSize)
+          : await setMediaWatermark(wmEditingId, wmSize);
+      const updated = scope === "all" ? data.media : [data.media];
+      setGalleryMedia((prev) =>
+        prev.map((p) => {
+          const fresh = updated.find((u) => u.id === p.id);
+          return fresh || p;
+        })
+      );
+      setWmNote(
+        scope === "all"
+          ? `Logo set to ${wmSize}% on ${updated.length} photo${updated.length === 1 ? "" : "s"}.`
+          : `Logo set to ${wmSize}% on this photo.`
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setWmSaving(false);
+    }
+  };
+
+  const handleResetWatermark = async () => {
+    if (!selectedGalleryId || !wmEditingId || wmSaving) return;
+    setWmSaving(true);
+    setWmNote("");
+    setError("");
+    try {
+      const data = await setMediaWatermark(wmEditingId, null);
+      setGalleryMedia((prev) =>
+        prev.map((p) => (p.id === wmEditingId ? data.media : p))
+      );
+      setWmSize(9);
+      setWmNote("Logo reset to the standard size on this photo.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setWmSaving(false);
     }
   };
 
@@ -1237,10 +1305,89 @@ export default function AdminPage() {
                                 Set as DP
                               </button>
                             )}
+                            {m.media_type !== "video" && (
+                              <button
+                                onClick={() => openWatermarkEditor(m)}
+                                className="absolute bottom-2 left-2 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white opacity-0 transition hover:bg-black/90 group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100"
+                                title="Resize the logo on this photo"
+                              >
+                                Logo size
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>
                     )}
+                    {wmEditingId && (() => {
+                      const editing = galleryMedia.find((p) => p.id === wmEditingId);
+                      return (
+                        <div className="mt-4 rounded-xl border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.03)] p-4">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <p className="text-sm font-semibold" style={{ color: PAPER }}>
+                              Logo size{editing ? ` — ${editing.filename}` : ""}
+                            </p>
+                            <p className="text-sm font-bold" style={{ color: TEAL_BRIGHT }}>{wmSize}%</p>
+                          </div>
+                          <p className="mt-1 text-xs" style={{ color: MUTED }}>
+                            Standard is 9%. Drag to resize the DKNOTT logo on the delivered photos.
+                          </p>
+                          <input
+                            type="range"
+                            min={5}
+                            max={25}
+                            step={1}
+                            value={wmSize}
+                            onChange={(e) => setWmSize(Number(e.target.value))}
+                            className="mt-3 w-full"
+                            style={{ accentColor: TEAL }}
+                            aria-label="Logo size percent"
+                          />
+                          <div className="mt-1 flex justify-between text-xs" style={{ color: MUTED }}>
+                            <span>5% — subtle</span>
+                            <span>25% — bold</span>
+                          </div>
+                          <div className="mt-4 flex flex-wrap gap-2.5">
+                            <button
+                              onClick={() => handleApplyWatermark("one")}
+                              disabled={wmSaving}
+                              className={`${btnTealCls} px-4 py-2`}
+                              style={{ backgroundColor: TEAL, color: "#ffffff" }}
+                            >
+                              {wmSaving ? "Saving…" : "Apply to this photo"}
+                            </button>
+                            <button
+                              onClick={() => handleApplyWatermark("all")}
+                              disabled={wmSaving}
+                              className={`${btnOutlineCls} px-4 py-2`}
+                              style={{ color: PAPER }}
+                            >
+                              Apply to all photos
+                            </button>
+                            <button
+                              onClick={handleResetWatermark}
+                              disabled={wmSaving}
+                              className={`${btnOutlineCls} px-4 py-2`}
+                              style={{ color: PAPER }}
+                            >
+                              Reset to standard
+                            </button>
+                            <button
+                              onClick={() => {
+                                setWmEditingId(null);
+                                setWmNote("");
+                              }}
+                              className={`${btnOutlineCls} px-4 py-2`}
+                              style={{ color: PAPER }}
+                            >
+                              Close
+                            </button>
+                          </div>
+                          {wmNote && (
+                            <p className="mt-3 text-[13px]" style={{ color: "#4ade80" }}>{wmNote}</p>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* danger zone */}
