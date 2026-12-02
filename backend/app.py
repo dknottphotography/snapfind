@@ -274,17 +274,7 @@ def gallery_public(slug):
     gallery = CoupleGallery.query.filter_by(slug=slug.strip().lower()).first()
     if not gallery:
         return jsonify({"error": "Gallery not found"}), 404
-    cover = (
-        gallery.media.filter_by(media_type="photo")
-        .order_by(GalleryMedia.created_at.asc()).first()
-        or gallery.media.order_by(GalleryMedia.created_at.asc()).first()
-    )
-    cover_url = None
-    if cover:
-        try:
-            cover_url = gallery_media_payload(cover).get("display_url")
-        except Exception:
-            cover_url = None
+    cover_url = _gallery_cover_url(gallery)
     return jsonify({"gallery": {
         "name": gallery.name,
         "slug": gallery.slug,
@@ -647,6 +637,65 @@ def update_user(user_id):
     return jsonify({"user": d})
 
 
+def _gallery_cover_url(gallery):
+    """Display URL of the gallery's cover photo: the first photo uploaded.
+
+    The cover is the watermarked display copy, so it is safe to expose in
+    a link preview. Returns None when the gallery has no media yet.
+    """
+    cover = (
+        gallery.media.filter_by(media_type="photo")
+        .order_by(GalleryMedia.created_at.asc()).first()
+        or gallery.media.order_by(GalleryMedia.created_at.asc()).first()
+    )
+    if not cover:
+        return None
+    try:
+        return gallery_media_payload(cover).get("display_url")
+    except Exception:
+        return None
+
+
+def _gallery_page_with_og_tags(gallery, cover_url):
+    """Serve couple-gallery.html with Open Graph tags injected.
+
+    WhatsApp and other apps do not run JavaScript, so they never see the
+    couple's name or cover photo that the page loads client-side. These
+    server-side tags make the shared link render a preview card with the
+    couple's cover photo, like other photo sites. The page itself is
+    untouched — the tags are inert metadata.
+    """
+    import html as _html
+
+    page_path = os.path.join(FRONTEND_DIR, "couple-gallery.html")
+    try:
+        with open(page_path, "r", encoding="utf-8") as f:
+            page = f.read()
+    except OSError:
+        return send_from_directory(FRONTEND_DIR, "index.html")
+    name = _html.escape(gallery.name or "Private Gallery", quote=True)
+    url = _html.escape(_gallery_url(gallery), quote=True)
+    image = _html.escape(cover_url, quote=True)
+    desc = (
+        "Your private photo gallery from DKNOTT Photography. "
+        "Open it with the PIN from your photographer."
+    )
+    tags = (
+        f'<meta property="og:title" content="{name} — Private Gallery" />'
+        f'<meta property="og:description" content="{desc}" />'
+        f'<meta property="og:type" content="website" />'
+        f'<meta property="og:url" content="{url}" />'
+        f'<meta property="og:image" content="{image}" />'
+        f'<meta name="twitter:card" content="summary_large_image" />'
+        f'<meta name="twitter:title" content="{name} — Private Gallery" />'
+        f'<meta name="twitter:description" content="{desc}" />'
+        f'<meta name="twitter:image" content="{image}" />'
+    )
+    if "<head>" in page:
+        page = page.replace("<head>", "<head>\n" + tags, 1)
+    return page
+
+
 # ---------------------------------------------------------------- serve built frontend (single-container deploy)
 # When SERVE_FRONTEND=1 and the Next.js static export is present at
 # FRONTEND_DIR, Flask serves the website itself — one container, one port,
@@ -661,6 +710,17 @@ if SERVE_FRONTEND and os.path.isdir(FRONTEND_DIR):
     def serve_frontend(path):
         if path.startswith("api/") or path.startswith("static/"):
             abort(404)
+        # WhatsApp / link-preview crawlers only (real browsers keep the
+        # fast static page — see frontend/vercel.json): serve the gallery
+        # page with Open Graph tags for the couple's cover photo.
+        if path in ("couple-gallery", "couple-gallery.html"):
+            slug = (request.args.get("gallery") or "").strip().lower()
+            if slug:
+                gallery = CoupleGallery.query.filter_by(slug=slug).first()
+                if gallery is not None:
+                    cover_url = _gallery_cover_url(gallery)
+                    if cover_url:
+                        return _gallery_page_with_og_tags(gallery, cover_url)
         if path:
             full = os.path.join(FRONTEND_DIR, path)
             if os.path.isfile(full):

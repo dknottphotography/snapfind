@@ -1,0 +1,1 @@
+{"rewrites":[{"destination":"https://snapfind-backend-7f4h.onrender.com/couple-gallery","has":[{"key":"user-agent","type":"header","value":"(?i)(whatsapp|facebookexternalhit|twitterbot|linkedinbot|slackbot|telegrambot|discordbot)"}],"source":"/couple-gallery"}]}
