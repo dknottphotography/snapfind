@@ -102,7 +102,51 @@ deliberate: a SAM S3 event source would try to own the bucket, and a
 custom resource rewriting the bucket's notification configuration
 would silently replace any other notifications on it.
 
-### 1. Deploy the backend with SAM (AWS CloudShell)
+### 1. Deploy the backend — GitHub Actions (primary route)
+
+`.github/workflows/deploy-backend.yml` runs the backend tests, then
+`sam build` + `sam deploy`, then the bucket CORS / notification /
+lifecycle steps (3–5 below, merged idempotently — unrelated existing
+rules are preserved) and a `/api/health` smoke test. It triggers on
+push to `main` touching `backend/**`, `template.yaml` or the workflow
+itself, and manually via **Actions → Deploy Moments backend → Run
+workflow**. Pull requests run tests only.
+
+Authentication is a scoped IAM user access key stored in GitHub
+Secrets. The AWS Free plan locks IAM OIDC identity providers
+(unlocking them needs the Paid upgrade + advanced features, which
+permanently removes the spend-limit cap), so OIDC is deferred until
+the later Mumbai migration / Paid upgrade — at that point switch the
+workflow to a web-identity deploy role restricted to this repo's
+`main` branch and delete the access key.
+
+One-time setup:
+
+1. **IAM deploy user**: `moments-github-deploy`, with a permissions
+   policy scoped to what SAM/CloudFormation needs for this stack in
+   `ap-southeast-2`: CloudFormation (stack `moments-backend`),
+   Lambda, API Gateway, DynamoDB (the three `moments-*` tables), IAM
+   role creation/pass-role for the Lambda execution roles, S3 (SAM
+   artifact bucket via `--resolve-s3`, plus CORS/notification/
+   lifecycle on `dknott-moments-media`), and CloudWatch Logs.
+2. **GitHub repo settings** (Settings → Secrets and variables →
+   Actions):
+   - Secret `AWS_ACCESS_KEY_ID` — the deploy user's access key ID.
+   - Secret `AWS_SECRET_ACCESS_KEY` — its secret (shown once by AWS;
+     copy it straight into GitHub, never into chat or the repo).
+   - Variable `ADMIN_EMAIL` — the photographer's admin login email.
+   - Secret `ADMIN_PASSWORD` — admin login password (≥ 10 chars).
+   - Secret `JWT_SECRET` — ≥ 32 chars, e.g. `openssl rand -hex 32`.
+3. Push to `main` (or run the workflow manually). The job summary
+   prints `ApiUrl` and `DerivativeFunctionArn` (needed for Vercel,
+   step 6).
+
+Secrets reach SAM through a `samconfig.toml` generated on the runner
+from environment variables with shell-quoted parameter overrides, so
+passwords containing spaces or special characters deploy intact. The
+file exists only on the ephemeral runner and is gitignored.
+
+### 1b. Alternative: deploy the backend with SAM (AWS CloudShell)
 
 Open **CloudShell** in the AWS console (region: Asia Pacific —
 Sydney), then:
@@ -178,7 +222,7 @@ curl https://<api-id>.execute-api.ap-southeast-2.amazonaws.com/api/health
 #  "dynamodb_tables":{"users":"moments-users","galleries":"moments-galleries","media":"moments-media"}}
 ```
 
-### 3. Bucket CORS (one-time — required for browser uploads)
+### 3. Bucket CORS (one-time — required for browser uploads; workflow applies it automatically)
 
 The browser PUTs files straight to S3, so the bucket must allow the
 frontend origin. This **replaces** the bucket's CORS configuration;
@@ -210,7 +254,7 @@ aws s3api get-bucket-cors --bucket dknott-moments-media
 (The stack output `BucketCorsCommand` prints the same command in
 one-line form.)
 
-### 4. Bucket notification → derivative Lambda (one-time)
+### 4. Bucket notification → derivative Lambda (one-time; workflow applies it automatically)
 
 So every uploaded original under `originals/` triggers preview
 building. The stack already created the Lambda permission for S3;
@@ -251,11 +295,15 @@ The `originals/` prefix matters: derivatives are written under
 ### 5. Bucket lifecycle (one-time, cost control)
 
 Originals are the archive copy (couples only download watermarked
-copies), so move them to Glacier Instant Retrieval after 30 days;
-previews stay on Standard for fast delivery. Also abort abandoned
-multipart uploads and expire noncurrent versions (versioning is on,
-so deletes otherwise keep paying for old versions forever). ⚠️ This
-replaces the bucket's lifecycle configuration — check
+copies), so move them — and the watermarked full-size copies under
+`previews/` (tagged `moments-tier=full`) — to Glacier Instant
+Retrieval after 30 days; preview/poster copies stay on Standard for
+fast delivery. Also abort abandoned multipart uploads and expire
+noncurrent versions (versioning is on, so deletes otherwise keep
+paying for old versions forever). The GitHub Actions workflow applies
+this automatically (merging with any unrelated rules); the manual
+equivalent is below. ⚠️ `put-bucket-lifecycle-configuration`
+replaces the bucket's whole lifecycle configuration — check
 `aws s3api get-bucket-lifecycle-configuration --bucket
 dknott-moments-media` first and merge if rules already exist.
 
@@ -266,9 +314,17 @@ cat > lifecycle.json <<'EOF'
     {
       "ID": "originals-to-glacier-ir",
       "Status": "Enabled",
+      "Filter": { "Prefix": "originals/" },
+      "Transitions": [
+        { "Days": 30, "StorageClass": "GLACIER_IR" }
+      ]
+    },
+    {
+      "ID": "full-copies-to-glacier-ir",
+      "Status": "Enabled",
       "Filter": {
         "And": {
-          "Prefix": "originals/",
+          "Prefix": "previews/",
           "Tags": [{ "Key": "moments-tier", "Value": "full" }]
         }
       },
@@ -292,11 +348,12 @@ aws s3api put-bucket-lifecycle-configuration \
   --lifecycle-configuration file://lifecycle.json
 ```
 
-Note the tag condition: the rule only archives originals tagged
-`moments-tier=full`. If originals are not being tagged, either tag
-them at upload/complete time or drop the `Tags` condition and archive
-everything under `originals/` by prefix alone. No rule touches
-`previews/`, so delivered copies stay on Standard.
+Tagging is done by the backend: originals are tagged
+`moments-tier=original`, watermarked full copies `moments-tier=full`,
+previews/posters `moments-tier=preview`. The first rule archives
+everything under `originals/` by prefix; the second archives only
+the full copies under `previews/` by tag, so delivered previews stay
+on Standard and galleries keep opening instantly.
 
 ### 6. Frontend on Vercel
 
@@ -349,9 +406,10 @@ everything under `originals/` by prefix alone. No rule touches
 
 ### Updating / rolling back
 
-- Backend change: `sam build && sam deploy` in CloudShell (saved
-  `samconfig.toml` carries the parameters). Frontend change: push to
-  git; Vercel redeploys.
+- Backend change: push to `main` — GitHub Actions tests, deploys and
+  smoke-tests automatically (or run the workflow manually). CloudShell
+  fallback: `sam build && sam deploy` (saved `samconfig.toml` carries
+  the parameters). Frontend change: push to git; Vercel redeploys.
 - Manual zip fallback (console upload):
   `./scripts/build_lambda_zip.sh` builds `dist/moments-lambda.zip`
   (python3.12/arm64 wheels; boto3 excluded — the Lambda runtime
