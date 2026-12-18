@@ -180,7 +180,7 @@ export default function LoginPage() {
             {HERO_LINES[heroLine]}
           </h2>
           <p className="relative mt-3 max-w-md text-sm leading-relaxed text-white/60">
-            Private galleries by PIN, permanent Cloudinary storage,
+            Private galleries by PIN, permanent private storage,
             folders and watermarking — no app, no accounts for the couple.
           </p>
           <div className="relative mt-6 flex gap-2" aria-hidden="true">

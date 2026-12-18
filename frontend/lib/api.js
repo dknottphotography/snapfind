@@ -1,10 +1,10 @@
-// Central API client for the Moments Flask backend.
-// Backend base URL: NEXT_PUBLIC_API_URL (production: Render backend;
-// empty => same-origin relative URLs for the single-container deploy).
+// Central API client for the Moments backend (AWS Lambda + API Gateway,
+// DynamoDB for records, private S3 bucket for gallery media).
+// Backend base URL: NEXT_PUBLIC_API_URL (production: the SAM stack's
+// ApiUrl output, e.g. https://<api-id>.execute-api.ap-southeast-2.amazonaws.com;
+// empty => same-origin relative URLs for local development).
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
-// When NEXT_PUBLIC_API_URL is empty, all calls are same-origin relative URLs
-// (used when the Flask backend serves the built site from one container).
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
 
 /** Resolve a backend-provided path into a fully-qualified URL for <img> tags. */
 export function resolveUrl(u) {
@@ -204,83 +204,190 @@ export const galleryQrUrl = (slug) =>
   `${API_URL}/api/gallery/${encodeURIComponent(slug)}/qr.png`;
 
 /**
- * Upload gallery photos/videos (Cloudinary) one at a time with progress.
- * Resolves with { media, gallery_media_count, errors }.
+ * Upload gallery photos/videos directly to S3, one file at a time with
+ * progress. Flow per batch of files:
+ *   1. POST .../media/presign  -> one presigned S3 PUT URL per file
+ *   2. PUT each file straight to S3 (XHR, so progress + cancel work;
+ *      the file bytes never pass through Lambda/API Gateway)
+ *   3. POST .../media/complete -> registers the uploaded media; the
+ *      backend then builds watermarked previews asynchronously, so a
+ *      returned photo may have status "processing" and empty URLs
+ *      until its preview is ready.
+ * Batches are presigned just before use so presigned URLs cannot
+ * expire while a long queue of large files uploads.
+ * Resolves with { media, gallery_media_count, errors, cancelled? }.
+ * Per-file failures land in `errors` and the rest still upload;
+ * gallery_media_count is null when no batch completed (count unknown,
+ * caller should keep its previous count).
  */
-export function uploadGalleryMediaProgress(galleryId, files, onProgress, hooks, folder) {
+const UPLOAD_BATCH_SIZE = 20;
+
+function uploadErrorText(err, fallbackName) {
+  if (!err) return fallbackName ? `${fallbackName}: upload failed` : "Upload failed";
+  if (typeof err === "string") return err;
+  const name = err.filename || err.file || fallbackName;
+  const msg = err.error || err.message || "upload failed";
+  return name ? `${name}: ${msg}` : msg;
+}
+
+// PUT one file to its presigned S3 URL. Resolves "ok" | "cancelled",
+// rejects with an Error for this file only.
+function putFileToS3(file, upload, report, hooks) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", upload.upload_url);
+    // Exactly the headers the URL was signed with — nothing else,
+    // and no Authorization header (S3 rejects mismatched signatures).
+    for (const [name, value] of Object.entries(upload.headers || {})) {
+      xhr.setRequestHeader(name, value);
+    }
+    if (hooks && hooks.onXhr) hooks.onXhr(xhr);
+    xhr.upload.onprogress = (e) =>
+      report(file, e.loaded, e.lengthComputable ? e.total : file.size);
+    xhr.onabort = () => resolve("cancelled");
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve("ok");
+      } else {
+        // S3 errors are XML: <Error><Code>..</Code><Message>..</Message>
+        const m = /<Message>([^<]+)<\/Message>/.exec(xhr.responseText || "");
+        reject(
+          new Error(
+            `${file.name}: storage rejected the upload (HTTP ${xhr.status}${m ? ` — ${m[1]}` : ""})`
+          )
+        );
+      }
+    };
+    xhr.onerror = () =>
+      reject(new Error(`${file.name}: upload failed — check your connection.`));
+    xhr.ontimeout = () =>
+      reject(new Error(`${file.name}: upload timed out — try again.`));
+    report(file, 0, file.size);
+    xhr.send(file);
+  });
+}
+
+export async function uploadGalleryMediaProgress(galleryId, files, onProgress, hooks, folder) {
   const list = [...files];
   const allMedia = [];
-  let mediaCount = 0;
+  let mediaCount = null;
   const errors = [];
-  return new Promise((resolve, reject) => {
-    let done = 0;
-    const report = (file, loaded, fileTotal) =>
-      onProgress &&
-      onProgress({
-        done,
-        total: list.length,
-        fileName: file ? file.name : "",
-        loaded,
-        fileTotal,
-      });
-    const finishCancelled = () =>
-      resolve({
-        media: allMedia,
-        gallery_media_count: mediaCount,
-        errors,
-        cancelled: true,
-      });
-    const uploadOne = (idx) => {
-      if (hooks && hooks.isCancelled && hooks.isCancelled()) {
-        finishCancelled();
-        return;
-      }
-      if (idx >= list.length) {
-        resolve({ media: allMedia, gallery_media_count: mediaCount, errors });
-        return;
-      }
-      const file = list[idx];
-      const fd = new FormData();
-      fd.append("files", file);
-      if (folder) fd.append("folder", folder);
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", `${API_URL}/api/admin/galleries/${galleryId}/media`);
-      const token = getToken();
-      if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
-      if (hooks && hooks.onXhr) hooks.onXhr(xhr);
-      xhr.upload.onprogress = (e) =>
-        report(file, e.loaded, e.lengthComputable ? e.total : file.size);
-      xhr.onabort = () => finishCancelled();
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            const data = JSON.parse(xhr.responseText);
-            allMedia.push(...(data.media || []));
-            mediaCount = data.gallery_media_count ?? mediaCount;
-            errors.push(...(data.errors || []));
-          } catch {
-            /* keep going on parse hiccups */
-          }
-          done += 1;
-          report(file, file.size, file.size);
-          uploadOne(idx + 1);
-        } else {
-          let msg = `Upload failed (HTTP ${xhr.status})`;
-          try {
-            msg = JSON.parse(xhr.responseText).error || msg;
-          } catch {
-            /* use default */
-          }
-          reject(new Error(msg));
-        }
-      };
-      xhr.onerror = () => reject(new Error("Upload failed — check your connection."));
-      xhr.ontimeout = () => reject(new Error("Upload timed out — try fewer files at once."));
-      report(file, 0, file.size);
-      xhr.send(fd);
-    };
-    uploadOne(0);
+  let done = 0;
+  const isCancelled = () => !!(hooks && hooks.isCancelled && hooks.isCancelled());
+  const report = (file, loaded, fileTotal) =>
+    onProgress &&
+    onProgress({
+      done,
+      total: list.length,
+      fileName: file ? file.name : "",
+      loaded,
+      fileTotal,
+    });
+  const result = (cancelled) => ({
+    media: allMedia,
+    gallery_media_count: mediaCount,
+    errors,
+    ...(cancelled ? { cancelled: true } : {}),
   });
+
+  for (let start = 0; start < list.length; start += UPLOAD_BATCH_SIZE) {
+    if (isCancelled()) return result(true);
+    const batch = list.slice(start, start + UPLOAD_BATCH_SIZE);
+
+    let presign;
+    try {
+      presign = await api(
+        `/api/admin/galleries/${encodeURIComponent(galleryId)}/media/presign`,
+        {
+          method: "POST",
+          body: {
+            folder: folder || "",
+            files: batch.map((f) => ({
+              filename: f.name,
+              content_type: f.type || "application/octet-stream",
+              size: f.size,
+            })),
+          },
+        }
+      );
+    } catch (err) {
+      // Nothing saved yet (bad login, storage not configured, ...):
+      // surface it as a hard error like the old upload did. If earlier
+      // batches already saved, keep them and report the rest as errors.
+      if (allMedia.length === 0 && errors.length === 0) throw err;
+      errors.push(err.message);
+      break;
+    }
+    for (const err of presign.errors || []) errors.push(uploadErrorText(err));
+
+    // Match each presigned URL back to its file. Filenames can repeat,
+    // so consume matching files in order; fall back to the first
+    // unmatched file if the backend normalised a name.
+    const unmatched = [...batch];
+    const jobs = (presign.uploads || []).map((upload) => {
+      let idx = unmatched.findIndex((f) => f.name === upload.filename);
+      if (idx === -1) idx = 0;
+      const [file] = unmatched.splice(idx, 1);
+      return { file, upload };
+    });
+    // Files the backend refused at presign time count as done.
+    done += unmatched.length;
+    if (unmatched.length) report(batch[batch.length - 1], 0, 1);
+
+    const uploadedIds = [];
+    let cancelled = false;
+    for (const { file, upload } of jobs) {
+      if (!file) continue;
+      if (isCancelled()) {
+        cancelled = true;
+        break;
+      }
+      try {
+        const outcome = await putFileToS3(file, upload, report, hooks);
+        if (outcome === "cancelled") {
+          cancelled = true;
+          break;
+        }
+        uploadedIds.push(upload.media_id);
+      } catch (err) {
+        errors.push(err.message);
+      }
+      done += 1;
+      report(file, file.size, file.size);
+    }
+
+    // Register whatever reached S3 — even after a cancel, so finished
+    // files are saved instead of orphaned in the bucket.
+    if (uploadedIds.length) {
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const data = await api(
+            `/api/admin/galleries/${encodeURIComponent(galleryId)}/media/complete`,
+            { method: "POST", body: { media_ids: uploadedIds } }
+          );
+          allMedia.push(...(data.media || []));
+          if (data.gallery_media_count != null) {
+            mediaCount = data.gallery_media_count;
+          }
+          for (const err of data.errors || []) errors.push(uploadErrorText(err));
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (lastErr) {
+        errors.push(
+          `${uploadedIds.length} file(s) reached storage but could not be registered (${lastErr.message}). Refresh the gallery before re-uploading.`
+        );
+      }
+    }
+
+    if (cancelled || isCancelled()) return result(true);
+  }
+
+  return result(false);
 }
 
 // ---------- admin ----------

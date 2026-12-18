@@ -1,0 +1,678 @@
+"""Couple's gallery — permanent photo/video storage on Amazon S3.
+
+Preferred gallery storage (2026-12-18): uploads go to the client's
+PRIVATE S3 bucket (bucket `dknott-moments-media`, created in Sydney
+ap-southeast-2 first; a Mumbai migration is planned later, so bucket and
+region are env-driven — never hard-code them).
+
+Layout inside the bucket:
+
+    originals/galleries/<slug>/[<folder>/]<uuid>-<filename>
+    previews/galleries/<slug>/[<folder>/]<uuid>-<stem>-preview.jpg
+    previews/galleries/<slug>/[<folder>/]<uuid>-<stem>-full.jpg
+    previews/galleries/<slug>/[<folder>/]<uuid>-<stem>-poster.jpg  (video)
+
+The `originals/` prefix is deliberate: a lifecycle rule can move it to
+S3 Glacier Instant Retrieval after ~30 days while `previews/` stays in
+S3 Standard so galleries always open instantly.
+
+Photos are delivered watermarked (DKNOTT logo, bottom-left — same policy
+as the Cloudinary path): a max-900x900 display copy and a full-size
+watermarked copy are generated at upload time with Pillow. The clean
+original is stored but NEVER exposed in a URL. Videos are delivered as
+the original file, with an ffmpeg poster frame as the preview when
+ffmpeg is available.
+
+Delivery is via presigned GET URLs (default 24 h — matching the gallery
+PIN token lifetime). The bucket itself stays fully private
+(Block Public Access on); nothing here makes an object public.
+
+Config (env only, secrets never logged):
+    AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+    AWS_REGION (default ap-southeast-2),
+    S3_BUCKET (or MOMENTS_S3_BUCKET)
+
+Pure AWS since 2026-12-18: in Lambda the execution role supplies
+credentials; locally AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY may be set.
+"""
+import io
+import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import uuid
+from urllib.parse import quote
+
+IMAGE_EXTS = {"png", "jpg", "jpeg", "webp", "gif"}
+VIDEO_EXTS = {"mp4", "mov", "webm", "m4v"}
+WATERMARK_SIZE_DEFAULT = 9
+WATERMARK_SIZE_MIN = 5
+WATERMARK_SIZE_MAX = 25
+WATERMARK_BRIGHT_THRESHOLD = 150
+
+
+class GalleryStorageError(Exception):
+    """Raised when a gallery upload/delete cannot be completed."""
+
+
+def corner_variant(image_bytes: bytes) -> str:
+    """Watermark colour from the photo's bottom-left corner.
+
+    Black logo on a bright corner, white on a dark one; white on any
+    decode failure. (Moved here from the retired Cloudinary module.)
+    """
+    try:
+        img = __import__("PIL.Image", fromlist=["Image"]).open(
+            io.BytesIO(image_bytes)).convert("L")
+        w, h = img.size
+        side = max(8, int(w * 0.16))
+        patch = img.crop((0, h - min(h, side), min(w, side), h)).resize((24, 24))
+        mean = sum(patch.getdata()) / (24 * 24)
+        return "black" if mean >= WATERMARK_BRIGHT_THRESHOLD else "white"
+    except Exception:
+        return "white"
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+LOGO_FILES = {
+    "white": os.path.join(ASSETS_DIR, "dknott-logo-white.png"),
+    "black": os.path.join(ASSETS_DIR, "dknott-logo-black.png"),
+}
+
+DEFAULT_REGION = "ap-southeast-2"
+PRESIGN_EXPIRY_SECONDS = 24 * 60 * 60  # 24 h, matches gallery PIN token
+PREVIEW_MAX = (900, 900)
+JPEG_QUALITY = 88
+WATERMARK_OPACITY = 0.85
+
+# Test hook: tests inject a fake client here instead of talking to AWS.
+_client_override = None
+_client_cache = None
+_client_cache_key = None
+
+
+# ------------------------------------------------------------------ config
+def bucket_name() -> str:
+    return (
+        os.environ.get("S3_BUCKET")
+        or os.environ.get("MOMENTS_S3_BUCKET")
+        or ""
+    ).strip()
+
+
+def region() -> str:
+    return (os.environ.get("AWS_REGION") or DEFAULT_REGION).strip() or DEFAULT_REGION
+
+
+def configured() -> bool:
+    """True when a bucket is set and credentials can be resolved.
+
+    Lambda injects AWS_ACCESS_KEY_ID/SECRET (execution role) into the
+    environment; locally they may be set explicitly. A test client
+    override also counts.
+    """
+    if not bucket_name():
+        return False
+    if _client_override is not None:
+        return True
+    return bool(
+        (os.environ.get("AWS_ACCESS_KEY_ID") or "").strip()
+        or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+    )
+
+
+def storage_info() -> dict:
+    """Non-secret storage info for /api/health. Never includes keys."""
+    return {"s3_bucket": bucket_name() or None, "s3_region": region()}
+
+
+def set_client_for_tests(client) -> None:
+    """Inject a fake boto3 S3 client (tests only); pass None to clear."""
+    global _client_override
+    _client_override = client
+
+
+def get_client():
+    """Return a boto3 S3 client built from env (cached per config)."""
+    global _client_cache, _client_cache_key
+    if _client_override is not None:
+        return _client_override
+    if not configured():
+        raise GalleryStorageError(
+            "S3 is not configured. Set S3_BUCKET (and AWS credentials "
+            "locally; in Lambda the execution role supplies them)."
+        )
+    key = (
+        os.environ.get("AWS_ACCESS_KEY_ID", ""),
+        region(),
+        bucket_name(),
+    )
+    if _client_cache is None or _client_cache_key != key:
+        import boto3
+        from botocore.config import Config as BotoConfig
+
+        creds = {}
+        if (os.environ.get("AWS_ACCESS_KEY_ID") or "").strip() and \
+                (os.environ.get("AWS_SECRET_ACCESS_KEY") or "").strip() and \
+                not os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+            # Local/dev explicit keys. In Lambda, use the execution
+            # role credentials from the default chain instead.
+            creds = {
+                "aws_access_key_id": os.environ["AWS_ACCESS_KEY_ID"].strip(),
+                "aws_secret_access_key": os.environ["AWS_SECRET_ACCESS_KEY"].strip(),
+            }
+        _client_cache = boto3.client(
+            "s3",
+            region_name=region(),
+            **creds,
+            # SigV4 presigned URLs are required in newer regions and are
+            # the safe default everywhere.
+            config=BotoConfig(signature_version="s3v4"),
+        )
+        _client_cache_key = key
+    return _client_cache
+
+
+# ------------------------------------------------------------------ helpers
+def _safe_filename(filename: str) -> str:
+    name = os.path.basename((filename or "file").strip()) or "file"
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.")
+    return name[:120] or "file"
+
+
+def _safe_segment(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (value or "").lower()).strip("-")[:60]
+
+
+def _content_type(filename: str, default="application/octet-stream") -> str:
+    return mimetypes.guess_type(filename)[0] or default
+
+
+def _clamp_size(size) -> float:
+    try:
+        pct = float(size) if size is not None else WATERMARK_SIZE_DEFAULT
+    except (TypeError, ValueError):
+        pct = WATERMARK_SIZE_DEFAULT
+    return max(WATERMARK_SIZE_MIN, min(WATERMARK_SIZE_MAX, pct))
+
+
+def _put_bytes(client, key: str, data: bytes, content_type: str,
+               tier: str = "") -> None:
+    # Tier tag lets a lifecycle rule treat previews (stay Standard),
+    # full-size copies and originals (Glacier Instant after ~30 days)
+    # differently even though they share the previews/ prefix.
+    kwargs = {}
+    if tier:
+        kwargs["Tagging"] = f"moments-tier={tier}"
+    client.put_object(
+        Bucket=bucket_name(), Key=key, Body=data,
+        ContentType=content_type, **kwargs,
+    )
+
+
+def _delete_keys_best_effort(client, keys) -> None:
+    for key in keys:
+        if not key:
+            continue
+        try:
+            client.delete_object(Bucket=bucket_name(), Key=key)
+        except Exception:
+            pass
+
+
+# ------------------------------------------------------------- watermarking
+def _load_logo(variant: str):
+    import io
+
+    from PIL import Image
+
+    path = LOGO_FILES.get(variant) or LOGO_FILES["white"]
+    if os.path.exists(path):
+        return Image.open(path).convert("RGBA")
+    # Deployed zip may not carry the PNG files (binary assets); the logos
+    # are also embedded base64 in logo_assets.py.
+    import logo_assets
+
+    b64 = (logo_assets.BLACK_LOGO_PNG_B64 if variant == "black"
+           else logo_assets.WHITE_LOGO_PNG_B64)
+    import base64
+
+    return Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGBA")
+
+
+def _apply_watermark(img, variant: str, size=None):
+    """Paste the DKNOTT logo bottom-left on an RGB Pillow image (in place)."""
+    from PIL import Image
+
+    w, h = img.size
+    pct = _clamp_size(size)
+    logo_w = max(1, int(round(w * pct / 100.0)))
+    logo = _load_logo(variant)
+    logo_h = max(1, int(round(logo.height * logo_w / logo.width)))
+    logo = logo.resize((logo_w, logo_h), Image.LANCZOS)
+    if WATERMARK_OPACITY < 1:
+        alpha = logo.getchannel("A").point(
+            lambda a: int(a * WATERMARK_OPACITY)
+        )
+        logo.putalpha(alpha)
+    # ~18 px margin on a ~1200 px-wide image, scaled with width so the
+    # logo keeps the same visual inset at preview and full size.
+    margin = max(10, int(round(w * 0.015)))
+    x = margin
+    y = max(0, h - logo_h - margin)
+    img.paste(logo, (x, y), logo)
+    return img
+
+
+def _to_rgb(img):
+    from PIL import Image
+
+    if img.mode in ("RGBA", "LA", "P"):
+        img = img.convert("RGBA")
+        background = Image.new("RGB", img.size, (255, 255, 255))
+        background.paste(img, mask=img.getchannel("A"))
+        return background
+    return img.convert("RGB")
+
+
+def make_photo_derivatives(image_bytes: bytes, variant: str, size=None):
+    """Return (preview_jpeg_bytes, full_jpeg_bytes), both watermarked.
+
+    EXIF orientation is respected. Raises GalleryStorageError when the
+    bytes cannot be decoded as an image — callers generate derivatives
+    BEFORE uploading anything, so a corrupt photo leaves no orphans.
+    """
+    from PIL import Image, ImageOps
+
+    try:
+        img = Image.open(io.BytesIO(image_bytes))
+        img = ImageOps.exif_transpose(img)
+        img.load()
+    except Exception as exc:
+        raise GalleryStorageError(
+            "Could not read this photo to create its watermarked copies."
+        ) from exc
+    variant = variant if variant in LOGO_FILES else "white"
+
+    full = _apply_watermark(_to_rgb(img.copy()), variant, size)
+    full_buf = io.BytesIO()
+    full.save(full_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+
+    preview = _to_rgb(img.copy())
+    preview.thumbnail(PREVIEW_MAX, Image.LANCZOS)
+    preview = _apply_watermark(preview, variant, size)
+    preview_buf = io.BytesIO()
+    preview.save(preview_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+    return preview_buf.getvalue(), full_buf.getvalue()
+
+
+def extract_video_poster(video_path: str):
+    """Extract a poster JPEG (max 900 wide) with ffmpeg, or return None.
+
+    Best effort by design: a missing/failing ffmpeg must never fail the
+    video upload itself.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    out_path = None
+    try:
+        fd, out_path = tempfile.mkstemp(suffix=".jpg")
+        os.close(fd)
+        for seek in ("1", "0"):
+            result = subprocess.run(
+                [
+                    ffmpeg, "-y", "-v", "error",
+                    "-ss", seek, "-i", video_path,
+                    "-frames:v", "1",
+                    "-vf", "scale='min(900,iw)':-2",
+                    "-q:v", "3", out_path,
+                ],
+                capture_output=True, timeout=60,
+            )
+            if result.returncode == 0 and os.path.getsize(out_path) > 0:
+                with open(out_path, "rb") as fh:
+                    return fh.read()
+        return None
+    except Exception:
+        return None
+    finally:
+        if out_path:
+            try:
+                os.unlink(out_path)
+            except OSError:
+                pass
+
+
+# ------------------------------------------------------------------- upload
+def upload_media(file_storage, media_type: str, gallery_slug: str,
+                 folder_sub: str = "", filename: str = "",
+                 wm_variant: str = None, wm_size=None) -> dict:
+    """Upload one photo/video (plus derivatives) to the private bucket.
+
+    `file_storage` is a Flask/Werkzeug FileStorage. Returns
+    {"s3_key", "s3_preview_key", "s3_full_key", "wm_variant"} where the
+    preview/full keys are None when not applicable (video without a
+    poster has no preview; videos have no full copy — the original is
+    delivered). Raises GalleryStorageError on failure, after best-effort
+    cleanup of anything already uploaded for this file.
+    """
+    client = get_client()
+    safe_name = _safe_filename(filename or getattr(file_storage, "filename", ""))
+    stem = os.path.splitext(safe_name)[0] or "file"
+    uid = uuid.uuid4().hex
+    slug = _safe_segment(gallery_slug) or "gallery"
+    sub = _safe_segment(folder_sub)
+    middle = f"galleries/{slug}/" + (f"{sub}/" if sub else "")
+    original_key = f"originals/{middle}{uid}-{safe_name}"
+    preview_key = f"previews/{middle}{uid}-{stem}-preview.jpg"
+    full_key = f"previews/{middle}{uid}-{stem}-full.jpg"
+    poster_key = f"previews/{middle}{uid}-{stem}-poster.jpg"
+
+    stream = file_storage.stream
+    uploaded = []
+    try:
+        if media_type == "photo":
+            stream.seek(0)
+            data = stream.read()
+            variant = wm_variant if wm_variant in LOGO_FILES else corner_variant(data)
+            # Derivatives first: a corrupt photo fails before any upload.
+            preview_bytes, full_bytes = make_photo_derivatives(
+                data, variant, wm_size
+            )
+            _put_bytes(client, original_key, data,
+                       _content_type(safe_name, "image/jpeg"), tier="original")
+            uploaded.append(original_key)
+            _put_bytes(client, preview_key, preview_bytes, "image/jpeg", tier="preview")
+            uploaded.append(preview_key)
+            _put_bytes(client, full_key, full_bytes, "image/jpeg", tier="full")
+            uploaded.append(full_key)
+            return {
+                "s3_key": original_key,
+                "s3_preview_key": preview_key,
+                "s3_full_key": full_key,
+                "wm_variant": variant,
+            }
+
+        # Video: stream the original via a temp file so ffmpeg can read
+        # it for the poster without holding the whole video in memory.
+        suffix = os.path.splitext(safe_name)[1] or ".mp4"
+        tmp_path = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(suffix=suffix)
+            with os.fdopen(fd, "wb") as tmp:
+                stream.seek(0)
+                shutil.copyfileobj(stream, tmp, length=1024 * 1024)
+            with open(tmp_path, "rb") as fh:
+                client.upload_fileobj(
+                    fh, bucket_name(), original_key,
+                    ExtraArgs={"ContentType": _content_type(safe_name, "video/mp4"),
+                               "Tagging": "moments-tier=original"},
+                )
+            uploaded.append(original_key)
+            poster = extract_video_poster(tmp_path)
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        result_preview_key = None
+        if poster:
+            try:
+                _put_bytes(client, poster_key, poster, "image/jpeg", tier="preview")
+                uploaded.append(poster_key)
+                result_preview_key = poster_key
+            except Exception:
+                # Poster is a nicety; the video itself is already stored.
+                result_preview_key = None
+        return {
+            "s3_key": original_key,
+            "s3_preview_key": result_preview_key,
+            "s3_full_key": None,
+            "wm_variant": None,
+        }
+    except GalleryStorageError:
+        _delete_keys_best_effort(client, uploaded)
+        raise
+    except Exception as exc:
+        _delete_keys_best_effort(client, uploaded)
+        raise GalleryStorageError(
+            "S3 upload failed: " + (str(exc) or "unknown error")
+            + ". Check the AWS credentials, bucket and region on the backend."
+        ) from exc
+
+
+def regenerate_derivatives(original_key: str, preview_key: str,
+                           full_key: str, variant: str = None,
+                           size=None) -> str:
+    """Re-create preview+full watermarked copies at a new logo size.
+
+    Downloads the stored original, re-watermarks, and re-uploads to the
+    SAME preview/full keys. Returns the variant used. Raises
+    GalleryStorageError on failure; the caller must not persist the new
+    size unless this succeeds.
+    """
+    if not original_key or not preview_key or not full_key:
+        raise GalleryStorageError(
+            "This photo has no S3 original/preview keys to regenerate from."
+        )
+    client = get_client()
+    try:
+        body = client.get_object(Bucket=bucket_name(), Key=original_key)["Body"]
+        data = body.read()
+    except Exception as exc:
+        raise GalleryStorageError(
+            "Could not download the original photo from S3 to resize the logo."
+        ) from exc
+    variant = variant if variant in LOGO_FILES else corner_variant(data)
+    preview_bytes, full_bytes = make_photo_derivatives(data, variant, size)
+    try:
+        _put_bytes(client, preview_key, preview_bytes, "image/jpeg", tier="preview")
+        _put_bytes(client, full_key, full_bytes, "image/jpeg", tier="full")
+    except Exception as exc:
+        raise GalleryStorageError(
+            "Could not upload the resized watermark copies to S3."
+        ) from exc
+    return variant
+
+
+# ------------------------------------------------------------------- delete
+def delete_media(keys) -> bool:
+    """Best-effort delete of S3 objects, including all stored versions.
+
+    The bucket has versioning enabled, so a plain delete would only add
+    a delete marker and keep (and keep billing) every version of a
+    couple's deleted photo. Purge versions when the credentials allow
+    it; fall back to a plain delete otherwise.
+    """
+    keys = [k for k in (keys or []) if k]
+    if not keys or not configured():
+        return False
+    try:
+        client = get_client()
+    except Exception:
+        return False
+    ok = True
+    for key in keys:
+        try:
+            versions = []
+            paginator = client.get_paginator("list_object_versions")
+            for page in paginator.paginate(Bucket=bucket_name(), Prefix=key):
+                for entry in (page.get("Versions") or []) + (
+                    page.get("DeleteMarkers") or []
+                ):
+                    if entry.get("Key") == key and entry.get("VersionId"):
+                        versions.append(
+                            {"Key": key, "VersionId": entry["VersionId"]}
+                        )
+            if versions:
+                client.delete_objects(
+                    Bucket=bucket_name(),
+                    Delete={"Objects": versions, "Quiet": True},
+                )
+            else:
+                client.delete_object(Bucket=bucket_name(), Key=key)
+        except Exception:
+            try:
+                client.delete_object(Bucket=bucket_name(), Key=key)
+            except Exception:
+                ok = False
+    return ok
+
+
+# ------------------------------------------------------------------ delivery
+def presigned_url(key: str, download_filename: str = None,
+                  expires: int = PRESIGN_EXPIRY_SECONDS):
+    """Presigned GET URL for one object, or None when unavailable.
+
+    With `download_filename`, the URL forces a download
+    (Content-Disposition: attachment) under that filename.
+    """
+    if not key or not configured():
+        return None
+    params = {"Bucket": bucket_name(), "Key": key}
+    if download_filename:
+        safe = _safe_filename(download_filename)
+        params["ResponseContentDisposition"] = (
+            f'attachment; filename="{safe}"; '
+            f"filename*=UTF-8''{quote(safe)}"
+        )
+    try:
+        return get_client().generate_presigned_url(
+            "get_object", Params=params, ExpiresIn=int(expires)
+        )
+    except Exception:
+        return None
+
+
+# ------------------------------------------------- direct-to-S3 uploads
+def build_keys(media_id: str, filename: str, media_type: str,
+               gallery_slug: str, folder_sub: str = "") -> dict:
+    """Deterministic keys for one media record.
+
+    The media id is embedded in every key so the derivative Lambda can
+    find the DynamoDB record from an S3 event alone.
+    """
+    safe_name = _safe_filename(filename)
+    stem = os.path.splitext(safe_name)[0] or "file"
+    slug = _safe_segment(gallery_slug) or "gallery"
+    sub = _safe_segment(folder_sub)
+    middle = f"galleries/{slug}/" + (f"{sub}/" if sub else "")
+    keys = {
+        "s3_key": f"originals/{middle}{media_id}-{safe_name}",
+        "s3_preview_key": None,
+        "s3_full_key": None,
+    }
+    if media_type == "photo":
+        keys["s3_preview_key"] = f"previews/{middle}{media_id}-{stem}-preview.jpg"
+        keys["s3_full_key"] = f"previews/{middle}{media_id}-{stem}-full.jpg"
+    else:
+        keys["s3_preview_key"] = f"previews/{middle}{media_id}-{stem}-poster.jpg"
+    return keys
+
+
+def media_id_from_key(key: str):
+    """Extract the media id embedded by build_keys, or None."""
+    name = os.path.basename(key or "")
+    head = name.split("-", 1)[0]
+    return head if re.fullmatch(r"[0-9a-f]{32}", head or "") else None
+
+
+def presigned_put_url(key: str, content_type: str, expires: int = 3600):
+    """Presigned PUT URL for browser-direct upload to the private bucket.
+
+    The browser must send exactly this Content-Type header. Tagging is
+    applied by the derivative step / complete step, not the browser
+    (a Tagging header in the presign would force the browser to send it).
+    """
+    if not key or not configured():
+        return None
+    try:
+        return get_client().generate_presigned_url(
+            "put_object",
+            Params={
+                "Bucket": bucket_name(),
+                "Key": key,
+                "ContentType": content_type or "application/octet-stream",
+            },
+            ExpiresIn=int(expires),
+        )
+    except Exception:
+        return None
+
+
+def object_exists(key: str) -> bool:
+    if not key or not configured():
+        return False
+    try:
+        get_client().head_object(Bucket=bucket_name(), Key=key)
+        return True
+    except Exception:
+        return False
+
+
+def tag_original(key: str) -> None:
+    """Best-effort lifecycle tier tag on a browser-uploaded original."""
+    try:
+        get_client().put_object_tagging(
+            Bucket=bucket_name(), Key=key,
+            Tagging={"TagSet": [{"Key": "moments-tier", "Value": "original"}]},
+        )
+    except Exception:
+        pass
+
+
+def generate_derivatives(media) -> str:
+    """Create preview/full (photo) or poster (video) from the S3 original.
+
+    `media` is a store.GalleryMedia-like record with s3_* keys set.
+    Returns the watermark variant used (photos) or None. Raises
+    GalleryStorageError when the original cannot be read/decoded.
+    Video poster failure is tolerated (returns None, no poster key
+    change) — caller marks the record ready either way.
+    """
+    client = get_client()
+    if media.media_type == "photo":
+        try:
+            data = client.get_object(
+                Bucket=bucket_name(), Key=media.s3_key)["Body"].read()
+        except Exception as exc:
+            raise GalleryStorageError(
+                "Could not download the original photo from S3."
+            ) from exc
+        variant = media.wm_variant if media.wm_variant in LOGO_FILES \
+            else corner_variant(data)
+        preview_bytes, full_bytes = make_photo_derivatives(
+            data, variant, media.wm_size)
+        _put_bytes(client, media.s3_preview_key, preview_bytes,
+                   "image/jpeg", tier="preview")
+        _put_bytes(client, media.s3_full_key, full_bytes,
+                   "image/jpeg", tier="full")
+        return variant
+
+    # Video poster: download to /tmp (Lambda-writable), ffmpeg if present.
+    suffix = os.path.splitext(media.s3_key or "")[1] or ".mp4"
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(suffix=suffix)
+        os.close(fd)
+        client.download_file(bucket_name(), media.s3_key, tmp_path)
+        poster = extract_video_poster(tmp_path)
+    except Exception:
+        poster = None
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+    if poster and media.s3_preview_key:
+        try:
+            _put_bytes(client, media.s3_preview_key, poster,
+                       "image/jpeg", tier="preview")
+        except Exception:
+            pass
+    return None

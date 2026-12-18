@@ -1,0 +1,24 @@
+# Build output
+dist/
+.aws-sam/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# SAM deploy config: `sam deploy --guided` writes parameter values
+# (including AdminPassword / JwtSecret) into samconfig.toml in plain
+# text. NEVER commit it.
+samconfig.toml
+
+# Secrets / local env
+.env
+.env.*
+!*.env.example
+!.env.example
+!.env.local.example
+frontend/.env.local
+
+# Python
+__pycache__/
+*.pyc
+.venv/

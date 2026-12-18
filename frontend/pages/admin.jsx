@@ -636,12 +636,15 @@ export default function AdminPage() {
       );
       const errs = data.errors || [];
       const savedCount = data.media?.length || 0;
+      const processingCount = (data.media || []).filter(
+        (m) => m.status === "processing"
+      ).length;
       setGalleryNote(
         data.cancelled
           ? `Upload stopped — ${savedCount} of ${files.length} saved.`
           : errs.length
             ? `Saved ${savedCount} of ${files.length}. ${errs[0]}`
-            : `Uploaded ${savedCount} file${savedCount === 1 ? "" : "s"} to Cloudinary${targetFolder ? ` in the ${targetFolder} folder` : ""}.`
+            : `Uploaded ${savedCount} file${savedCount === 1 ? "" : "s"}${targetFolder ? ` in the ${targetFolder} folder` : ""}.${processingCount ? " Previews are being prepared — refresh in a moment to see them." : ""}`
       );
     } catch (err) {
       setError(err.message);
@@ -861,7 +864,7 @@ export default function AdminPage() {
               </form>
               <p className="mt-3 text-xs leading-relaxed" style={{ color: MUTED }}>
                 A private, passcode-protected gallery for the couple.
-                Files are stored permanently on Cloudinary.
+                Files are stored permanently in private cloud storage.
               </p>
             </div>
 
@@ -957,7 +960,7 @@ export default function AdminPage() {
                           </span>
                         )}
                         <span className="text-[13px]" style={{ color: MUTED }}>
-                          {galleryMedia.length} file{galleryMedia.length === 1 ? "" : "s"} on Cloudinary
+                          {galleryMedia.length} file{galleryMedia.length === 1 ? "" : "s"} in this gallery
                         </span>
                       </div>
 
@@ -1055,11 +1058,20 @@ export default function AdminPage() {
                         </p>
                         {dpMedia ? (
                           <div className="mt-2.5 flex items-center gap-3">
-                            <img
-                              src={dpMedia.display_url || dpMedia.url}
-                              alt="Display picture for the WhatsApp preview"
-                              className="h-16 w-16 shrink-0 rounded-lg object-cover ring-1 ring-[rgba(255,255,255,0.15)]"
-                            />
+                            {dpMedia.display_url || dpMedia.url ? (
+                              <img
+                                src={dpMedia.display_url || dpMedia.url}
+                                alt="Display picture for the WhatsApp preview"
+                                className="h-16 w-16 shrink-0 rounded-lg object-cover ring-1 ring-[rgba(255,255,255,0.15)]"
+                              />
+                            ) : (
+                              <div
+                                className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg text-center text-[11px] ring-1 ring-[rgba(255,255,255,0.15)]"
+                                style={{ color: MUTED }}
+                              >
+                                Processing…
+                              </div>
+                            )}
                             <div className="min-w-0">
                               <p className="text-sm" style={{ color: PAPER }}>
                                 {selectedGallery.cover_media_id
@@ -1261,7 +1273,19 @@ export default function AdminPage() {
                             key={m.id}
                             className="group relative overflow-hidden rounded-xl ring-1 ring-[rgba(255,255,255,0.1)]"
                           >
-                            {m.media_type === "video" ? (
+                            {m.status === "processing" || !(m.display_url || m.url) ? (
+                              <div
+                                className="flex aspect-square w-full flex-col items-center justify-center gap-1 px-3 text-center"
+                                style={{ backgroundColor: "rgba(255,255,255,0.04)" }}
+                              >
+                                <span className="text-sm font-medium" style={{ color: PAPER }}>
+                                  Processing…
+                                </span>
+                                <span className="max-w-full truncate text-xs" style={{ color: MUTED }}>
+                                  {m.filename}
+                                </span>
+                              </div>
+                            ) : m.media_type === "video" ? (
                               <video
                                 src={m.url}
                                 poster={m.display_url}
@@ -1279,7 +1303,11 @@ export default function AdminPage() {
                               />
                             )}
                             <span className="absolute left-2 top-2 rounded-md bg-black/70 px-2 py-0.5 text-xs font-medium text-white">
-                              {m.media_type === "video" ? "Video" : "Photo"}
+                              {m.status === "processing"
+                                ? "Processing"
+                                : m.media_type === "video"
+                                  ? "Video"
+                                  : "Photo"}
                             </span>
                             <button
                               onClick={() => handleDeleteGalleryItem(m)}
@@ -1295,7 +1323,7 @@ export default function AdminPage() {
                               >
                                 DP ✓
                               </span>
-                            ) : (
+                            ) : m.display_url || m.url ? (
                               <button
                                 onClick={() => handleSetCover(m.id)}
                                 disabled={coverSaving}
@@ -1304,8 +1332,8 @@ export default function AdminPage() {
                               >
                                 Set as DP
                               </button>
-                            )}
-                            {m.media_type !== "video" && (
+                            ) : null}
+                            {m.media_type !== "video" && m.status !== "processing" && (
                               <button
                                 onClick={() => openWatermarkEditor(m)}
                                 className="absolute bottom-2 left-2 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white opacity-0 transition hover:bg-black/90 group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100"

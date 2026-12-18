@@ -1,264 +1,406 @@
----
-title: SnapFind — AI Photo Finder for Events
-emoji: 📸
-colorFrom: violet
-colorTo: fuchsia
-sdk: docker
-app_port: 7860
-pinned: false
----
+# Moments — private couple galleries for photographers
 
-# SnapFind — AI Photo Finder for Events
+Moments is DKNOTT Photography's private gallery app. The photographer
+creates a gallery per couple, uploads their photos and videos, sets a
+4-digit PIN, and sends the couple a private link (or QR code). The
+couple opens the link, enters only the PIN — no account, no signup —
+and views and downloads their gallery, organised into ceremony folders
+(Pre-Wedding, Haldi, Wedding, …) with the studio watermark on every
+delivered photo.
 
-A Samaro-style web app for event photographers. The photographer uploads event
-photos, shares a QR code, guests check in with a selfie, and local AI finds
-every photo they appear in. **100% free and open-source: no paid APIs, no SaaS.**
-
-It also has a **Couple's Gallery**: a private, passcode-protected gallery for
-the bride & groom. The photographer uploads the couple's photos and videos,
-sets a passcode, and sends them a private link — they open it, enter only the
-passcode (no account, no signup), and view + download their gallery. Gallery
-media lives permanently on the **client's Cloudinary account** (free tier,
-unsigned upload preset — no API secret anywhere); the guest face-match flow
-still uses no cloud at all.
-
-## How it works
+## Architecture
 
 ```
-Photographer                          Guest
-     │                                   │
-     │  1. Uploads event photos          │
-     │     → saved to backend/static     │
-     │     → RetinaFace detects faces    │
-     │     → ArcFace embeddings stored   │
-     │                                   │
-     │  2. Gets QR code for the event    │
-     │ ─────────── QR ──────────────────▶│ 3. Scans → signup/login
-     │                                   │ 4. Uploads a selfie ("Face ID")
-     │                                   │ 5. Cosine similarity matches the
-     │                                   │    selfie against event photos
-     │                                   │ 6. Personal gallery: view,
-     │                                      download, delete matches
+Browser ──► Vercel (Next.js static frontend, moments.dknottphotography.in)
+   │
+   │  JSON API calls (NEXT_PUBLIC_API_URL)
+   ▼
+API Gateway HTTP API ──► Lambda: ApiFunction (Flask, lambda_handler.handler)
+   │                        │
+   │                        ├── DynamoDB: moments-users / moments-galleries / moments-media
+   │                        └── S3 (private bucket): presigned URLs only
+   │
+   │  photo/video bytes: browser PUTs DIRECTLY to S3 (presigned URL,
+   │  never through Lambda/API Gateway)
+   ▼
+S3 bucket dknott-moments-media (ap-southeast-2, private, versioning on)
+   │  originals/…  ── ObjectCreated notification ──►
+   ▼
+Lambda: DerivativeFunction (lambda_handler.derivative_handler)
+   └── writes watermarked previews/full copies under previews/…,
+       flips the media record processing → ready in DynamoDB
 ```
 
-## Tech stack
+- **Frontend:** Next.js 14 (Pages Router, static export) on **Vercel**,
+  root directory `frontend/`.
+- **Backend:** Flask on **AWS Lambda** (python3.12, arm64) behind an
+  **API Gateway HTTP API**, deployed with **SAM** (`template.yaml`).
+- **Database:** **DynamoDB** (provisioned, sized inside the always-free
+  allowance — see below). All IDs are uuid strings.
+- **Storage:** the client's existing **private S3 bucket**
+  `dknott-moments-media` in Sydney (`ap-southeast-2`). The bucket is
+  never public: uploads and downloads use short-lived presigned URLs,
+  and the clean original is never exposed — couples only ever receive
+  watermarked copies.
+- No Render, no Cloudinary, no Neon/Postgres, no always-on server.
 
-| Layer    | Choice | Why |
-|----------|--------|-----|
-| Frontend | Next.js 14 (Pages Router), Tailwind CSS | Fast, familiar React |
-| Landing  | Three.js via `@react-three/fiber` + `@react-three/drei` | 3D hero section |
-| Backend  | Python Flask + Flask-SQLAlchemy | Simple, readable API |
-| Database | SQLite | Zero setup, file-based |
-| Storage  | Local filesystem (`backend/static/…`) for guest photos; Cloudinary for the couple's gallery | Guest flow: no cloud. Gallery: permanent cloud storage |
-| Face AI  | **DeepFace**: RetinaFace detection → ArcFace embeddings → cosine distance | Free, local, CPU |
+Upload flow (admin): `POST …/media/presign` returns one presigned S3
+PUT URL per file → the browser PUTs each file straight to S3 with
+progress/cancel → `POST …/media/complete` registers them → the S3
+notification triggers the derivative Lambda, which builds the
+watermarked preview. Until then a photo's `status` is `processing`
+and its URLs are empty; the admin grid shows a "Processing…" tile.
 
 ## Project structure
 
 ```
-samaro-clone/
-├── README.md
+├── template.yaml            # SAM: HTTP API + 2 Lambdas + 3 DynamoDB tables
+├── scripts/
+│   └── build_lambda_zip.sh  # fallback: build dist/moments-lambda.zip by hand
 ├── backend/
-│   ├── app.py            # Flask API (auth, events, photos, matching, gallery)
-│   ├── face_engine.py    # DeepFace pipeline: RetinaFace + ArcFace + cosine
-│   ├── gallery_cloudinary.py  # Couple's gallery: unsigned-preset Cloudinary uploads
-│   ├── models.py         # User, Event, Photo (SQLAlchemy)
-│   ├── config.py         # Env-driven config
-│   ├── requirements.txt
-│   ├── .env.example
-│   └── static/           # created at runtime
-│       ├── uploads/<event-slug>/   # event photos
-│       ├── qrcodes/<slug>.png      # per-event QR codes
-│       └── selfies/                # guest selfies
-└── frontend/
-    ├── pages/            # index, login, signup, join, admin, gallery, couple-gallery
-    ├── components/       # Navbar, Hero3D, UploadDropzone, Lightbox
-    ├── lib/api.js        # typed API client
-    └── styles/globals.css
+│   ├── lambda_handler.py    # handler (API) + derivative_handler (S3 events)
+│   ├── app.py               # Flask API (auth, galleries, presign/complete, OG)
+│   ├── store.py             # DynamoDB records (users / galleries / media)
+│   ├── gallery_s3.py        # S3 keys, presigned URLs, derivatives
+│   ├── config.py            # env-driven config
+│   ├── assets/              # DKNOTT watermark logos
+│   └── requirements.txt
+└── frontend/                # Vercel root directory
+    ├── pages/               # index, login, signup, admin, couple-gallery
+    ├── components/
+    ├── lib/api.js           # API client incl. direct-to-S3 upload flow
+    └── vercel.json          # crawler (WhatsApp/FB/…) preview redirect → API OG
 ```
 
-## Setup
+## Local development
 
-### 1. Backend
-
-```bash
-cd backend
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env        # optional — defaults work out of the box
-python app.py              # → http://localhost:5000
-```
-
-> **First run note:** the first face-AI call downloads the ArcFace + RetinaFace
-> weights (free, one-time, a few hundred MB) into `~/.deepface`. The
-> `/api/health` endpoint reports `face_ai.available`. Embedding is CPU-based —
-> expect a few seconds per photo on first upload.
-
-Default admin (photographer) account, created automatically on startup:
-
-- Email: `admin@example.com`
-- Password: `admin123`
-
-Change via `ADMIN_EMAIL` / `ADMIN_PASSWORD` in `.env`.
-
-### 2. Frontend
+Backend code targets Lambda + DynamoDB + S3, so the practical local
+setup is: deploy the backend once (below), then run only the frontend
+locally against it.
 
 ```bash
 cd frontend
-cp .env.local.example .env.local   # NEXT_PUBLIC_API_URL=http://localhost:5000
+cp .env.local.example .env.local
+# set NEXT_PUBLIC_API_URL=<ApiUrl from the SAM deploy, no trailing slash>
 npm install
-npm run dev                        # → http://localhost:3000
+npm run dev        # → http://localhost:3000
 ```
 
-## Usage walkthrough
+`http://localhost:3000` is already in the API CORS allow-list and must
+also be in the bucket CORS origins (below) for local uploads to work.
+Backend unit tests run with the dev requirements in `backend/`.
 
-1. **Photographer:** log in at `/login` as the admin → **Photographer Studio**
-   (`/admin`) → create an event → a QR code + shareable link
-   (`/join/<event-slug>`) is generated.
-2. Upload the event photos for that event. Each photo is scanned locally;
-   the UI shows how many faces were detected per photo. Hover a photo to
-   **edit** it (rotate/flip, re-scans faces automatically) or delete it.
-   The **Users** tab lists every account — grant or revoke access with one
-   tap (revoked users can't sign in).
-3. **Guest:** scans the QR → signs up → uploads a selfie as their Face ID.
-4. The guest opens **My Gallery** (`/gallery`), enters the event code, and
-   sees only their matched photos with a match-score badge. They can view,
-   download, or delete their own photos.
+## AWS Lambda deployment
 
-## Couple's Gallery (bride & groom — private, passcode-only)
+Everything runs in **ap-southeast-2 (Sydney)** — the region of the
+existing bucket. The SAM stack creates the HTTP API, both Lambda
+functions and the three DynamoDB tables. It does **not** create or
+manage the S3 bucket (it already exists, private, versioning on), so
+bucket CORS, the derivative notification and the lifecycle rule are
+one-time CLI steps after the first deploy (steps 3–5). That split is
+deliberate: a SAM S3 event source would try to own the bucket, and a
+custom resource rewriting the bucket's notification configuration
+would silently replace any other notifications on it.
 
-A separate flow from guest matching: one private gallery per event, just for
-the couple.
+### 1. Deploy the backend with SAM (AWS CloudShell)
 
-**Photographer (admin, in the Studio → Couple's Gallery tab):**
+Open **CloudShell** in the AWS console (region: Asia Pacific —
+Sydney), then:
 
-1. Pick the event, set a **passcode** for the couple (min 4 characters —
-   stored only as a hash, never plaintext). Change it anytime; the old one
-   stops working immediately.
-2. Upload the couple's **photos and videos** — they go to the client's
-   Cloudinary account (permanent storage), not local disk.
-3. Copy the **shareable gallery link** and send it to the couple along with
-   the passcode (send the two separately).
+```bash
+git clone <this-repo-url> moments
+cd moments
+sam --version
+sam build
+sam deploy --guided
+```
 
-**Bride & groom:**
+`sam build` pip-installs `backend/requirements.txt` for python3.12 /
+arm64 (Pillow ships manylinux aarch64 wheels). Answer the guided
+prompts:
 
-1. Open the private link — format:
-   `https://<your-snapfind-site>/couple-gallery?event=<event-slug>`
-   (e.g. `https://snapfind-sigma.vercel.app/couple-gallery?event=ananyas-wedding`).
-   No link yet? Open `/couple-gallery` and paste the link or event code.
-2. Enter **only the passcode** — no account, no signup. The unlock lasts
-   24 hours in that browser tab.
-3. View photos in a lightbox, play videos, download single items or
-   **Download all**. Lock the gallery again from the page when done.
+| Prompt | Value |
+|---|---|
+| Stack Name | `moments-backend` |
+| AWS Region | `ap-southeast-2` |
+| Parameter AdminEmail | the photographer's login email |
+| Parameter AdminName | `Admin` (or the photographer's name) |
+| Parameter AdminPassword | a strong password (hidden input; ≥10 chars) |
+| Parameter JwtSecret | output of `openssl rand -hex 32` (run it first, save it in a password manager) |
+| Parameter FrontendUrl | `https://moments.dknottphotography.in` |
+| Parameter BucketName | `dknott-moments-media` |
+| Parameter GalleryTokenTtlHours | `24` |
+| Confirm changes before deploy | `y` |
+| Allow SAM CLI IAM role creation | `y` |
+| Disable rollback | `N` (default) |
+| Save arguments to configuration file | `y` |
 
-**Security:** each couple has their own link + passcode. Without the
-passcode, the API returns no media URLs at all — the public gallery endpoint
-reveals only the event name and media count, and a wrong passcode gets a
-401 with no hint. Gallery media never appears in guest face matching.
+> ⚠️ The saved `samconfig.toml` contains the AdminPassword and
+> JwtSecret **in plain text**. It is in `.gitignore` — never commit
+> or share it. Later deploys are just `sam build && sam deploy`.
 
-**Cloudinary setup (client steps — required before the first gallery upload):**
+When the deploy finishes, note the **Outputs**, especially:
 
-1. In the **client's** Cloudinary account (not the developer's): Settings →
-   Upload → Add upload preset → **Signing mode: Unsigned**. Allow image and
-   video uploads. Note the preset name.
-2. On the Render backend service (`snapfind-backend` → Environment), set:
-   - `CLOUDINARY_CLOUD_NAME` = the client's cloud name
-   - `CLOUDINARY_UPLOAD_PRESET` = the unsigned preset name
-   - `CLOUDINARY_FOLDER` = `snapfind` (optional, default)
-   Then restart/redeploy the service.
-3. Until those are set, gallery uploads are rejected with a clear error —
-   gallery media is never silently stored on local disk, because local disk
-   on a free host is wiped on restart.
+- `ApiUrl` — e.g. `https://abc123.execute-api.ap-southeast-2.amazonaws.com`
+  (needed for Vercel + `frontend/vercel.json`, step 6)
+- `DerivativeFunctionArn` — needed for the bucket notification (step 4)
 
-**Limits to know:** Cloudinary free tier = 25 GB storage + 25 GB bandwidth
-per month. Deleting a gallery item removes it from the gallery immediately,
-but the file stays in the client's Cloudinary media library until removed
-there (deleting from Cloudinary's side needs an API secret, which this app
-deliberately does not hold).
+You can re-print them anytime:
+
+```bash
+aws cloudformation describe-stacks --stack-name moments-backend \
+  --region ap-southeast-2 --query "Stacks[0].Outputs" --output table
+```
+
+Backend environment variables are set by the template: `S3_BUCKET`,
+`USERS_TABLE` / `GALLERIES_TABLE` / `MEDIA_TABLE` (defaults
+`moments-users` / `moments-galleries` / `moments-media`),
+`FRONTEND_URL`, `BACKEND_URL` (empty = derive from request host),
+`ADMIN_EMAIL` / `ADMIN_NAME` / `ADMIN_PASSWORD`, `JWT_SECRET`,
+`GALLERY_TOKEN_TTL_HOURS`. No AWS access keys anywhere — the Lambda
+execution roles carry least-privilege DynamoDB + bucket policies.
+
+**DynamoDB capacity:** provisioned throughput totals **17 RCU / 17
+WCU** (users 3/3 + email-index 2/2, galleries 3/3 + slug-index 2/2 +
+admin-index 2/2, media 3/3 + gallery-index 2/2), inside the
+always-free 25 RCU + 25 WCU account allowance. Tables have
+`DeletionPolicy: Retain` — deleting the stack does not delete data
+(but redeploying with the same table names then fails until the
+retained tables are removed or imported). Point-in-time recovery is
+off (billed per GB-month); turn it on in the console if wanted.
+
+### 2. Verify the API
+
+```bash
+curl https://<api-id>.execute-api.ap-southeast-2.amazonaws.com/api/health
+# {"status":"ok","gallery_storage":"s3","database":"dynamodb",
+#  "s3_bucket":"dknott-moments-media","s3_region":"ap-southeast-2",
+#  "dynamodb_tables":{"users":"moments-users","galleries":"moments-galleries","media":"moments-media"}}
+```
+
+### 3. Bucket CORS (one-time — required for browser uploads)
+
+The browser PUTs files straight to S3, so the bucket must allow the
+frontend origin. This **replaces** the bucket's CORS configuration;
+check the current one first (`aws s3api get-bucket-cors --bucket
+dknott-moments-media`) and merge if something else is there.
+
+```bash
+cat > cors.json <<'EOF'
+{
+  "CORSRules": [
+    {
+      "AllowedOrigins": [
+        "https://moments.dknottphotography.in",
+        "http://localhost:3000"
+      ],
+      "AllowedMethods": ["PUT", "GET", "HEAD"],
+      "AllowedHeaders": ["*"],
+      "ExposeHeaders": ["ETag"],
+      "MaxAgeSeconds": 3600
+    }
+  ]
+}
+EOF
+aws s3api put-bucket-cors --bucket dknott-moments-media \
+  --cors-configuration file://cors.json
+aws s3api get-bucket-cors --bucket dknott-moments-media
+```
+
+(The stack output `BucketCorsCommand` prints the same command in
+one-line form.)
+
+### 4. Bucket notification → derivative Lambda (one-time)
+
+So every uploaded original under `originals/` triggers preview
+building. The stack already created the Lambda permission for S3;
+this wires the bucket to it. ⚠️
+`put-bucket-notification-configuration` **replaces the bucket's whole
+notification configuration** — first run
+`aws s3api get-bucket-notification-configuration --bucket
+dknott-moments-media` and merge if other notifications exist.
+
+```bash
+# Replace the ARN with the DerivativeFunctionArn stack output.
+cat > notification.json <<'EOF'
+{
+  "LambdaFunctionConfigurations": [
+    {
+      "Id": "moments-derivatives",
+      "LambdaFunctionArn": "arn:aws:lambda:ap-southeast-2:<account-id>:function:<DerivativeFunctionName>",
+      "Events": ["s3:ObjectCreated:*"],
+      "Filter": {
+        "Key": {
+          "FilterRules": [{ "Name": "prefix", "Value": "originals/" }]
+        }
+      }
+    }
+  ]
+}
+EOF
+aws s3api put-bucket-notification-configuration \
+  --bucket dknott-moments-media \
+  --notification-configuration file://notification.json
+aws s3api get-bucket-notification-configuration --bucket dknott-moments-media
+```
+
+The `originals/` prefix matters: derivatives are written under
+`previews/`, so they never re-trigger the function. (Stack output
+`BucketNotificationCommand` prints this with the real ARN filled in.)
+
+### 5. Bucket lifecycle (one-time, cost control)
+
+Originals are the archive copy (couples only download watermarked
+copies), so move them to Glacier Instant Retrieval after 30 days;
+previews stay on Standard for fast delivery. Also abort abandoned
+multipart uploads and expire noncurrent versions (versioning is on,
+so deletes otherwise keep paying for old versions forever). ⚠️ This
+replaces the bucket's lifecycle configuration — check
+`aws s3api get-bucket-lifecycle-configuration --bucket
+dknott-moments-media` first and merge if rules already exist.
+
+```bash
+cat > lifecycle.json <<'EOF'
+{
+  "Rules": [
+    {
+      "ID": "originals-to-glacier-ir",
+      "Status": "Enabled",
+      "Filter": {
+        "And": {
+          "Prefix": "originals/",
+          "Tags": [{ "Key": "moments-tier", "Value": "full" }]
+        }
+      },
+      "Transitions": [
+        { "Days": 30, "StorageClass": "GLACIER_IR" }
+      ]
+    },
+    {
+      "ID": "cleanup",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "" },
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 7 },
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 30 },
+      "Expiration": { "ExpiredObjectDeleteMarker": true }
+    }
+  ]
+}
+EOF
+aws s3api put-bucket-lifecycle-configuration \
+  --bucket dknott-moments-media \
+  --lifecycle-configuration file://lifecycle.json
+```
+
+Note the tag condition: the rule only archives originals tagged
+`moments-tier=full`. If originals are not being tagged, either tag
+them at upload/complete time or drop the `Tags` condition and archive
+everything under `originals/` by prefix alone. No rule touches
+`previews/`, so delivered copies stay on Standard.
+
+### 6. Frontend on Vercel
+
+1. In `frontend/vercel.json`, replace `REPLACE-WITH-API-ID` with the
+   `ApiUrl` host from step 1 (e.g.
+   `abc123.execute-api.ap-southeast-2.amazonaws.com`), commit and push.
+   This is the crawler-preview redirect: WhatsApp/Facebook/etc.
+   user-agents hitting `/couple-gallery?gallery=<slug>` get a 307 to
+   `GET <ApiUrl>/api/og/gallery?gallery=<slug>`, which returns the OG
+   tags (cover photo, couple's name) for the link preview. A redirect
+   is used on purpose — the static couple-gallery page exists on
+   Vercel's filesystem and filesystem hits beat rewrites, so a rewrite
+   would never reach the API. Humans never match the user-agent rule.
+2. Vercel → **Add New Project** → import this repo →
+   **Root Directory: `frontend`** → framework preset **Next.js**
+   (defaults are fine; the app is a static export).
+3. Environment variable (Production, and Preview if wanted):
+   `NEXT_PUBLIC_API_URL` = the `ApiUrl` from step 1, **no trailing
+   slash**. It is baked in at build time — changing it needs a
+   redeploy.
+4. Deploy, then **Settings → Domains** → add
+   `moments.dknottphotography.in` and create the DNS record Vercel
+   shows (typically a `CNAME` for `moments` →
+   `cname.vercel-dns.com`) at the domain's DNS host.
+5. If the final frontend domain ever differs from the `FrontendUrl`
+   stack parameter, update the parameter and redeploy the stack
+   (CORS, share links and OG URLs all derive from it), and update the
+   bucket CORS origins to match.
+
+### 7. Smoke test
+
+1. `curl <ApiUrl>/api/health` → `gallery_storage: "s3"`,
+   `database: "dynamodb"` (step 2).
+2. Open `https://moments.dknottphotography.in/login` and sign in with
+   the `AdminEmail` / `AdminPassword` from the deploy (the admin
+   account is seeded from those values). If login fails, check the
+   ApiFunction CloudWatch logs.
+3. Photographer Studio → create a test gallery → set a 4-digit PIN →
+   upload a photo. It should appear as "Processing…" and, after a
+   refresh a few seconds later, show the watermarked preview. If it
+   stays processing, check the DerivativeFunction CloudWatch logs and
+   that step 4's notification exists.
+4. Open the gallery link in a private/incognito window, enter the
+   PIN, view + download the photo.
+5. Crawler preview: `curl -I -A "WhatsApp/2.0"
+   "https://moments.dknottphotography.in/couple-gallery?gallery=<slug>"`
+   → `307` with `Location: <ApiUrl>/api/og/gallery?gallery=<slug>`;
+   then paste the link into WhatsApp and confirm the cover preview.
+6. Delete the test gallery when done.
+
+### Updating / rolling back
+
+- Backend change: `sam build && sam deploy` in CloudShell (saved
+  `samconfig.toml` carries the parameters). Frontend change: push to
+  git; Vercel redeploys.
+- Manual zip fallback (console upload):
+  `./scripts/build_lambda_zip.sh` builds `dist/moments-lambda.zip`
+  (python3.12/arm64 wheels; boto3 excluded — the Lambda runtime
+  provides it) for both functions.
+- Deleting the stack removes the API and functions but **retains**
+  the DynamoDB tables and never touches the bucket.
 
 ## API reference
 
 | Method | Route | Auth | Description |
 |--------|-------|------|-------------|
-| GET | `/api/health` | – | Status + face-AI availability |
-| POST | `/api/auth/signup` | – | `{name,phone,email,password}` (validated) → `{token,user}` |
+| GET | `/api/health` | – | `{status, gallery_storage:"s3", database:"dynamodb", s3_bucket, s3_region, dynamodb_tables}` |
+| POST | `/api/auth/signup` | – | `{name,email,password,phone}` → `{token,user}` |
 | POST | `/api/auth/login` | – | `{email,password}` → `{token,user}` |
 | GET | `/api/auth/me` | Bearer | Current user |
-| GET | `/api/events/<slug>` | – | Public event info (for the join page) |
-| POST | `/api/admin/events` | Admin | Create event → `{event}` incl. `qr_url`, `join_url` |
-| GET | `/api/admin/events` | Admin | List own events |
-| DELETE | `/api/admin/events/<id>` | Admin | Delete event + files |
-| POST | `/api/admin/events/<id>/photos` | Admin | Multipart `files[]` → face-indexed photos |
-| GET | `/api/admin/events/<id>/photos` | Admin | List photos |
-| DELETE | `/api/admin/photos/<id>` | Admin | Delete a photo |
-| PUT | `/api/admin/photos/<id>` | Admin | Multipart `file` replaces the photo image, re-runs face detection |
-| GET | `/api/admin/users` | Admin | List all users (for access control) |
-| PATCH | `/api/admin/users/<id>` | Admin | `{is_active}` — grant/revoke a user's access |
-| POST | `/api/guest/selfie` | Bearer | Multipart `selfie` → stores Face ID embedding |
-| GET | `/api/guest/matches?event=<slug>` | Bearer | Matched photos with `score` |
-| GET | `/api/guest/download/<id>` | Bearer | Download a matched photo |
-| DELETE | `/api/guest/photos/<id>` | Bearer | Guest deletes a photo they matched |
-| GET | `/api/gallery/<slug>` | – | Public gallery info: event name + media count only (no URLs, no passcode hint) |
-| POST | `/api/gallery/<slug>/unlock` | – | `{passcode}` → gallery-scoped JWT (24 h). Wrong passcode → 401 |
-| GET | `/api/gallery/<slug>/media` | Gallery JWT | Gallery media: Cloudinary URLs, posters, `media_type`, download URLs |
-| PUT | `/api/admin/events/<id>/passcode` | Admin | Set/change gallery passcode (`{passcode}`); empty string removes it |
-| POST | `/api/admin/events/<id>/gallery` | Admin | Multipart `files[]` (photos + videos) → Cloudinary gallery media. 503 if Cloudinary not configured |
-| GET | `/api/admin/events/<id>/gallery` | Admin | List gallery media + share link + passcode status |
+| GET | `/api/gallery/<slug>` | – | Public gallery info: name + media count only (no URLs) |
+| POST | `/api/gallery/<slug>/unlock` | – | `{passcode}` → gallery-scoped JWT |
+| GET | `/api/gallery/<slug>/media` | Gallery JWT | Media with presigned S3 URLs, `media_type`, `status` |
+| GET | `/api/gallery/<slug>/qr.png` | – | QR code image for the share link |
+| GET | `/api/og/gallery?gallery=<slug>` | – | HTML with OG tags for link-preview crawlers |
+| GET | `/api/admin/galleries` | Admin | List own galleries |
+| POST | `/api/admin/galleries` | Admin | `{name}` → create gallery |
+| DELETE | `/api/admin/galleries/<id>` | Admin | Delete gallery |
+| PUT | `/api/admin/galleries/<id>/passcode` | Admin | Set/change the 4-digit PIN |
+| PUT | `/api/admin/galleries/<id>/cover` | Admin | `{media_id}` WhatsApp display picture |
+| PUT | `/api/admin/galleries/<id>/rename` | Admin | Rename (slug/link unchanged) |
+| POST | `/api/admin/galleries/<id>/media/presign` | Admin | `{folder, files:[{filename,content_type,size}]}` → `{uploads:[{media_id,filename,upload_url,key,headers,expires_in}], errors}` |
+| POST | `/api/admin/galleries/<id>/media/complete` | Admin | `{media_ids:[…]}` after direct-to-S3 PUTs → `{media, gallery_media_count, errors}` |
+| GET | `/api/admin/galleries/<id>/media` | Admin | List gallery media |
+| DELETE | `/api/admin/gallery-media/<id>` | Admin | Delete one media item |
+| PUT | `/api/admin/gallery-media/<id>/watermark` | Admin | `{size}` logo size % for one photo |
+| PUT | `/api/admin/galleries/<id>/watermark` | Admin | `{size}` logo size % for the whole gallery |
+| GET | `/api/admin/users` | Admin | List users |
+| PATCH | `/api/admin/users/<id>` | Admin | `{is_active}` / `{role}` access control |
 
-## Tuning face matching
+Media payloads carry `status`: `processing` (preview being built,
+URLs may be empty), `uploaded`, or `ready`.
 
-`FACE_MATCH_THRESHOLD` (default `0.60`) is the max cosine **distance** for a
-match — lower is stricter. DeepFace's own default for ArcFace+cosine is 0.68.
-If guests miss photos they're in, raise it slightly (e.g. `0.65`); if strangers
-match, lower it (e.g. `0.50`).
+## Security notes
 
-## Production notes
-
-- Run Flask behind gunicorn: `gunicorn app:app -w 2 --timeout 300`
-  (face embedding can take seconds per photo on CPU).
-- For real workloads, move embedding to a background worker (RQ/Celery) so
-  uploads return instantly; the schema already stores `faces_detected`.
-- Serve over HTTPS and put the `static/` folder behind your web server.
-- SQLite is fine for hundreds of events; switch `DATABASE_URL` to Postgres
-  for serious scale.
-
-## Troubleshooting
-
-- **`deepface` install is heavy** — it pulls TensorFlow. Use Python 3.9–3.11
-  and expect a large download. No dlib / Haar cascades needed.
-- **No faces detected** — RetinaFace needs reasonably clear faces; the selfie
-  endpoint returns 422 with a helpful message if none is found.
-- **Port conflicts** — backend `:5000`, frontend `:3000`; change via
-  `BACKEND_URL`/`FRONTEND_URL` and `NEXT_PUBLIC_API_URL`.
-
-## Deploy — public link anyone can open (free)
-
-The app ships as **one Docker container**: the Next.js site is statically
-exported and served by Flask itself, so the website, API and face AI share
-a single port and a single public URL. QR codes and share links are derived
-from the request host automatically.
-
-**Hugging Face Spaces (recommended, free, no credit card):**
-
-1. Create a free account at huggingface.co and a **New Space** → choose the
-   **Docker** SDK → set the port to `7860`.
-2. Push this folder to the Space repo:
-   ```bash
-   git clone https://huggingface.co/spaces/<your-username>/<space-name>
-   cp -r samaro-clone/* <space-name>/   # Dockerfile must be at repo root
-   cd <space-name> && git add . && git commit -m "SnapFind" && git push
-   ```
-3. The Space builds (~10 min first time: TensorFlow + model weights) and
-   your app is live at `https://<your-username>-<space-name>.hf.space`.
-
-First-visit notes: the admin account is created from `ADMIN_EMAIL` /
-`ADMIN_PASSWORD` (set them as Space **Secrets** to change the defaults);
-the ArcFace + RetinaFace weights download once into the Space disk.
-
-**Any Docker host** works the same way:
-```bash
-docker build -t snapfind .
-docker run -p 7860:7860 -e ADMIN_PASSWORD='pick-something-strong' snapfind
-```
+- The S3 bucket stays fully private (Block Public Access on); every
+  upload/download is a short-lived presigned URL, and clean originals
+  are never served — only watermarked copies.
+- Without the PIN the API returns no media URLs at all; the public
+  gallery endpoint reveals only the name and media count, and a wrong
+  PIN gets a 401 with no hint. PINs are stored hashed, never plaintext.
+- No AWS keys, passwords or secrets in git. Deploy-time secrets live
+  in Lambda environment variables (and, locally, the gitignored
+  `samconfig.toml`).
 
 ## License
 

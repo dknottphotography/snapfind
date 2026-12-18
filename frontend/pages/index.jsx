@@ -48,8 +48,8 @@ const FEATURES = [
   },
   {
     icon: "⬢",
-    title: "Permanent Cloudinary storage",
-    desc: "Photos and videos live on Cloudinary, not on a server disk that gets wiped on restart. The gallery stays up as long as you need it.",
+    title: "Permanent private storage",
+    desc: "Photos and videos live in private cloud storage, not on a server disk that gets wiped on restart. The gallery stays up as long as you need it.",
   },
   {
     icon: "▤",

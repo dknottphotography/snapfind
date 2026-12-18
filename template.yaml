@@ -1,0 +1,413 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Moments backend: API Gateway HTTP API + Lambda (Flask) + DynamoDB,
+  with gallery media in the EXISTING private S3 bucket (referenced by
+  name, never created or deleted by this stack). Frontend is on Vercel.
+  Deploy in ap-southeast-2 (Sydney), the bucket's region. See the
+  "AWS Lambda deployment" section of README.md for the full runbook,
+  including the one-time bucket CORS / notification / lifecycle steps
+  that cannot live in this template because the bucket already exists.
+
+Parameters:
+  AdminEmail:
+    Type: String
+    Description: Email of the seeded admin (photographer) account.
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    ConstraintDescription: Must be a valid email address.
+  AdminName:
+    Type: String
+    Default: Admin
+    Description: Display name of the seeded admin account.
+  AdminPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 10
+    Description: >-
+      Password for the seeded admin account. Entered at deploy time,
+      never committed to git. Note samconfig.toml (written by
+      `sam deploy --guided`) stores it in plain text — it is
+      gitignored; do not commit or share it.
+  JwtSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: >-
+      Secret used to sign login/gallery JWTs. Generate one with
+      `openssl rand -hex 32` and store it in a password manager.
+      Changing it later signs everyone out.
+  FrontendUrl:
+    Type: String
+    Default: https://moments.dknottphotography.in
+    Description: >-
+      Public frontend origin (no trailing slash). Used for API CORS,
+      gallery share links and OG tags. If the domain changes, update
+      this parameter and redeploy.
+  BucketName:
+    Type: String
+    Default: dknott-moments-media
+    Description: >-
+      EXISTING private S3 bucket for gallery media (same region as
+      this stack, versioning on). This stack only references it by
+      name; it does not create, modify or delete the bucket.
+  GalleryTokenTtlHours:
+    # String (not Number) so it can be used directly as a Lambda
+    # environment variable value.
+    Type: String
+    Default: "24"
+    AllowedPattern: "^[0-9]+$"
+    ConstraintDescription: Must be a whole number of hours.
+    Description: How long a couple's gallery unlock (PIN) token lasts.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - arm64
+    # CodeUri backend/ + requirements.txt: `sam build` pip-installs the
+    # requirements for arm64 (Pillow etc. ship manylinux aarch64 wheels).
+    # boto3 is also provided by the Lambda runtime; including the pinned
+    # copy from requirements.txt is harmless.
+
+Resources:
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Description: Moments API (Flask on Lambda)
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref FrontendUrl
+          - http://localhost:3000
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        AllowHeaders:
+          - authorization
+          - content-type
+        MaxAge: 86400
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: python3.12
+      BuildArchitecture: arm64
+    Properties:
+      Description: Moments API (Flask) behind API Gateway HTTP API
+      CodeUri: backend/
+      Handler: lambda_handler.handler
+      MemorySize: 1024
+      # HTTP API integrations cap at 30s; stay just under it. File bytes
+      # never pass through here (browser PUTs straight to S3 via
+      # presigned URLs), so this only covers JSON + presigning.
+      Timeout: 29
+      Environment:
+        Variables:
+          S3_BUCKET: !Ref BucketName
+          USERS_TABLE: !Ref UsersTable
+          GALLERIES_TABLE: !Ref GalleriesTable
+          MEDIA_TABLE: !Ref MediaTable
+          FRONTEND_URL: !Ref FrontendUrl
+          # Empty: backend derives its public URL from the request Host
+          # (the execute-api host). Set this only if a custom API
+          # domain is added later.
+          BACKEND_URL: ""
+          ADMIN_EMAIL: !Ref AdminEmail
+          ADMIN_NAME: !Ref AdminName
+          ADMIN_PASSWORD: !Ref AdminPassword
+          JWT_SECRET: !Ref JwtSecret
+          GALLERY_TOKEN_TTL_HOURS: !Ref GalleryTokenTtlHours
+      Policies:
+        - Statement:
+            - Sid: DynamoDbCrudAllTablesAndIndexes
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:Scan
+                - dynamodb:BatchGetItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
+                - dynamodb:DescribeTable
+              Resource:
+                - !GetAtt UsersTable.Arn
+                - !Sub "${UsersTable.Arn}/index/*"
+                - !GetAtt GalleriesTable.Arn
+                - !Sub "${GalleriesTable.Arn}/index/*"
+                - !GetAtt MediaTable.Arn
+                - !Sub "${MediaTable.Arn}/index/*"
+            - Sid: S3ObjectsInMediaBucket
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+                - s3:DeleteObjectVersion
+                - s3:GetObjectTagging
+                - s3:PutObjectTagging
+                - s3:DeleteObjectTagging
+                - s3:AbortMultipartUpload
+                - s3:ListMultipartUploadParts
+              Resource: !Sub "arn:aws:s3:::${BucketName}/*"
+            - Sid: S3ListMediaBucket
+              Effect: Allow
+              Action:
+                - s3:ListBucket
+                - s3:ListBucketVersions
+                - s3:ListBucketMultipartUploads
+                - s3:GetBucketLocation
+              Resource: !Sub "arn:aws:s3:::${BucketName}"
+      Events:
+        ApiProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /{proxy+}
+            Method: ANY
+        ApiRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /
+            Method: ANY
+
+  DerivativeFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: python3.12
+      BuildArchitecture: arm64
+    Properties:
+      Description: >-
+        Builds watermarked previews/full copies when an original lands
+        in S3 (triggered by a bucket notification added once via CLI —
+        see README; the bucket pre-exists this stack).
+      CodeUri: backend/
+      Handler: lambda_handler.derivative_handler
+      MemorySize: 1536
+      Timeout: 300
+      Environment:
+        Variables:
+          S3_BUCKET: !Ref BucketName
+          USERS_TABLE: !Ref UsersTable
+          GALLERIES_TABLE: !Ref GalleriesTable
+          MEDIA_TABLE: !Ref MediaTable
+          FRONTEND_URL: !Ref FrontendUrl
+          BACKEND_URL: ""
+          GALLERY_TOKEN_TTL_HOURS: !Ref GalleryTokenTtlHours
+          # Deliberately NO admin password / JWT secret here: this
+          # function only reacts to S3 events.
+      Policies:
+        - Statement:
+            - Sid: DynamoDbMediaTableCrud
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:Scan
+                - dynamodb:BatchGetItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
+                - dynamodb:DescribeTable
+              Resource:
+                - !GetAtt MediaTable.Arn
+                - !Sub "${MediaTable.Arn}/index/*"
+            - Sid: S3ObjectsInMediaBucket
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+                - s3:DeleteObjectVersion
+                - s3:GetObjectTagging
+                - s3:PutObjectTagging
+                - s3:DeleteObjectTagging
+                - s3:AbortMultipartUpload
+                - s3:ListMultipartUploadParts
+              Resource: !Sub "arn:aws:s3:::${BucketName}/*"
+            - Sid: S3ListMediaBucket
+              Effect: Allow
+              Action:
+                - s3:ListBucket
+                - s3:ListBucketVersions
+                - s3:ListBucketMultipartUploads
+                - s3:GetBucketLocation
+              Resource: !Sub "arn:aws:s3:::${BucketName}"
+
+  # Lets S3 invoke the derivative function. The notification itself is
+  # configured on the pre-existing bucket with one CLI command after
+  # deploy (README step "Bucket notification"); a SAM S3 event source
+  # would try to own/manage the bucket, and a custom-resource Lambda
+  # that rewrites BucketNotificationConfiguration would silently
+  # replace any other notifications and fail stack deletes — the
+  # documented CLI step is simpler and safer here.
+  DerivativeS3Permission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref DerivativeFunction
+      Principal: s3.amazonaws.com
+      SourceArn: !Sub "arn:aws:s3:::${BucketName}"
+      SourceAccount: !Ref AWS::AccountId
+
+  # Provisioned capacity sized to stay inside the DynamoDB always-free
+  # allowance (25 RCU + 25 WCU total across the account):
+  #   users     3/3 + email-index   2/2 = 5/5
+  #   galleries 3/3 + slug-index    2/2 + admin-index 2/2 = 7/7
+  #   media     3/3 + gallery-index 2/2 = 5/5
+  #   TOTAL                                 17 RCU / 17 WCU  (< 25/25)
+  # Point-in-time recovery is left off (it is billed per GB-month);
+  # DeletionPolicy Retain keeps the data if the stack is ever deleted.
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: moments-users
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 3
+        WriteCapacityUnits: 3
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: email
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: email-index
+          KeySchema:
+            - AttributeName: email
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+          ProvisionedThroughput:
+            ReadCapacityUnits: 2
+            WriteCapacityUnits: 2
+      SSESpecification:
+        SSEEnabled: true
+
+  GalleriesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: moments-galleries
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 3
+        WriteCapacityUnits: 3
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: slug
+          AttributeType: S
+        - AttributeName: admin_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: slug-index
+          KeySchema:
+            - AttributeName: slug
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+          ProvisionedThroughput:
+            ReadCapacityUnits: 2
+            WriteCapacityUnits: 2
+        - IndexName: admin-index
+          KeySchema:
+            - AttributeName: admin_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+          ProvisionedThroughput:
+            ReadCapacityUnits: 2
+            WriteCapacityUnits: 2
+      SSESpecification:
+        SSEEnabled: true
+
+  MediaTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: moments-media
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 3
+        WriteCapacityUnits: 3
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: gallery_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: gallery-index
+          KeySchema:
+            - AttributeName: gallery_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+          ProvisionedThroughput:
+            ReadCapacityUnits: 2
+            WriteCapacityUnits: 2
+      SSESpecification:
+        SSEEnabled: true
+
+Outputs:
+  ApiUrl:
+    Description: >-
+      Backend base URL. Set as NEXT_PUBLIC_API_URL in Vercel (no
+      trailing slash) and replace REPLACE-WITH-API-ID in
+      frontend/vercel.json with this host.
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  ApiFunctionName:
+    Description: API Lambda function name (CloudWatch logs).
+    Value: !Ref ApiFunction
+  DerivativeFunctionName:
+    Description: Derivative (preview builder) Lambda function name.
+    Value: !Ref DerivativeFunction
+  DerivativeFunctionArn:
+    Description: Derivative function ARN (needed for the bucket notification).
+    Value: !GetAtt DerivativeFunction.Arn
+  UsersTableName:
+    Value: !Ref UsersTable
+  GalleriesTableName:
+    Value: !Ref GalleriesTable
+  MediaTableName:
+    Value: !Ref MediaTable
+  BucketName:
+    Description: Existing media bucket referenced by this stack.
+    Value: !Ref BucketName
+  BucketCorsCommand:
+    Description: >-
+      One-time bucket CORS setup (browser direct-to-S3 uploads).
+      Full JSON + verification in README; this is the short form.
+    Value: !Sub >-
+      aws s3api put-bucket-cors --bucket ${BucketName}
+      --cors-configuration '{"CORSRules":[{"AllowedOrigins":["${FrontendUrl}","http://localhost:3000"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["*"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":3600}]}'
+  BucketNotificationCommand:
+    Description: >-
+      One-time bucket notification so originals trigger the derivative
+      function. WARNING: put-bucket-notification-configuration replaces
+      the bucket's whole notification config — check the current one
+      first and merge if anything else is there (README shows how).
+    Value: !Sub >-
+      aws s3api put-bucket-notification-configuration --bucket ${BucketName}
+      --notification-configuration '{"LambdaFunctionConfigurations":[{"Id":"moments-derivatives","LambdaFunctionArn":"${DerivativeFunction.Arn}","Events":["s3:ObjectCreated:*"],"Filter":{"Key":{"FilterRules":[{"Name":"prefix","Value":"originals/"}]}}}]}'
