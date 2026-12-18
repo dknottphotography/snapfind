@@ -107,13 +107,11 @@ jobs:
       - name: SAM build
         run: sam build
 
-      # Secrets reach SAM through a samconfig.toml generated on the
-      # runner from environment variables. Each Key=Value pair is
-      # shlex-quoted, so passwords containing spaces, quotes, $ or
-      # backslashes survive SAM's parameter-override parsing intact.
-      # The file lives only on the ephemeral runner, is gitignored,
-      # and its contents are never echoed (GitHub also masks the
-      # secret values in logs).
+      # samconfig.toml carries only non-secret deploy settings.
+      # Secret parameters are passed as CLI --parameter-overrides
+      # arguments from env vars, so passwords containing spaces,
+      # quotes or $ survive intact (samconfig shlex-quoting broke
+      # SAM's parser: AdminPassword arrived empty, 18 Dec 2026).
       - name: Generate samconfig.toml from env (secrets never echoed)
         env:
           ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
@@ -125,18 +123,6 @@ jobs:
           import os
           import shlex
 
-          params = {
-              "AdminEmail": os.environ["ADMIN_EMAIL"],
-              "AdminName": "Admin",
-              "AdminPassword": os.environ["ADMIN_PASSWORD"],
-              "JwtSecret": os.environ["JWT_SECRET"],
-              "FrontendUrl": "https://moments.dknottphotography.in",
-              "BucketName": os.environ["BUCKET_NAME"],
-              "GalleryTokenTtlHours": "24",
-          }
-          overrides = " ".join(
-              shlex.quote(f"{key}={value}") for key, value in params.items()
-          )
           lines = [
               "version = 0.1",
               "",
@@ -147,7 +133,6 @@ jobs:
               "resolve_s3 = true",
               "confirm_changeset = false",
               "fail_on_empty_changeset = false",
-              f"parameter_overrides = {json.dumps(overrides)}",
               "",
           ]
           with open("samconfig.toml", "w", encoding="utf-8") as fh:
@@ -156,7 +141,19 @@ jobs:
           PY
 
       - name: SAM deploy
-        run: sam deploy
+        env:
+          ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: |
+          sam deploy --parameter-overrides \
+            "AdminEmail=$ADMIN_EMAIL" \
+            "AdminName=Admin" \
+            "AdminPassword=$ADMIN_PASSWORD" \
+            "JwtSecret=$JWT_SECRET" \
+            "FrontendUrl=https://moments.dknottphotography.in" \
+            "BucketName=$BUCKET_NAME" \
+            "GalleryTokenTtlHours=24"
 
       - name: Install boto3 for post-deploy steps
         run: pip install --quiet boto3
