@@ -1,0 +1,382 @@
+# Moments backend deployment: GitHub Actions -> AWS.
+# Auth: scoped IAM user access key in GitHub Secrets (Free plan blocks
+# IAM OIDC identity providers; switch to OIDC role after Paid upgrade).
+#
+# One-time repo setup (Settings -> Secrets and variables -> Actions):
+#   Variables: ADMIN_EMAIL          (photographer admin login email)
+#   Secrets:   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (moments-github-deploy IAM user)
+#              ADMIN_PASSWORD       (admin login password, >= 10 chars)
+#              JWT_SECRET           (>= 32 chars, e.g. `openssl rand -hex 32`)
+# See README "AWS Lambda deployment" for the IAM user/policy setup.
+#
+# Deploys run on push to main touching backend/template/workflow, or
+# manually via workflow_dispatch. Pull requests run tests only.
+
+name: Deploy Moments backend
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "template.yaml"
+      - ".github/workflows/deploy-backend.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "template.yaml"
+      - ".github/workflows/deploy-backend.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moments-backend-deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-southeast-2
+  STACK_NAME: moments-backend
+  BUCKET_NAME: dknott-moments-media
+
+jobs:
+  test:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install dev requirements
+        run: pip install -r backend/requirements-dev.txt
+
+      - name: Run backend tests
+        working-directory: backend
+        run: python -m unittest test_moments_lambda -v
+
+  deploy:
+    name: Deploy to AWS (Sydney)
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required repo variables/secrets are set
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: |
+          missing=0
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY ADMIN_EMAIL ADMIN_PASSWORD JWT_SECRET; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is not set (repo Settings -> Secrets and variables -> Actions)"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Configure AWS credentials (IAM user key)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ap-southeast-2
+
+      - name: SAM build
+        run: sam build
+
+      # Secrets reach SAM through a samconfig.toml generated on the
+      # runner from environment variables. Each Key=Value pair is
+      # shlex-quoted, so passwords containing spaces, quotes, $ or
+      # backslashes survive SAM's parameter-override parsing intact.
+      # The file lives only on the ephemeral runner, is gitignored,
+      # and its contents are never echoed (GitHub also masks the
+      # secret values in logs).
+      - name: Generate samconfig.toml from env (secrets never echoed)
+        env:
+          ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import shlex
+
+          params = {
+              "AdminEmail": os.environ["ADMIN_EMAIL"],
+              "AdminName": "Admin",
+              "AdminPassword": os.environ["ADMIN_PASSWORD"],
+              "JwtSecret": os.environ["JWT_SECRET"],
+              "FrontendUrl": "https://moments.dknottphotography.in",
+              "BucketName": os.environ["BUCKET_NAME"],
+              "GalleryTokenTtlHours": "24",
+          }
+          overrides = " ".join(
+              shlex.quote(f"{key}={value}") for key, value in params.items()
+          )
+          lines = [
+              "version = 0.1",
+              "",
+              "[default.deploy.parameters]",
+              f"stack_name = {json.dumps(os.environ['STACK_NAME'])}",
+              f"region = {json.dumps(os.environ['AWS_REGION'])}",
+              'capabilities = "CAPABILITY_IAM"',
+              "resolve_s3 = true",
+              "confirm_changeset = false",
+              "fail_on_empty_changeset = false",
+              f"parameter_overrides = {json.dumps(overrides)}",
+              "",
+          ]
+          with open("samconfig.toml", "w", encoding="utf-8") as fh:
+              fh.write("\n".join(lines))
+          print("samconfig.toml generated (values not printed)")
+          PY
+
+      - name: SAM deploy
+        run: sam deploy
+
+      - name: Install boto3 for post-deploy steps
+        run: pip install --quiet boto3
+
+      - name: Stack outputs
+        id: outputs
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          out = subprocess.check_output(
+              [
+                  "aws", "cloudformation", "describe-stacks",
+                  "--stack-name", os.environ["STACK_NAME"],
+                  "--region", os.environ["AWS_REGION"],
+                  "--query", "Stacks[0].Outputs",
+                  "--output", "json",
+              ],
+              text=True,
+          )
+          outputs = {o["OutputKey"]: o["OutputValue"] for o in json.loads(out)}
+          api_url = outputs["ApiUrl"].rstrip("/")
+          derivative_arn = outputs["DerivativeFunctionArn"]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"api_url={api_url}\n")
+              fh.write(f"derivative_arn={derivative_arn}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write("## Moments backend deployed\n\n")
+              fh.write(f"- **ApiUrl:** {api_url}\n")
+              fh.write(f"- **DerivativeFunctionArn:** `{derivative_arn}`\n")
+              fh.write(f"- **Bucket:** `{os.environ['BUCKET_NAME']}`\n")
+          print(f"ApiUrl: {api_url}")
+          PY
+
+      # Bucket CORS / notification / lifecycle live outside the SAM
+      # stack (the bucket pre-exists it). Each step reads the current
+      # configuration first and MERGES: unrelated existing rules are
+      # preserved, only our own entries are added/replaced. Safe to
+      # run on every deploy.
+      - name: Bucket CORS (merge, idempotent)
+        run: |
+          python3 - <<'PY'
+          import os
+
+          import boto3
+          from botocore.exceptions import ClientError
+
+          bucket = os.environ["BUCKET_NAME"]
+          s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
+          desired = {
+              "AllowedOrigins": [
+                  "https://moments.dknottphotography.in",
+                  "http://localhost:3000",
+              ],
+              "AllowedMethods": ["PUT", "GET", "HEAD"],
+              "AllowedHeaders": ["*"],
+              "ExposeHeaders": ["ETag"],
+              "MaxAgeSeconds": 3600,
+          }
+          try:
+              existing = s3.get_bucket_cors(Bucket=bucket).get("CORSRules", [])
+          except ClientError as exc:
+              if exc.response["Error"]["Code"] != "NoSuchCORSConfiguration":
+                  raise
+              existing = []
+          if desired in existing:
+              print("Bucket CORS already correct; nothing to do.")
+          else:
+              # Preserve any extra origins/methods/headers already
+              # configured by merging them into our rule.
+              merged = dict(desired)
+              for rule in existing:
+                  for field in ("AllowedOrigins", "AllowedMethods",
+                                "AllowedHeaders", "ExposeHeaders"):
+                      for value in rule.get(field, []):
+                          if value not in merged[field]:
+                              merged[field].append(value)
+                  merged["MaxAgeSeconds"] = max(
+                      merged["MaxAgeSeconds"], rule.get("MaxAgeSeconds", 0)
+                  )
+              if existing:
+                  print(f"Merging with {len(existing)} existing CORS rule(s); "
+                        "extra origins/methods preserved.")
+              s3.put_bucket_cors(
+                  Bucket=bucket, CORSConfiguration={"CORSRules": [merged]}
+              )
+              print("Bucket CORS updated.")
+          PY
+
+      - name: Bucket notification -> derivative Lambda (merge, idempotent)
+        env:
+          DERIVATIVE_ARN: ${{ steps.outputs.outputs.derivative_arn }}
+        run: |
+          python3 - <<'PY'
+          import os
+
+          import boto3
+
+          bucket = os.environ["BUCKET_NAME"]
+          s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
+          ours = {
+              "Id": "moments-derivatives",
+              "LambdaFunctionArn": os.environ["DERIVATIVE_ARN"],
+              "Events": ["s3:ObjectCreated:*"],
+              "Filter": {
+                  "Key": {
+                      "FilterRules": [{"Name": "prefix", "Value": "originals/"}]
+                  }
+              },
+          }
+          current = s3.get_bucket_notification_configuration(Bucket=bucket)
+          current.pop("ResponseMetadata", None)
+          lambda_configs = [
+              c for c in current.get("LambdaFunctionConfigurations", [])
+              if c.get("Id") != "moments-derivatives"
+          ]
+          if lambda_configs or current.get("TopicConfigurations") \
+                  or current.get("QueueConfigurations") \
+                  or current.get("EventBridgeConfiguration"):
+              print("Existing unrelated notification config found; preserving it.")
+          current["LambdaFunctionConfigurations"] = lambda_configs + [ours]
+          s3.put_bucket_notification_configuration(
+              Bucket=bucket, NotificationConfiguration=current
+          )
+          print("Bucket notification set: originals/ -> derivative Lambda.")
+          PY
+
+      - name: Bucket lifecycle (merge, idempotent)
+        run: |
+          python3 - <<'PY'
+          import os
+
+          import boto3
+          from botocore.exceptions import ClientError
+
+          bucket = os.environ["BUCKET_NAME"]
+          s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
+          # Originals (originals/, tagged moments-tier=original) and
+          # watermarked full copies (previews/, tagged moments-tier=full)
+          # archive to Glacier Instant Retrieval after 30 days.
+          # Preview/poster copies stay on Standard for fast delivery.
+          our_rules = [
+              {
+                  "ID": "originals-to-glacier-ir",
+                  "Status": "Enabled",
+                  "Filter": {"Prefix": "originals/"},
+                  "Transitions": [
+                      {"Days": 30, "StorageClass": "GLACIER_IR"}
+                  ],
+              },
+              {
+                  "ID": "full-copies-to-glacier-ir",
+                  "Status": "Enabled",
+                  "Filter": {
+                      "And": {
+                          "Prefix": "previews/",
+                          "Tags": [{"Key": "moments-tier", "Value": "full"}],
+                      }
+                  },
+                  "Transitions": [
+                      {"Days": 30, "StorageClass": "GLACIER_IR"}
+                  ],
+              },
+              {
+                  "ID": "cleanup",
+                  "Status": "Enabled",
+                  "Filter": {"Prefix": ""},
+                  "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7},
+                  "NoncurrentVersionExpiration": {"NoncurrentDays": 30},
+                  "Expiration": {"ExpiredObjectDeleteMarker": True},
+              },
+          ]
+          our_ids = {rule["ID"] for rule in our_rules}
+          try:
+              existing = s3.get_bucket_lifecycle_configuration(
+                  Bucket=bucket
+              ).get("Rules", [])
+          except ClientError as exc:
+              if exc.response["Error"]["Code"] != "NoSuchLifecycleConfiguration":
+                  raise
+              existing = []
+          kept = [r for r in existing if r.get("ID") not in our_ids]
+          if kept:
+              print(f"Preserving {len(kept)} unrelated lifecycle rule(s).")
+          s3.put_bucket_lifecycle_configuration(
+              Bucket=bucket,
+              LifecycleConfiguration={"Rules": kept + our_rules},
+          )
+          print("Bucket lifecycle updated.")
+          PY
+
+      - name: Smoke test /api/health
+        env:
+          API_URL: ${{ steps.outputs.outputs.api_url }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import time
+          import urllib.request
+
+          url = os.environ["API_URL"] + "/api/health"
+          last_error = None
+          for attempt in range(1, 7):
+              try:
+                  with urllib.request.urlopen(url, timeout=30) as resp:
+                      body = resp.read().decode()
+                  print(f"GET {url} -> {body}")
+                  data = json.loads(body)
+                  assert data.get("status") == "ok", data
+                  assert data.get("gallery_storage") == "s3", data
+                  assert data.get("database") == "dynamodb", data
+                  print("Smoke test passed.")
+                  break
+              except Exception as exc:  # cold start / propagation
+                  last_error = exc
+                  print(f"Attempt {attempt} failed: {exc}; retrying in 10s")
+                  time.sleep(10)
+          else:
+              raise SystemExit(f"Smoke test failed: {last_error}")
+          PY
