@@ -14,7 +14,7 @@
           "value": "(?<slug>[^&]+)"
         }
       ],
-      "destination": "https://REPLACE-WITH-API-ID.execute-api.ap-southeast-2.amazonaws.com/api/og/gallery?gallery=:slug",
+      "destination": "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com/api/og/gallery?gallery=:slug",
       "permanent": false
     }
   ]
