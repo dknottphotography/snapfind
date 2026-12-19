@@ -200,7 +200,7 @@ def gallery_media_payload(item) -> dict:
         "storage_provider": "s3",
         "status": status,
         "wm_size": item.wm_size,
-        "folder": item.folder or "",
+        "folder": _effective_folder(item.folder, media_type),
         "created_at": item.created_at,
     }
 
@@ -213,6 +213,14 @@ def make_gallery_slug(name: str) -> str:
         slug = f"{base}-{counter}"
         counter += 1
     return slug
+
+
+def _effective_folder(folder_name: str, media_type: str) -> str:
+    """Videos uploaded into General go to their own Wedding Videos folder."""
+    folder = (folder_name or "").strip()
+    if media_type == "video" and folder.lower() in ("", "general"):
+        return "Wedding Videos"
+    return folder
 
 
 def _folder_sub(folder_name: str) -> str:
@@ -531,12 +539,14 @@ def presign_gallery_media(gallery_id):
             continue
         content_type = (entry.get("content_type") or "").strip() \
             or gallery_s3._content_type(filename)
+        item_folder = _effective_folder(folder_name, media_type)
         item = GalleryMedia(
             gallery_id=gallery.id, filename=filename, media_type=media_type,
-            status="processing", folder=folder_name,
+            status="processing", folder=item_folder,
         )
         keys = gallery_s3.build_keys(
-            item.id, filename, media_type, gallery.slug, folder_sub)
+            item.id, filename, media_type, gallery.slug,
+            _folder_sub(item_folder))
         item.s3_key = keys["s3_key"]
         item.s3_preview_key = keys["s3_preview_key"]
         item.s3_full_key = keys["s3_full_key"]
@@ -641,8 +651,10 @@ def upload_gallery_media(gallery_id):
             wm_variant = gallery_s3.corner_variant(f.stream.read())
             f.stream.seek(0)
         try:
+            item_folder = _effective_folder(folder_name, media_type)
             up = gallery_s3.upload_media(
-                f, media_type, gallery.slug, folder_sub=folder_sub,
+                f, media_type, gallery.slug,
+                folder_sub=_folder_sub(item_folder),
                 filename=filename, wm_variant=wm_variant,
             )
         except GalleryStorageError as exc:
@@ -650,7 +662,7 @@ def upload_gallery_media(gallery_id):
             continue
         item = GalleryMedia(
             gallery_id=gallery.id, filename=filename, media_type=media_type,
-            status="ready", folder=folder_name,
+            status="ready", folder=item_folder,
             s3_key=up["s3_key"], s3_preview_key=up.get("s3_preview_key"),
             s3_full_key=up.get("s3_full_key"),
             wm_variant=up.get("wm_variant") or wm_variant,
