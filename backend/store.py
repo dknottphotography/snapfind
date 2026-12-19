@@ -104,6 +104,7 @@ class GalleryMedia:
     status: str = "ready"
     wm_variant: str = None
     wm_size: float = None
+    wm_position: str = "left"  # left | right (bottom corner)
     folder: str = ""
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)

@@ -181,16 +181,16 @@ export const renameGallery = (galleryId, name) =>
     body: { name },
   });
 
-export const setMediaWatermark = (mediaId, size) =>
+export const setMediaWatermark = (mediaId, size, position) =>
   api(`/api/admin/gallery-media/${mediaId}/watermark`, {
     method: "PUT",
-    body: { size },
+    body: { size, position },
   });
 
-export const setGalleryWatermark = (galleryId, size) =>
+export const setGalleryWatermark = (galleryId, size, position) =>
   api(`/api/admin/galleries/${galleryId}/watermark`, {
     method: "PUT",
-    body: { size },
+    body: { size, position },
   });
 
 export const listGalleryMedia = (galleryId) =>

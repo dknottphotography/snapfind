@@ -57,7 +57,7 @@ class GalleryStorageError(Exception):
     """Raised when a gallery upload/delete cannot be completed."""
 
 
-def corner_variant(image_bytes: bytes) -> str:
+def corner_variant(image_bytes: bytes, position: str = "left") -> str:
     """Watermark colour from the photo's bottom-left corner.
 
     Black logo on a bright corner, white on a dark one; white on any
@@ -68,7 +68,8 @@ def corner_variant(image_bytes: bytes) -> str:
             io.BytesIO(image_bytes)).convert("L")
         w, h = img.size
         side = max(8, int(w * 0.16))
-        patch = img.crop((0, h - min(h, side), min(w, side), h)).resize((24, 24))
+        x0 = max(0, w - side) if position == "right" else 0
+        patch = img.crop((x0, h - min(h, side), min(w, x0 + side), h)).resize((24, 24))
         mean = sum(patch.getdata()) / (24 * 24)
         return "black" if mean >= WATERMARK_BRIGHT_THRESHOLD else "white"
     except Exception:
@@ -242,7 +243,7 @@ def _load_logo(variant: str):
     return Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGBA")
 
 
-def _apply_watermark(img, variant: str, size=None):
+def _apply_watermark(img, variant: str, size=None, position="left"):
     """Paste the DKNOTT logo bottom-left on an RGB Pillow image (in place)."""
     from PIL import Image
 
@@ -260,7 +261,7 @@ def _apply_watermark(img, variant: str, size=None):
     # ~18 px margin on a ~1200 px-wide image, scaled with width so the
     # logo keeps the same visual inset at preview and full size.
     margin = max(10, int(round(w * 0.015)))
-    x = margin
+    x = max(0, w - logo_w - margin) if position == "right" else margin
     y = max(0, h - logo_h - margin)
     img.paste(logo, (x, y), logo)
     return img
@@ -277,7 +278,7 @@ def _to_rgb(img):
     return img.convert("RGB")
 
 
-def make_photo_derivatives(image_bytes: bytes, variant: str, size=None):
+def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position="left"):
     """Return (preview_jpeg_bytes, full_jpeg_bytes), both watermarked.
 
     EXIF orientation is respected. Raises GalleryStorageError when the
@@ -296,13 +297,13 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None):
         ) from exc
     variant = variant if variant in LOGO_FILES else "white"
 
-    full = _apply_watermark(_to_rgb(img.copy()), variant, size)
+    full = _apply_watermark(_to_rgb(img.copy()), variant, size, position)
     full_buf = io.BytesIO()
     full.save(full_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
 
     preview = _to_rgb(img.copy())
     preview.thumbnail(PREVIEW_MAX, Image.LANCZOS)
-    preview = _apply_watermark(preview, variant, size)
+    preview = _apply_watermark(preview, variant, size, position)
     preview_buf = io.BytesIO()
     preview.save(preview_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
     return preview_buf.getvalue(), full_buf.getvalue()
@@ -643,10 +644,10 @@ def generate_derivatives(media) -> str:
             raise GalleryStorageError(
                 "Could not download the original photo from S3."
             ) from exc
-        variant = media.wm_variant if media.wm_variant in LOGO_FILES \
-            else corner_variant(data)
+        position = getattr(media, "wm_position", None) or "left"
+        variant = corner_variant(data, position)
         preview_bytes, full_bytes = make_photo_derivatives(
-            data, variant, media.wm_size)
+            data, variant, media.wm_size, position)
         _put_bytes(client, media.s3_preview_key, preview_bytes,
                    "image/jpeg", tier="preview")
         _put_bytes(client, media.s3_full_key, full_bytes,

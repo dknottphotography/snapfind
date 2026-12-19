@@ -200,6 +200,7 @@ def gallery_media_payload(item) -> dict:
         "storage_provider": "s3",
         "status": status,
         "wm_size": item.wm_size,
+        "wm_position": getattr(item, "wm_position", None) or "left",
         "folder": _effective_folder(item.folder, media_type),
         "created_at": item.created_at,
     }
@@ -708,6 +709,13 @@ def delete_gallery_media(media_id):
     return jsonify({"ok": True})
 
 
+def _parse_wm_position(data, current="left"):
+    pos = (data.get("position") or current or "left").strip().lower()
+    if pos not in ("left", "right"):
+        raise ValueError("Logo position must be left or right.")
+    return pos
+
+
 def _parse_wm_size(data):
     size = data.get("size")
     if size is None:
@@ -738,16 +746,15 @@ def set_media_watermark(media_id):
     data = request.get_json(force=True, silent=True) or {}
     try:
         size = _parse_wm_size(data)
+        position = _parse_wm_position(data, getattr(item, "wm_position", "left"))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    # Derivatives are baked; regenerate from the original first and
-    # only persist the new size after success.
-    old_size = item.wm_size
-    item.wm_size = size
+    old_size, old_pos = item.wm_size, getattr(item, "wm_position", "left")
+    item.wm_size, item.wm_position = size, position
     try:
         variant = gallery_s3.generate_derivatives(item)
     except GalleryStorageError as exc:
-        item.wm_size = old_size
+        item.wm_size, item.wm_position = old_size, old_pos
         return jsonify({"error": str(exc)}), 502
     if variant:
         item.wm_variant = variant
@@ -765,17 +772,18 @@ def set_gallery_watermark(gallery_id):
     data = request.get_json(force=True, silent=True) or {}
     try:
         size = _parse_wm_size(data)
+        position = _parse_wm_position(data)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     items = [m for m in _gallery_media(gallery) if m.media_type == "photo"]
     updated, errors = 0, []
     for item in items:
-        old_size = item.wm_size
-        item.wm_size = size
+        old_size, old_pos = item.wm_size, getattr(item, "wm_position", "left")
+        item.wm_size, item.wm_position = size, position
         try:
             variant = gallery_s3.generate_derivatives(item)
         except GalleryStorageError as exc:
-            item.wm_size = old_size
+            item.wm_size, item.wm_position = old_size, old_pos
             errors.append(f"{item.filename}: {exc}")
             continue
         if variant:
