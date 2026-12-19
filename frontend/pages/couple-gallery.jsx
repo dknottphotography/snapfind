@@ -26,7 +26,7 @@ import {
 const serif = { fontFamily: "'Instrument Serif', Georgia, 'Times New Roman', serif" };
 const FAV_KEY = (slug) => `moments:favs:${slug}`;
 const ENTRY_PHOTO =
-  "https://res.cloudinary.com/ddcwf9ji/image/upload/w_1400,q_auto,f_auto/v1788932379/DKN_5330.jpg";
+  "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1788940083/DKN_6954.jpg";
 
 // Rotating headlines on the entry / PIN hero panels.
 const HERO_LINES = [
@@ -603,18 +603,18 @@ export default function CoupleGallery() {
         {slug && eventInfo && !unlocked && view === "pin" && !infoLoading && (
           <div className="flex min-h-[100dvh] flex-col bg-ivory text-ink lg:flex-row">
             {/* photo panel (top on mobile, right on desktop) */}
-            <div className="relative order-1 flex h-52 shrink-0 flex-col justify-end overflow-hidden sm:h-64 lg:order-2 lg:h-auto lg:flex-1">
+            <div className="relative order-1 flex aspect-[2/1] shrink-0 flex-col justify-end overflow-hidden lg:order-2 lg:aspect-auto lg:h-auto lg:flex-1">
               {cover ? (
                 <img
                   src={cover}
                   alt={eventInfo.name}
-                  className="absolute inset-0 h-full w-full object-cover object-[center_28%]"
+                  className="absolute inset-0 h-full w-full object-cover object-[center_15%] lg:object-[center_28%]"
                 />
               ) : (
                 <img
                   src={ENTRY_PHOTO}
                   alt="Couple in traditional wedding attire"
-                  className="absolute inset-0 h-full w-full object-cover object-[center_28%]"
+                  className="absolute inset-0 h-full w-full object-cover object-[center_15%] lg:object-[center_28%]"
                 />
               )}
               <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.35)]" />
