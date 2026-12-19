@@ -221,6 +221,7 @@ export default function AdminPage() {
   const [galleryFolderCustom, setGalleryFolderCustom] = useState("");
   const [galleryFolderFilter, setGalleryFolderFilter] = useState("All");
   const [viewerIndex, setViewerIndex] = useState(null);
+  const [menuItem, setMenuItem] = useState(null); // tile settings sheet
   const galleryCancelRef = useRef(false);
   const galleryXhrRef = useRef(new Set());
   // Standalone galleries: own list + own selection.
@@ -1542,7 +1543,7 @@ export default function AdminPage() {
                                 preload="metadata"
                                 muted
                                 playsInline
-                                className="aspect-video w-full cursor-pointer object-cover"
+                                className="aspect-square w-full cursor-pointer object-cover"
                               />
                             ) : (
                               <img
@@ -1553,50 +1554,145 @@ export default function AdminPage() {
                                 loading="lazy"
                               />
                             )}
-                            <span className="absolute left-2 top-2 rounded-full bg-ink px-2.5 py-1 text-xs font-medium text-white">
-                              {m.status === "processing"
-                                ? "Processing"
-                                : m.media_type === "video"
-                                  ? "Video"
-                                  : "Photo"}
-                            </span>
-                            <button
-                              onClick={() => handleDeleteGalleryItem(m)}
-                              className="absolute right-2 top-2 min-h-[36px] rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white opacity-0 transition hover:bg-[#B32626] group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100"
-                              title="Delete from gallery"
-                            >
-                              Delete
-                            </button>
-                            {m.id === selectedGallery.cover_media_id ? (
+                            {m.status === "processing" && (
                               <span
-                                className="absolute bottom-2 right-2 rounded-full px-3 py-1.5 text-xs font-semibold"
-                                style={{ backgroundColor: TEAL, color: "#ffffff" }}
+                                className="absolute left-2 top-2 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
+                                style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
+                              >
+                                Processing
+                              </span>
+                            )}
+                            {m.media_type === "video" && m.status !== "processing" && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute bottom-2 left-2 flex h-7 w-7 items-center justify-center rounded-full text-[11px] text-white"
+                                style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
+                              >
+                                ▶
+                              </span>
+                            )}
+                            {m.id === selectedGallery.cover_media_id && (
+                              <span
+                                className="absolute bottom-2 left-2 rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
+                                style={{ backgroundColor: TEAL }}
                               >
                                 DP ✓
                               </span>
-                            ) : m.display_url || m.url ? (
-                              <button
-                                onClick={() => handleSetCover(m.id)}
-                                disabled={coverSaving}
-                                className="absolute bottom-2 right-2 min-h-[36px] rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white opacity-0 transition hover:bg-wine group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100 disabled:opacity-50"
-                                title="Use this photo in the WhatsApp link preview"
-                              >
-                                Set as DP
-                              </button>
-                            ) : null}
-                            {m.media_type !== "video" && m.status !== "processing" && (
-                              <button
-                                onClick={() => openWatermarkEditor(m)}
-                                className="absolute bottom-2 left-2 min-h-[36px] rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white opacity-0 transition hover:bg-wine group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100"
-                                title="Resize the logo on this photo"
-                              >
-                                Logo size
-                              </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => setMenuItem(m)}
+                              aria-label={`Settings for ${m.filename}`}
+                              title="Photo settings"
+                              className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:bg-wine focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                              style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
+                            >
+                              ⋯
+                            </button>
                           </div>
                         ))}
                       </div>
                     )}
+                    {menuItem &&
+                      createPortal(
+                        <div
+                          className="fixed inset-0 z-[9998] flex items-end justify-center sm:items-center"
+                          role="dialog"
+                          aria-modal="true"
+                          aria-label="Photo settings"
+                          onClick={() => setMenuItem(null)}
+                          style={{ backgroundColor: "rgba(23,18,20,0.45)" }}
+                        >
+                          <div
+                            className="w-full max-w-[420px] overflow-hidden rounded-t-[24px] bg-ivory shadow-float sm:rounded-[24px]"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="flex items-center gap-3 px-5 pb-3 pt-5">
+                              {menuItem.display_url || menuItem.url ? (
+                                <img
+                                  src={menuItem.display_url || menuItem.url}
+                                  alt=""
+                                  className="h-12 w-12 shrink-0 rounded-[12px] object-cover"
+                                />
+                              ) : null}
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-bold" style={{ color: PAPER }}>
+                                  {menuItem.filename}
+                                </p>
+                                <p className="text-xs" style={{ color: MUTED }}>
+                                  {menuItem.media_type === "video" ? "Video" : "Photo"}
+                                  {menuItem.id === selectedGallery.cover_media_id
+                                    ? " · Current DP"
+                                    : ""}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                aria-label="Close settings"
+                                onClick={() => setMenuItem(null)}
+                                className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg leading-none"
+                                style={{ backgroundColor: "rgba(23,18,20,0.06)", color: PAPER }}
+                              >
+                                ×
+                              </button>
+                            </div>
+                            <div className="px-3 pb-3">
+                              {menuItem.id !== selectedGallery.cover_media_id &&
+                                (menuItem.display_url || menuItem.url) && (
+                                  <button
+                                    type="button"
+                                    disabled={coverSaving}
+                                    onClick={() => {
+                                      handleSetCover(menuItem.id);
+                                      setMenuItem(null);
+                                    }}
+                                    className="flex w-full items-center gap-3 rounded-[16px] px-3 py-3.5 text-left transition hover:bg-[rgba(82,19,36,0.06)] disabled:opacity-50"
+                                  >
+                                    <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-base" style={{ backgroundColor: "rgba(82,19,36,0.08)", color: TEAL }}>◉</span>
+                                    <span>
+                                      <span className="block text-sm font-bold" style={{ color: PAPER }}>Set as DP</span>
+                                      <span className="block text-xs" style={{ color: MUTED }}>Shows in the WhatsApp link preview</span>
+                                    </span>
+                                  </button>
+                                )}
+                              {menuItem.media_type !== "video" &&
+                                menuItem.status !== "processing" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      openWatermarkEditor(menuItem);
+                                      setMenuItem(null);
+                                    }}
+                                    className="flex w-full items-center gap-3 rounded-[16px] px-3 py-3.5 text-left transition hover:bg-[rgba(82,19,36,0.06)]"
+                                  >
+                                    <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-base" style={{ backgroundColor: "rgba(82,19,36,0.08)", color: TEAL }}>⤢</span>
+                                    <span>
+                                      <span className="block text-sm font-bold" style={{ color: PAPER }}>Logo size &amp; position</span>
+                                      <span className="block text-xs" style={{ color: MUTED }}>DKNOTT watermark on this photo</span>
+                                    </span>
+                                  </button>
+                                )}
+                              <div className="mx-3 my-1 border-t border-hairline" />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const item = menuItem;
+                                  setMenuItem(null);
+                                  handleDeleteGalleryItem(item);
+                                }}
+                                className="flex w-full items-center gap-3 rounded-[16px] px-3 py-3.5 text-left transition hover:bg-[rgba(179,38,38,0.07)]"
+                              >
+                                <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-base" style={{ backgroundColor: "rgba(179,38,38,0.08)", color: "#B32626" }}>🗑</span>
+                                <span>
+                                  <span className="block text-sm font-bold" style={{ color: "#B32626" }}>Delete</span>
+                                  <span className="block text-xs" style={{ color: MUTED }}>Remove from this gallery</span>
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>,
+                        document.body
+                      )}
                     {viewerItem &&
                       createPortal(
                         <div
