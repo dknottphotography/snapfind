@@ -207,7 +207,7 @@ export default function SignupPage() {
             <img
               src={PHOTO}
               alt="Wedding celebration"
-              className="absolute inset-0 h-full w-full object-cover"
+              className="absolute inset-0 h-full w-full object-cover lg:object-top"
             />
           </picture>
           <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.38)]" />
