@@ -603,7 +603,7 @@ export default function CoupleGallery() {
         {slug && eventInfo && !unlocked && view === "pin" && !infoLoading && (
           <div className="flex min-h-[100dvh] flex-col bg-ivory text-ink lg:flex-row">
             {/* photo panel (top on mobile, right on desktop) */}
-            <div className="relative order-1 flex h-52 shrink-0 flex-col justify-end overflow-hidden sm:h-64 lg:order-2 lg:h-auto lg:flex-1">
+            <div className="relative order-1 flex aspect-[2/1] shrink-0 flex-col justify-end overflow-hidden lg:order-2 lg:aspect-auto lg:h-auto lg:flex-1">
               {cover ? (
                 <img
                   src={cover}

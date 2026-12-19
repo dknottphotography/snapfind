@@ -300,7 +300,7 @@ function DownloadsCard() {
       <img
         src={PHOTOS.downloadsCouple}
         alt="Couple portrait ready to download"
-        className="h-56 w-full object-cover"
+        className="aspect-[5/2] w-full object-cover"
         loading="lazy"
       />
       <div className="p-6">
@@ -749,7 +749,7 @@ export default function Home() {
                 <img
                   src={PHOTOS.pinCover}
                   alt="Couple gallery cover photograph"
-                  className="mt-5 h-[240px] w-full rounded-[18px] object-cover sm:h-[300px]"
+                  className="mt-5 aspect-[8/3] w-full rounded-[18px] object-cover"
                   loading="lazy"
                 />
                 <p className="mt-6 text-center text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: theme.muted }}>

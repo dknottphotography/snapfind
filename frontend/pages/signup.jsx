@@ -198,7 +198,7 @@ export default function SignupPage() {
         </div>
 
         {/* ---- photo panel ---- */}
-        <div className="relative flex h-72 shrink-0 flex-col justify-end overflow-hidden lg:h-auto lg:flex-1">
+        <div className="relative flex aspect-[2/1] shrink-0 flex-col justify-end overflow-hidden lg:aspect-auto lg:h-auto lg:flex-1">
           <picture>
             <source
               media="(max-width: 1023px)"
