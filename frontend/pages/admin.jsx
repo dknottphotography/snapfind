@@ -25,34 +25,30 @@ import {
   updateUser,
 } from "../lib/api";
 
-// Photographer Studio — Ve.ai-style dark premium (same family as the
-// rebuilt couple gallery and login). Explicit rgba colours throughout:
-// the light-theme override in globals.css rewrites text-white /
-// bg-white-* / border-white-* into faint dark tints, so those classes
-// must never appear on this dark page.
+// Photographer Studio — wine & ivory editorial system: ivory ground,
+// white hairline panels, Instrument Serif headings, wine pill actions.
 const serif = { fontFamily: "'Instrument Serif', Georgia, 'Times New Roman', serif" };
-const INK = "#0a0c10";
-const PANEL = "#12151b";
-const TEAL = "#0F766E";
-const TEAL_BRIGHT = "#2DD4BF";
-const GREEN = "#30a46c";
-const PAPER = "#F5F2EC";
-const MUTED = "#A8A29A";
+const INK = "#FAF7F2";
+const PANEL = "#FFFFFF";
+const TEAL = "#521324";
+const TEAL_BRIGHT = "#521324";
+const GREEN = "#1F9D63";
+const PAPER = "#171214";
+const MUTED = "#6F6A64";
 
 // DKNOTT social links shared in the WhatsApp gallery message.
 const INSTAGRAM_URL =
   "https://www.instagram.com/dknottphotography?knvt=MTkyaGh2aXlic3hu";
 const YOUTUBE_URL = "https://m.youtube.com/@dknottphotography";
 
-// Shared dark styling (Tailwind arbitrary rgba values — never
-// text-white / bg-white-* / border-white-*).
+// Shared styling: hairline fields, wine pill primary, white pill secondary.
 const fieldCls =
-  "rounded-lg border border-[rgba(255,255,255,0.2)] bg-[rgba(255,255,255,0.06)] px-3.5 py-2.5 text-sm outline-none transition placeholder:text-[rgba(255,255,255,0.4)] focus:border-[rgba(255,255,255,0.55)]";
+  "min-h-[44px] rounded-[14px] border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.16)]";
 const btnTealCls =
-  "rounded-lg px-4 py-2.5 text-sm font-semibold transition hover:opacity-90 disabled:opacity-50";
+  "inline-flex min-h-[44px] items-center justify-center rounded-full px-5 py-2.5 text-sm font-semibold transition hover:opacity-90 disabled:opacity-50";
 const btnOutlineCls =
-  "rounded-lg border border-[rgba(255,255,255,0.2)] px-4 py-2.5 text-sm font-medium transition hover:border-[rgba(255,255,255,0.45)]";
-const panelStyle = { backgroundColor: PANEL, border: "1px solid rgba(255,255,255,0.1)" };
+  "inline-flex min-h-[44px] items-center justify-center rounded-full border border-hairline bg-white px-5 py-2.5 text-sm font-semibold transition hover:border-[#CFC2B2] disabled:opacity-50";
+const panelStyle = { backgroundColor: PANEL, border: "1px solid #E7DFD6" };
 
 // Custom folder menu replacing the native <select>: a styled button +
 // popover list in the site's own look, with keyboard support and
@@ -125,7 +121,7 @@ function FolderMenu({ value, options, onChange }) {
         aria-expanded={open}
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={onButtonKeyDown}
-        className="flex min-w-[11rem] items-center justify-between gap-3 rounded-lg border border-[rgba(255,255,255,0.2)] bg-[rgba(255,255,255,0.06)] px-3 py-2 text-sm"
+        className="flex min-h-[44px] min-w-[11rem] items-center justify-between gap-3 rounded-full border border-hairline bg-white px-4 py-2 text-sm"
         style={{ color: PAPER }}
       >
         <span className="font-medium">{value}</span>
@@ -141,14 +137,14 @@ function FolderMenu({ value, options, onChange }) {
         <ul
           role="listbox"
           aria-label="Upload into folder"
-          className="absolute left-0 z-30 mt-1 max-h-72 w-full min-w-[11rem] overflow-auto rounded-xl border border-[rgba(255,255,255,0.12)] py-1 shadow-xl"
+          className="scrollbar-hide absolute left-0 z-30 mt-1 max-h-72 w-full min-w-[11rem] overflow-auto rounded-[16px] border border-hairline py-1 shadow-soft"
           style={{ backgroundColor: PANEL }}
         >
           {options.map((opt, idx) => (
             <li
               key={opt}
               role="presentation"
-              className={opt === "Custom…" ? "border-t border-[rgba(255,255,255,0.1)]" : ""}
+              className={opt === "Custom…" ? "border-t border-hairline" : ""}
             >
               <button
                 type="button"
@@ -158,13 +154,13 @@ function FolderMenu({ value, options, onChange }) {
                 onClick={() => choose(opt)}
                 onKeyDown={(e) => onItemKeyDown(e, idx)}
                 onMouseEnter={() => setFocusIdx(idx)}
-                className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm transition ${
+                className={`flex min-h-[44px] w-full items-center justify-between gap-3 px-4 py-2 text-left text-sm transition ${
                   opt === value ? "font-semibold" : ""
                 }`}
                 style={{
                   color: opt === value ? TEAL_BRIGHT : PAPER,
                   backgroundColor:
-                    focusIdx === idx ? "rgba(255,255,255,0.06)" : "transparent",
+                    focusIdx === idx ? "#FAF7F2" : "transparent",
                 }}
               >
                 <span>{opt}</span>
@@ -269,6 +265,7 @@ export default function AdminPage() {
     "Sangeet",
     "Wedding",
     "Reception",
+    "Wedding Videos",
     "Custom…",
   ];
   const effectiveGalleryFolder = () =>
@@ -368,7 +365,7 @@ export default function AdminPage() {
   // backend never sends the PIN back (it only stores a hash), so the
   // browser is the only place it can live. A PIN saved for one gallery
   // must never leak into another gallery's message.
-  const pinStorageKey = (galleryId) => `snapfind:pin:${galleryId}`;
+  const pinStorageKey = (galleryId) => `moments:pin:${galleryId}`;
   const readStoredPin = (galleryId) => {
     try {
       return window.localStorage.getItem(pinStorageKey(galleryId)) || "";
@@ -763,9 +760,9 @@ export default function AdminPage() {
 
   if (notAdmin) {
     return (
-      <div className="min-h-screen" style={{ backgroundColor: INK, color: PAPER }}>
+      <div className="min-h-screen bg-ivory text-ink">
         <Navbar />
-        <div className="mx-auto max-w-xl px-4 py-24 text-center">
+        <div className="mx-auto max-w-xl px-4 pb-24 pt-40 text-center">
           <h1 style={serif} className="text-4xl font-normal">Admins only</h1>
           <p className="mt-3 text-sm leading-relaxed" style={{ color: MUTED }}>
             This studio panel is for photographer accounts. The couple&apos;s
@@ -787,58 +784,186 @@ export default function AdminPage() {
     <>
       <Head>
         <title>Photographer Studio — Moments</title>
-        <link
-          href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap"
-          rel="stylesheet"
-        />
       </Head>
-      <div className="min-h-screen" style={{ backgroundColor: INK, color: PAPER }}>
+      <div className="min-h-screen bg-ivory text-ink">
         <Navbar />
 
-        <main className="relative z-10 mx-auto max-w-6xl px-4 py-10 sm:px-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 style={serif} className="text-4xl font-normal leading-tight">
-                Photographer Studio
-              </h1>
-              <p className="mt-1.5 text-sm" style={{ color: MUTED }}>
-                Signed in as {me?.name}. Create private galleries, set PINs and share links.
-              </p>
-            </div>
-          </div>
+        <div className="mx-auto grid max-w-site gap-8 px-5 pb-16 pt-24 sm:px-8 lg:grid-cols-[232px_minmax(0,1fr)] lg:gap-10">
+          {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
+          <aside className="lg:sticky lg:top-24 lg:self-start">
+            <nav aria-label="Studio" className="flex flex-wrap gap-2 lg:flex-col lg:flex-nowrap lg:gap-1">
+              {[
+                {
+                  head: "Workspace",
+                  items: [
+                    {
+                      label: "Galleries",
+                      active: tab === "gallery",
+                      onClick: () => setTab("gallery"),
+                    },
+                  ],
+                },
+                {
+                  head: "Share",
+                  items: [
+                    {
+                      label: "QR & Links",
+                      active: false,
+                      onClick: () => {
+                        setTab("gallery");
+                        setTimeout(
+                          () =>
+                            document
+                              .getElementById("gallery-share")
+                              ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                          60
+                        );
+                      },
+                    },
+                    {
+                      label: "WhatsApp",
+                      active: false,
+                      onClick: () => {
+                        setTab("gallery");
+                        setTimeout(
+                          () =>
+                            document
+                              .getElementById("gallery-share")
+                              ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                          60
+                        );
+                      },
+                    },
+                  ],
+                },
+                {
+                  head: "Manage",
+                  items: [
+                    {
+                      label: "User access",
+                      active: tab === "users",
+                      onClick: () => setTab("users"),
+                    },
+                  ],
+                },
+              ].map((group) => (
+                <div key={group.head} className="contents lg:block lg:pb-5">
+                  <p className="hidden px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey lg:block">
+                    {group.head}
+                  </p>
+                  {group.items.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={item.onClick}
+                      aria-current={item.active ? "page" : undefined}
+                      className={`flex min-h-[44px] items-center rounded-full border px-4 py-2 text-sm transition lg:w-full lg:border-0 lg:px-3.5 ${
+                        item.active
+                          ? "border-wine bg-wine font-semibold text-ivory lg:bg-white lg:text-wine lg:shadow-[inset_0_0_0_1px_#E7DFD6]"
+                          : "border-hairline bg-white font-medium text-ink hover:border-[#CFC2B2] lg:bg-transparent"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              ))}
+              <div className="contents lg:block lg:border-t lg:border-hairline lg:pt-5">
+                <p className="hidden px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey lg:block">
+                  Account
+                </p>
+                <p className="hidden truncate px-3.5 pb-2 text-sm text-warmgrey lg:block">
+                  {me?.name}
+                  {me?.email ? <span className="block truncate text-[13px]">{me.email}</span> : null}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearAuth();
+                    router.push("/");
+                  }}
+                  className="flex min-h-[44px] items-center rounded-full border border-hairline bg-white px-4 py-2 text-sm font-medium text-ink transition hover:border-[#CFC2B2] lg:w-full lg:border-0 lg:bg-transparent lg:px-3.5"
+                >
+                  Logout
+                </button>
+              </div>
+            </nav>
+          </aside>
 
-          <div className="mt-8 flex gap-7 border-b border-[rgba(255,255,255,0.1)]">
-            {[
-              { id: "gallery", label: "Couple's galleries" },
-              { id: "users", label: "Users" },
-            ].map((t) => (
+          <main className="min-w-0">
+            <div className="flex flex-wrap items-end justify-between gap-5">
+              <div className="min-w-0">
+                <p className="eyebrow eyebrow-grey">
+                  {new Date().toLocaleDateString("en-IN", {
+                    weekday: "long",
+                    day: "numeric",
+                    month: "long",
+                    year: "numeric",
+                  })}
+                </p>
+                <h1 style={serif} className="mt-2 text-[40px] font-normal leading-[1.08] sm:text-[48px]">
+                  {(() => {
+                    const h = new Date().getHours();
+                    const greet =
+                      h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+                    return (
+                      <>
+                        {greet},{" "}
+                        <em className="text-wine">{me?.name?.split(" ")[0] || "DKNOTT"}.</em>
+                      </>
+                    );
+                  })()}
+                </h1>
+                <p className="mt-2 text-[15px] text-warmgrey">
+                  Create private galleries, set PINs and share links with your couples.
+                </p>
+              </div>
               <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className={`-mb-px border-b-2 px-0.5 pb-3 text-sm transition ${
-                  tab === t.id ? "font-semibold" : "font-medium"
-                }`}
-                style={{
-                  borderColor: tab === t.id ? TEAL : "transparent",
-                  color: tab === t.id ? PAPER : MUTED,
+                type="button"
+                onClick={() => {
+                  setTab("gallery");
+                  setTimeout(() => {
+                    const el = document.getElementById("new-gallery-name");
+                    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                    el?.focus();
+                  }, 60);
                 }}
+                className="btn-primary shrink-0"
               >
-                {t.label}
+                + New gallery
               </button>
-            ))}
-          </div>
+            </div>
+
+            {tab === "gallery" && (
+              <div className="mt-8 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+                {[
+                  [galleries.length, "Galleries"],
+                  [
+                    galleries.reduce((sum, g) => sum + (g.media_count || 0), 0),
+                    "Photos & videos",
+                  ],
+                  [galleries.filter((g) => g.has_passcode).length, "PINs set"],
+                  [galleryMedia.length, "In selected gallery"],
+                ].map(([n, label]) => (
+                  <div key={label} className="card p-5">
+                    <p className="font-serif text-[38px] leading-none text-ink">{n}</p>
+                    <p className="mt-2 text-[13px] font-medium text-warmgrey">{label}</p>
+                  </div>
+                ))}
+              </div>
+            )}
 
           {error && (
-            <div className="mt-4 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
+            <div className="mt-4 rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-sm font-medium text-[#B32626]">
               {error}
             </div>
           )}
 
           {tab === "gallery" && (
-          <div className="mt-8 grid items-start gap-8 lg:grid-cols-[250px_1fr]">
+          <div className="mt-8 grid items-start gap-8 xl:grid-cols-[230px_minmax(0,1fr)]">
             {/* ------- LEFT RAIL: gallery list + create ------- */}
             <div>
-              <p className="text-[13px] font-semibold" style={{ color: PAPER }}>Your galleries</p>
+              <p className="eyebrow eyebrow-grey">Your galleries</p>
               <div className="mt-3 space-y-1">
                 {galleries.length === 0 && (
                   <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
@@ -853,11 +978,11 @@ export default function AdminPage() {
                       setSelectedGalleryId(g.id);
                       setGalleryFolderFilter("All");
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition"
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-left text-sm transition"
                     style={{
                       borderLeft: `3px solid ${g.id === selectedGalleryId ? TEAL : "transparent"}`,
                       backgroundColor:
-                        g.id === selectedGalleryId ? "rgba(255,255,255,0.06)" : "transparent",
+                        g.id === selectedGalleryId ? "#F3E4E7" : "transparent",
                       color: g.id === selectedGalleryId ? PAPER : MUTED,
                       fontWeight: g.id === selectedGalleryId ? 600 : 400,
                     }}
@@ -871,6 +996,7 @@ export default function AdminPage() {
               </div>
               <form onSubmit={handleCreateGallery} className="mt-4 flex gap-2">
                 <input
+                  id="new-gallery-name"
                   value={newGalleryName}
                   onChange={(e) => setNewGalleryName(e.target.value)}
                   placeholder="Ananya & Rohan"
@@ -895,7 +1021,7 @@ export default function AdminPage() {
             {/* ------- RIGHT: ticket card + media + danger ------- */}
             <div className="min-w-0">
               {!selectedGallery && (
-                <div className="rounded-2xl p-8 text-center" style={panelStyle}>
+                <div className="rounded-[20px] p-8 text-center" style={panelStyle}>
                   <p className="text-sm" style={{ color: MUTED }}>
                     {galleries.length === 0
                       ? "Create a gallery to get its share link and QR code."
@@ -909,7 +1035,8 @@ export default function AdminPage() {
                   {/* ticket card — dark premium: deep panel, paper text,
                       teal accents, same ticket shape (notches + dashed stub) */}
                   <div
-                    className="flex flex-col overflow-visible rounded-2xl shadow-[0_1px_3px_rgba(0,0,0,0.4)] sm:flex-row"
+                    id="gallery-share"
+                    className="flex scroll-mt-24 flex-col overflow-visible rounded-[20px] sm:flex-row"
                     style={panelStyle}
                   >
                     <div className="min-w-0 flex-1 p-6 sm:p-7">
@@ -921,7 +1048,7 @@ export default function AdminPage() {
                             placeholder="Couple's name"
                             maxLength={120}
                             autoFocus
-                            className="min-w-0 flex-1 rounded-lg border border-[rgba(255,255,255,0.15)] bg-[rgba(255,255,255,0.04)] px-3 py-2 text-[17px]"
+                            className="min-h-[44px] min-w-0 flex-1 rounded-[14px] border border-hairline bg-white px-3.5 py-2 text-[17px] outline-none focus:border-wine"
                             style={{ color: PAPER }}
                           />
                           <button
@@ -963,7 +1090,7 @@ export default function AdminPage() {
                         </div>
                       )}
                       {renameNote && (
-                        <p className="mt-2 text-[13px]" style={{ color: "#4ade80" }}>
+                        <p className="mt-2 text-[13px]" style={{ color: "#1F9D63" }}>
                           {renameNote}
                         </p>
                       )}
@@ -971,14 +1098,14 @@ export default function AdminPage() {
                         {selectedGallery.has_passcode ? (
                           <span
                             className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                            style={{ backgroundColor: "rgba(48,164,108,0.15)", color: "#4ade80" }}
+                            style={{ backgroundColor: "#E7EDE4", color: "#1F9D63" }}
                           >
                             PIN set
                           </span>
                         ) : (
                           <span
                             className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                            style={{ backgroundColor: "rgba(245,158,11,0.15)", color: "#fbbf24" }}
+                            style={{ backgroundColor: "#F6E7DA", color: "#8A5A12" }}
                           >
                             No PIN yet
                           </span>
@@ -994,7 +1121,7 @@ export default function AdminPage() {
                             Gallery link
                           </p>
                           <div className="mt-1.5 flex gap-2">
-                            <p className="min-w-0 flex-1 truncate rounded-lg border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.04)] px-3.5 py-2.5 text-sm" style={{ color: PAPER }}>
+                            <p className="min-w-0 flex-1 truncate rounded-[14px] border border-hairline bg-ivory px-3.5 py-3 text-sm" style={{ color: PAPER }}>
                               {selectedGallery.gallery_url}
                             </p>
                             <button
@@ -1076,7 +1203,7 @@ export default function AdminPage() {
                       </form>
 
                       {/* WhatsApp display picture */}
-                      <div className="mt-6 border-t border-[rgba(255,255,255,0.1)] pt-5">
+                      <div className="mt-6 border-t border-hairline pt-5">
                         <p className="text-[13px] font-medium" style={{ color: MUTED }}>
                           WhatsApp display picture
                         </p>
@@ -1086,11 +1213,11 @@ export default function AdminPage() {
                               <img
                                 src={dpMedia.display_url || dpMedia.url}
                                 alt="Display picture for the WhatsApp preview"
-                                className="h-16 w-16 shrink-0 rounded-lg object-cover ring-1 ring-[rgba(255,255,255,0.15)]"
+                                className="h-16 w-16 shrink-0 rounded-[14px] object-cover ring-1 ring-hairline"
                               />
                             ) : (
                               <div
-                                className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg text-center text-[11px] ring-1 ring-[rgba(255,255,255,0.15)]"
+                                className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[14px] text-center text-[11px] ring-1 ring-hairline"
                                 style={{ color: MUTED }}
                               >
                                 Processing…
@@ -1129,7 +1256,7 @@ export default function AdminPage() {
                     </div>
 
                     {/* QR stub */}
-                    <div className="relative flex flex-col items-center border-t border-dashed border-[rgba(255,255,255,0.15)] px-6 py-6 sm:w-[248px] sm:shrink-0 sm:border-l sm:border-t-0 sm:py-7">
+                    <div className="relative flex flex-col items-center border-t border-dashed border-hairline px-6 py-6 sm:w-[248px] sm:shrink-0 sm:border-l sm:border-t-0 sm:py-7">
                       <span className="absolute -top-3 left-1/2 hidden h-6 w-6 -translate-x-1/2 rounded-full sm:block" style={{ backgroundColor: INK }} />
                       <span className="absolute -bottom-3 left-1/2 hidden h-6 w-6 -translate-x-1/2 rounded-full sm:block" style={{ backgroundColor: INK }} />
                       <span className="absolute -left-3 top-1/2 h-6 w-6 -translate-y-1/2 rounded-full sm:hidden" style={{ backgroundColor: INK }} />
@@ -1139,7 +1266,7 @@ export default function AdminPage() {
                           <img
                             src={galleryQrUrl(selectedGallery.slug)}
                             alt={`QR code for ${selectedGallery.name} gallery`}
-                            className="h-40 w-40 rounded-xl border border-[rgba(255,255,255,0.1)] p-2"
+                            className="h-40 w-40 rounded-[16px] border border-hairline p-2"
                             style={{ backgroundColor: "#ffffff" }}
                             loading="lazy"
                           />
@@ -1210,23 +1337,23 @@ export default function AdminPage() {
                         const frac = p.totalBytes > 0 ? p.loadedBytes / p.totalBytes : p.total > 0 ? p.done / p.total : 0;
                         const pct = Math.min(100, Math.round(frac * 100));
                         return (
-                          <div className="mt-4 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] p-4">
+                          <div className="mt-4 rounded-[16px] border border-hairline bg-white p-4">
                             <div className="flex items-baseline justify-between gap-2">
                               <p className="text-sm font-semibold" style={{ color: PAPER }}>
                                 {p.done} of {p.total} files uploaded
                               </p>
                               <p className="text-sm font-bold" style={{ color: TEAL_BRIGHT }}>{pct}%</p>
                             </div>
-                            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[rgba(255,255,255,0.1)]">
+                            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-hairline">
                               <div
                                 className="h-full rounded-full transition-[width] duration-300 ease-out"
                                 style={{
                                   width: `${pct}%`,
                                   backgroundImage:
                                     "linear-gradient(45deg, rgba(255,255,255,.25) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.25) 50%, rgba(255,255,255,.25) 75%, transparent 75%)",
-                                  backgroundColor: "#2dd4bf",
+                                  backgroundColor: "#521324",
                                   backgroundSize: "40px 40px",
-                                  animation: "snapfind-stripes 0.8s linear infinite",
+                                  animation: "moments-stripes 0.8s linear infinite",
                                 }}
                               />
                             </div>
@@ -1239,7 +1366,7 @@ export default function AdminPage() {
                               <button
                                 type="button"
                                 onClick={cancelGalleryUpload}
-                                className="rounded-lg border border-[rgba(185,28,28,0.5)] bg-[rgba(185,28,28,0.12)] px-5 py-2 text-sm font-semibold text-[#f87171] transition hover:bg-[rgba(185,28,28,0.2)]"
+                                className="min-h-[44px] rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-5 py-2 text-sm font-semibold text-[#B32626] transition hover:bg-[#FBE4E4]"
                               >
                                 Cancel upload
                               </button>
@@ -1248,7 +1375,7 @@ export default function AdminPage() {
                         );
                       })()}
                       {!galleryUploading && galleryNote && (
-                        <p className="mt-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-center text-sm text-emerald-300">
+                        <p className="mt-2 rounded-[14px] border border-[rgba(31,157,99,0.35)] bg-sage px-4 py-3 text-center text-sm font-medium text-[#1E6B45]">
                           {galleryNote}
                         </p>
                       )}
@@ -1261,14 +1388,14 @@ export default function AdminPage() {
                             key={f}
                             type="button"
                             onClick={() => setGalleryFolderFilter(f)}
-                            className="rounded-full px-3.5 py-1.5 text-xs font-semibold transition"
+                            className="min-h-[44px] rounded-full px-4 py-2 text-[13px] font-semibold transition"
                             style={
                               activeFolderFilter === f
                                 ? { backgroundColor: TEAL, color: "#ffffff" }
                                 : {
-                                    backgroundColor: "rgba(255,255,255,0.06)",
+                                    backgroundColor: "#F3E4E7",
                                     color: PAPER,
-                                    boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.15)",
+                                    boxShadow: "inset 0 0 0 1px #E7DFD6",
                                   }
                             }
                           >
@@ -1287,7 +1414,7 @@ export default function AdminPage() {
                     {wmEditingId && (() => {
                       const editing = galleryMedia.find((p) => p.id === wmEditingId);
                       return (
-                        <div className="sticky top-3 z-20 mt-4 rounded-xl border border-[rgba(255,255,255,0.14)] p-4 shadow-2xl" style={{ backgroundColor: "#12151b" }}>
+                        <div className="sticky top-24 z-20 mt-4 rounded-[20px] border border-hairline p-5 shadow-float" style={{ backgroundColor: "#FFFFFF" }}>
                           <div className="flex flex-wrap items-baseline justify-between gap-2">
                             <p className="text-sm font-semibold" style={{ color: PAPER }}>
                               Logo settings{editing ? ` — ${editing.filename}` : ""}
@@ -1324,15 +1451,15 @@ export default function AdminPage() {
                                 key={value}
                                 type="button"
                                 onClick={() => setWmPosition(value)}
-                                className="rounded-lg px-4 py-2 text-sm font-semibold"
+                                className="min-h-[44px] rounded-full px-5 py-2 text-sm font-semibold"
                                 style={
                                   wmPosition === value
                                     ? { backgroundColor: TEAL, color: "#ffffff" }
                                     : {
-                                        backgroundColor: "rgba(255,255,255,0.06)",
+                                        backgroundColor: "#F3E4E7",
                                         color: PAPER,
                                         boxShadow:
-                                          "inset 0 0 0 1px rgba(255,255,255,0.15)",
+                                          "inset 0 0 0 1px #E7DFD6",
                                       }
                                 }
                               >
@@ -1377,7 +1504,7 @@ export default function AdminPage() {
                             </button>
                           </div>
                           {wmNote && (
-                            <p className="mt-3 text-[13px]" style={{ color: "#4ade80" }}>{wmNote}</p>
+                            <p className="mt-3 text-[13px]" style={{ color: "#1F9D63" }}>{wmNote}</p>
                           )}
                         </div>
                       );
@@ -1393,12 +1520,12 @@ export default function AdminPage() {
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
-                            className="group relative overflow-hidden rounded-xl ring-1 ring-[rgba(255,255,255,0.1)]"
+                            className="group relative overflow-hidden rounded-[18px] ring-1 ring-hairline"
                           >
                             {m.status === "processing" || !(m.display_url || m.url) ? (
                               <div
                                 className="flex aspect-square w-full flex-col items-center justify-center gap-1 px-3 text-center"
-                                style={{ backgroundColor: "rgba(255,255,255,0.04)" }}
+                                style={{ backgroundColor: "#FAF7F2" }}
                               >
                                 <span className="text-sm font-medium" style={{ color: PAPER }}>
                                   Processing…
@@ -1426,7 +1553,7 @@ export default function AdminPage() {
                                 loading="lazy"
                               />
                             )}
-                            <span className="absolute left-2 top-2 rounded-md bg-black/70 px-2 py-0.5 text-xs font-medium text-white">
+                            <span className="absolute left-2 top-2 rounded-full bg-ink px-2.5 py-1 text-xs font-medium text-white">
                               {m.status === "processing"
                                 ? "Processing"
                                 : m.media_type === "video"
@@ -1435,14 +1562,14 @@ export default function AdminPage() {
                             </span>
                             <button
                               onClick={() => handleDeleteGalleryItem(m)}
-                              className="absolute right-2 top-2 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white opacity-0 transition hover:bg-red-800 group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100"
+                              className="absolute right-2 top-2 min-h-[36px] rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white opacity-0 transition hover:bg-[#B32626] group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100"
                               title="Delete from gallery"
                             >
                               Delete
                             </button>
                             {m.id === selectedGallery.cover_media_id ? (
                               <span
-                                className="absolute bottom-2 right-2 rounded-md px-2 py-1 text-xs font-semibold"
+                                className="absolute bottom-2 right-2 rounded-full px-3 py-1.5 text-xs font-semibold"
                                 style={{ backgroundColor: TEAL, color: "#ffffff" }}
                               >
                                 DP ✓
@@ -1451,7 +1578,7 @@ export default function AdminPage() {
                               <button
                                 onClick={() => handleSetCover(m.id)}
                                 disabled={coverSaving}
-                                className="absolute bottom-2 right-2 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white opacity-0 transition hover:bg-black/90 group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100 disabled:opacity-50"
+                                className="absolute bottom-2 right-2 min-h-[36px] rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white opacity-0 transition hover:bg-wine group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100 disabled:opacity-50"
                                 title="Use this photo in the WhatsApp link preview"
                               >
                                 Set as DP
@@ -1460,7 +1587,7 @@ export default function AdminPage() {
                             {m.media_type !== "video" && m.status !== "processing" && (
                               <button
                                 onClick={() => openWatermarkEditor(m)}
-                                className="absolute bottom-2 left-2 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white opacity-0 transition hover:bg-black/90 group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100"
+                                className="absolute bottom-2 left-2 min-h-[36px] rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white opacity-0 transition hover:bg-wine group-hover:opacity-100 max-sm:opacity-100 focus-visible:opacity-100"
                                 title="Resize the logo on this photo"
                               >
                                 Logo size
@@ -1474,7 +1601,6 @@ export default function AdminPage() {
                       createPortal(
                         <div
                           className="fixed inset-0 z-[9999] flex flex-col bg-black"
-                          onClick={() => setViewerIndex(null)}
                           role="dialog"
                           aria-modal="true"
                         >
@@ -1564,7 +1690,7 @@ export default function AdminPage() {
                   </div>
 
                   {/* danger zone */}
-                  <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-[rgba(255,255,255,0.1)] pt-6">
+                  <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-hairline pt-6">
                     <div className="min-w-0 max-w-xl">
                       <h2 className="font-semibold" style={{ color: PAPER }}>Delete this gallery</h2>
                       <p className="mt-1 text-sm leading-relaxed" style={{ color: MUTED }}>
@@ -1574,7 +1700,7 @@ export default function AdminPage() {
                     </div>
                     <button
                       onClick={handleDeleteGallery}
-                      className="shrink-0 rounded-lg border border-[rgba(185,28,28,0.5)] bg-[rgba(185,28,28,0.12)] px-5 py-2.5 text-sm font-semibold text-[#f87171] transition hover:bg-[rgba(185,28,28,0.2)]"
+                      className="min-h-[44px] shrink-0 rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-5 py-2.5 text-sm font-semibold text-[#B32626] transition hover:bg-[#FBE4E4]"
                     >
                       Delete gallery
                     </button>
@@ -1586,7 +1712,7 @@ export default function AdminPage() {
           )}
 
           {tab === "users" && (
-            <div className="mt-6 rounded-2xl p-6" style={panelStyle}>
+            <div className="mt-6 rounded-[20px] p-6" style={panelStyle}>
               <div className="flex items-center justify-between">
                 <h2 className="font-semibold" style={{ color: PAPER }}>User access control</h2>
                 <button
@@ -1636,7 +1762,7 @@ export default function AdminPage() {
                       </thead>
                       <tbody>
                         {users.map((u) => (
-                          <tr key={u.id} className="border-t border-[rgba(255,255,255,0.08)]">
+                          <tr key={u.id} className="border-t border-hairline">
                             <td className="py-3 pr-4">
                               <p className="font-medium" style={{ color: PAPER }}>
                                 {u.name}{" "}
@@ -1650,13 +1776,13 @@ export default function AdminPage() {
                             </td>
                             <td className="py-3 pr-4">
                               <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: PAPER }}>
-                                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: u.role === "admin" ? TEAL_BRIGHT : "rgba(255,255,255,0.3)" }} />
+                                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: u.role === "admin" ? TEAL_BRIGHT : "#D8CEC0" }} />
                                 {u.is_owner ? "Owner" : u.role === "admin" ? "Admin" : "Guest"}
                               </span>
                             </td>
                             <td className="py-3 pr-4">
                               <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: PAPER }}>
-                                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: u.is_active ? "#22c55e" : "#ef4444" }} />
+                                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: u.is_active ? "#1F9D63" : "#D64545" }} />
                                 {u.is_active ? "Active" : "Disabled"}
                               </span>
                             </td>
@@ -1666,7 +1792,7 @@ export default function AdminPage() {
                                   {u.role !== "admin" ? (
                                     <button
                                       onClick={() => handleToggleRole(u)}
-                                      className="rounded-md border border-[rgba(45,212,191,0.4)] px-3 py-1 text-xs font-medium text-[#2DD4BF] transition hover:bg-[rgba(45,212,191,0.08)]"
+                                      className="inline-flex min-h-[44px] items-center rounded-full border border-[rgba(82,19,36,0.4)] px-4 py-1 text-xs font-semibold text-wine transition hover:bg-blush"
                                     >
                                       Make admin
                                     </button>
@@ -1684,10 +1810,10 @@ export default function AdminPage() {
                                   {me?.is_owner && (
                                     <button
                                       onClick={() => handleToggleActive(u)}
-                                      className={`rounded-md border px-3 py-1 text-xs font-medium transition ${
+                                      className={`inline-flex min-h-[44px] items-center rounded-full border px-4 py-1 text-xs font-semibold transition ${
                                         u.is_active
-                                          ? "border-[rgba(239,68,68,0.4)] text-[#f87171] hover:bg-[rgba(239,68,68,0.1)]"
-                                          : "border-[rgba(74,222,128,0.4)] text-[#4ade80] hover:bg-[rgba(74,222,128,0.1)]"
+                                          ? "border-[rgba(214,69,69,0.45)] text-[#B32626] hover:bg-[#FDF1F1]"
+                                          : "border-[rgba(31,157,99,0.45)] text-[#1E6B45] hover:bg-sage"
                                       }`}
                                     >
                                       {u.is_active ? "Revoke access" : "Grant access"}
@@ -1707,7 +1833,8 @@ export default function AdminPage() {
               </div>
             </div>
           )}
-        </main>
+          </main>
+        </div>
       </div>
     </>
   );

@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
 import {
+  GALLERY_THEMES,
+  readGalleryTheme,
+} from "../components/galleryThemes";
+import {
   getGalleryPublic,
   unlockGallery,
   getGalleryMedia,
@@ -10,21 +14,19 @@ import {
   clearGalleryToken,
 } from "../lib/api";
 
-// STANDALONE PAGE — separate from the Moments website.
-// Dark, premium couple's gallery in the style of the photographer's
-// reference experience (Pic-Time-style): split-screen entry / PIN
-// (brand panel + rotating photo hero) -> 4 separate PIN boxes ->
-// album cards with the cover on top and the name below -> photo grid
-// -> viewer with Original / Optimized download choices.
-// No Moments branding, no links back to Moments.
-// Flow: open private link -> ENTER -> PIN -> albums.
+// STANDALONE PAGE — the couple's private gallery.
+// Wine & ivory editorial design: full-screen cover -> PIN gate
+// (nothing revealed before the correct PIN) -> editorial gallery
+// with ceremony folder tabs, masonry grid and a lightbox offering
+// Original / Optimized downloads. Gallery ground + accent follow
+// the palette chosen on the Moments landing (localStorage, visual
+// only). Flow: open private link -> ENTER -> PIN -> gallery.
 // No account, no signup.
 
 const serif = { fontFamily: "'Instrument Serif', Georgia, 'Times New Roman', serif" };
-const INK = "#17171A";
-const SURFACE = "#1E1E21";
-const TEAL = "#0F766E";
-const FAV_KEY = (slug) => `snapfind:favs:${slug}`;
+const FAV_KEY = (slug) => `moments:favs:${slug}`;
+const ENTRY_PHOTO =
+  "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1400&q=80";
 
 // Rotating headlines on the entry / PIN hero panels.
 const HERO_LINES = [
@@ -89,14 +91,8 @@ function PinBoxes({ value, onChange, disabled }) {
             refs.current[Math.min(text.length, 3)]?.focus();
           }}
           onFocus={(e) => e.target.select()}
-          // Explicit rgba colours, NOT border-white/*/bg-white/*: the
-          // light-theme override in globals.css turns those into faint
-          // dark tints, which made the boxes invisible on this dark page
-          // and the typed digit dark-on-dark.
-          className={`h-14 w-12 rounded-xl border text-center text-2xl font-semibold text-[#F5F2EC] outline-none transition focus:border-[rgba(255,255,255,0.6)] disabled:opacity-40 sm:h-16 sm:w-14 ${
-            d
-              ? "border-[rgba(255,255,255,0.45)] bg-[rgba(255,255,255,0.12)]"
-              : "border-[rgba(255,255,255,0.25)] bg-[rgba(255,255,255,0.06)]"
+          className={`h-14 w-12 rounded-[14px] border bg-white text-center text-2xl font-semibold text-ink outline-none transition focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.2)] disabled:opacity-40 sm:h-16 sm:w-14 ${
+            d ? "border-wine bg-blush" : "border-hairline"
           }`}
         />
       ))}
@@ -131,6 +127,17 @@ export default function CoupleGallery() {
   const [media, setMedia] = useState([]);
   const [mediaLoading, setMediaLoading] = useState(false);
   const [error, setError] = useState("");
+
+  const [theme, setTheme] = useState(GALLERY_THEMES[0]);
+  useEffect(() => {
+    setTheme(readGalleryTheme());
+  }, []);
+  const [shake, setShake] = useState(false);
+  const [toast, setToast] = useState("");
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(""), 2600);
+  };
 
   const [viewer, setViewer] = useState(null); // {item, list}
   const [sheet, setSheet] = useState(null); // null | "download"
@@ -218,6 +225,8 @@ export default function CoupleGallery() {
     } catch (err) {
       setUnlockError(err.message);
       setPin("");
+      setShake(true);
+      setTimeout(() => setShake(false), 600);
     } finally {
       setUnlocking(false);
     }
@@ -297,6 +306,7 @@ export default function CoupleGallery() {
     try {
       await navigator.clipboard.writeText(window.location.href);
       setCopied(true);
+      showToast("Gallery link copied");
       setTimeout(() => setCopied(false), 2000);
     } catch {
       /* clipboard unavailable — nothing to show */
@@ -316,6 +326,7 @@ export default function CoupleGallery() {
       await new Promise((r) => setTimeout(r, 400));
     }
     setDownloadingAll(false);
+    showToast("Downloads started — check your downloads folder");
   };
 
   const downloadItem = (item, original) => {
@@ -328,6 +339,7 @@ export default function CoupleGallery() {
     a.click();
     a.remove();
     setSheet(null);
+    showToast(original ? "Downloading original…" : "Downloading optimized copy…");
   };
 
   const photos = media.filter((m) => m.media_type !== "video");
@@ -364,11 +376,44 @@ export default function CoupleGallery() {
   const viewerIndex = viewer
     ? viewer.list.findIndex((m) => m.id === viewer.item.id)
     : -1;
+  useEffect(() => {
+    if (!viewer) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        setViewer(null);
+        setSheet(null);
+      } else if (e.key === "ArrowRight") stepViewer(1);
+      else if (e.key === "ArrowLeft") stepViewer(-1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewer]);
+
   const stepViewer = (dir) => {
     if (!viewer || viewer.list.length < 2) return;
     const next =
       (viewerIndex + dir + viewer.list.length) % viewer.list.length;
     setViewer({ item: viewer.list[next], list: viewer.list });
+  };
+
+  const tabs = [
+    { key: "albums", label: "All Photos" },
+    ...folders.map(([name]) => ({ key: `folder:${name}`, label: name })),
+    { key: "videos", label: "Videos" },
+    { key: "favs", label: "Favourites" },
+    { key: "more", label: "More" },
+  ];
+  const activeTab =
+    view === "folder" && openFolder ? `folder:${openFolder}` : view;
+  const pickTab = (key) => {
+    if (key.startsWith("folder:")) {
+      setOpenFolder(key.slice("folder:".length));
+      setView("folder");
+    } else {
+      setOpenFolder(null);
+      setView(key);
+    }
   };
 
   return (
@@ -378,36 +423,30 @@ export default function CoupleGallery() {
           {eventInfo ? `${eventInfo.name} — Private Gallery` : "Private Gallery"}
         </title>
         <meta name="robots" content="noindex, nofollow" />
-        <meta name="theme-color" content="#17171A" />
+        <meta name="theme-color" content={theme.ground} />
         <link rel="icon" type="image/svg+xml" href="/gallery-favicon.svg" />
         <meta
           name="description"
           content="A private photo and video gallery for the bride and groom. Open it with the PIN from your photographer."
         />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital,wght@0,400;1,400&display=swap"
-          rel="stylesheet"
-        />
       </Head>
 
       <div
-        className="min-h-[100dvh] text-[#F5F2EC]"
-        style={{ backgroundColor: INK }}
+        className="min-h-[100dvh] transition-colors duration-500"
+        style={{ backgroundColor: theme.ground, color: theme.text }}
       >
         {/* ---- loading (never a blank screen) ---- */}
         {slug && infoLoading && (
-          <div className="flex min-h-[100dvh] flex-col items-center justify-center px-6 text-center">
-            <p style={serif} className="text-3xl font-semibold">
-              Private Gallery
+          <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-ivory px-6 text-center text-ink">
+            <p style={serif} className="text-4xl">
+              Private <em className="text-wine">Gallery</em>
             </p>
-            <p className="mt-4 text-sm tracking-[0.2em] text-[#A8A29A]">
-              LOADING YOUR GALLERY
-            </p>
+            <p className="eyebrow eyebrow-grey mt-5">Loading your gallery</p>
             <div className="mt-6 flex gap-2" aria-hidden="true">
               {[0, 1, 2].map((i) => (
                 <span
                   key={i}
-                  className="h-2 w-2 animate-pulse rounded-full bg-white/60"
+                  className="h-2 w-2 animate-pulse rounded-full bg-wine"
                   style={{ animationDelay: `${i * 0.2}s` }}
                 />
               ))}
@@ -417,61 +456,63 @@ export default function CoupleGallery() {
 
         {/* ---- no link yet: split-screen entry ---- */}
         {!slug && !infoLoading && (
-          <div className="flex min-h-[100dvh] flex-col sm:flex-row">
-            {/* visual panel */}
-            <div
-              className="relative flex h-60 shrink-0 flex-col justify-end overflow-hidden px-6 pb-8 sm:h-auto sm:flex-1 sm:px-10 sm:pb-12"
-              style={{
-                background:
-                  "radial-gradient(110% 90% at 20% 0%, #1E3A34 0%, #17171A 55%, #101012 100%)",
-              }}
-            >
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full opacity-25 blur-3xl"
-                style={{ background: TEAL }}
+          <div className="flex min-h-[100dvh] flex-col bg-ivory text-ink lg:flex-row">
+            <div className="relative flex h-64 shrink-0 flex-col justify-end overflow-hidden lg:h-auto lg:flex-1">
+              <img
+                src={ENTRY_PHOTO}
+                alt="Couple in traditional wedding attire"
+                className="absolute inset-0 h-full w-full object-cover object-[center_28%]"
               />
-              <p className="relative text-[11px] font-semibold uppercase tracking-[0.3em] text-white/50">
-                DKNOTT Photography
-              </p>
-              <h2
-                style={serif}
-                className="relative mt-3 max-w-md text-3xl font-semibold leading-snug sm:text-4xl"
-              >
-                {HERO_LINES[heroLine]}
-              </h2>
-              <div className="relative mt-5 flex gap-2" aria-hidden="true">
-                {HERO_LINES.map((_, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    aria-label={`Show headline ${i + 1}`}
-                    onClick={() => setHeroLine(i)}
-                    className={`h-1.5 rounded-full transition-all ${
-                      i === heroLine ? "w-7 bg-white" : "w-1.5 bg-white/30"
-                    }`}
-                  />
-                ))}
+              <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.38)]" />
+              <div className="relative px-6 pb-10 sm:px-10 lg:pb-14">
+                <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[rgba(250,247,242,0.85)]">
+                  DKNOTT Photography
+                </p>
+                <h2 style={serif} className="mt-3 max-w-md text-[34px] leading-[1.15] text-ivory lg:text-[42px]">
+                  {HERO_LINES[heroLine]}
+                </h2>
+                <div className="mt-5 flex gap-2">
+                  {HERO_LINES.map((_, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      aria-label={`Show headline ${i + 1}`}
+                      onClick={() => setHeroLine(i)}
+                      className="flex h-11 items-center"
+                    >
+                      <span
+                        className={`block h-1.5 rounded-full transition-all ${
+                          i === heroLine ? "w-8 bg-ivory" : "w-2 bg-[rgba(250,247,242,0.45)]"
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-            {/* form panel */}
-            <div className="flex flex-1 flex-col justify-center px-6 py-12 sm:max-w-[480px] sm:shrink-0 sm:px-10">
-              <p style={serif} className="text-4xl font-semibold sm:text-[42px]">
-                Your private gallery
+            <div className="flex flex-1 flex-col justify-center px-6 py-12 sm:px-10 lg:max-w-[520px] lg:shrink-0">
+              <p className="eyebrow">Private gallery</p>
+              <h1 style={serif} className="mt-3 text-[42px] leading-[1.08]">
+                Your private <em className="text-wine">gallery</em>
+              </h1>
+              <p className="mt-3 leading-relaxed text-warmgrey">
+                Your photographer sent you a private link. Paste it below, or
+                type your gallery code, then enter the PIN to open your photos
+                and videos.
               </p>
-              <p className="mt-3 leading-relaxed text-[#A8A29A]">
-                Your photographer sent you a private link. Paste it below,
-                or type your event code, then enter the PIN to open your
-                photos and videos.
-              </p>
-              <ul className="mt-6 space-y-2.5 text-sm text-white/75">
+              <ul className="mt-6 space-y-2.5 text-[15px] text-ink">
                 {[
-                  "Only your moments — face-matched to you",
+                  "Only your moments, organised by ceremony",
                   "Download originals in one tap",
                   "Private by PIN. No account, no signup.",
                 ].map((t) => (
                   <li key={t} className="flex items-start gap-2.5">
-                    <span aria-hidden="true" className="mt-0.5 text-[#2DD4BF]">✓</span>
+                    <span
+                      aria-hidden="true"
+                      className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sage text-[11px] font-bold text-[#2E4A34]"
+                    >
+                      ✓
+                    </span>
                     {t}
                   </li>
                 ))}
@@ -483,20 +524,20 @@ export default function CoupleGallery() {
                     setCodeInput(e.target.value);
                     setCodeError("");
                   }}
-                  placeholder="Paste your gallery link or event code"
-                  className="w-full rounded-xl border border-[rgba(255,255,255,0.25)] bg-[rgba(255,255,255,0.06)] px-4 py-3.5 text-sm text-[#F5F2EC] outline-none transition placeholder:text-[#A8A29A] focus:border-[rgba(255,255,255,0.6)]"
+                  placeholder="Paste your gallery link or code"
+                  aria-label="Gallery link or code"
+                  className="w-full rounded-[14px] border border-hairline bg-white px-4 py-3.5 text-[15px] text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.16)]"
                 />
                 <button
                   type="submit"
                   disabled={!codeInput.trim()}
-                  className="mt-3 w-full rounded-xl px-6 py-3.5 text-sm font-semibold tracking-[0.12em] transition hover:opacity-90 disabled:opacity-40"
-                  style={{ backgroundColor: TEAL, color: "#ffffff" }}
+                  className="btn-primary mt-3 w-full"
                 >
-                  ENTER
+                  Enter gallery
                 </button>
               </form>
               {codeError && (
-                <p className="mt-3 text-sm text-[#F87171]">{codeError}</p>
+                <p className="mt-3 text-sm font-medium text-danger">{codeError}</p>
               )}
             </div>
           </div>
@@ -504,102 +545,129 @@ export default function CoupleGallery() {
 
         {/* ---- gallery not found ---- */}
         {slug && infoError && !infoLoading && (
-          <div className="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-6 py-14 text-center">
-            <p style={serif} className="text-4xl font-semibold">
-              Gallery not found
-            </p>
-            <p className="mt-4 leading-relaxed text-[#A8A29A]">
-              This gallery link looks invalid. Ask your photographer for a
-              fresh link.
+          <div className="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center bg-ivory px-6 py-14 text-center text-ink">
+            <p className="eyebrow">Private gallery</p>
+            <h1 style={serif} className="mt-3 text-[42px] leading-[1.08]">
+              Gallery <em className="text-wine">not found</em>
+            </h1>
+            <p className="mt-4 leading-relaxed text-warmgrey">
+              This gallery link looks invalid. Check the link, or ask your
+              photographer for a fresh one.
             </p>
             <button
               onClick={() => router.push("/couple-gallery")}
-              className="mt-8 rounded-full border border-white/25 px-6 py-3 text-sm font-semibold text-[#F5F2EC] transition hover:border-white/60"
+              className="btn-secondary mt-8"
             >
               Try another link
             </button>
           </div>
         )}
 
-        {/* ---- hero: cover + ENTER ---- */}
+        {/* ---- cover: editorial PIN-gate door (nothing revealed yet) ---- */}
         {slug && eventInfo && !unlocked && view === "hero" && !infoLoading && (
           <div className="relative min-h-[100dvh]">
             {cover ? (
               <img
                 src={cover}
                 alt={eventInfo.name}
-                className="absolute inset-0 h-full w-full object-cover"
+                className="absolute inset-0 h-full w-full object-cover object-[center_28%]"
               />
             ) : (
-              <div
-                className="absolute inset-0"
-                style={{
-                  background:
-                    "radial-gradient(120% 90% at 50% 10%, #2A2A2E 0%, #17171A 60%)",
-                }}
-              />
+              <div className="absolute inset-0 bg-wine" aria-hidden="true" />
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-black/30" />
-            <div className="relative flex min-h-[100dvh] flex-col justify-end px-6 pb-12">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-white/60">
+            <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.42)]" />
+            <div className="relative flex min-h-[100dvh] flex-col items-center justify-end px-6 pb-14 text-center">
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[rgba(250,247,242,0.9)]">
                 Private Gallery
               </p>
               <h1
                 style={serif}
-                className="mt-2 text-4xl font-semibold uppercase leading-tight tracking-wide sm:text-5xl"
+                className="mt-3 max-w-[720px] text-[44px] leading-[1.08] text-ivory sm:text-[64px]"
               >
                 {eventInfo.name}
               </h1>
-              <p className="mt-3">
-                <span className="inline-block rounded-full bg-black/50 px-3 py-1 text-xs font-medium text-white/90">
-                  {countLabel(mediaCount)}
-                </span>
+              <p className="mt-3 text-[13px] font-semibold uppercase tracking-[0.18em] text-[rgba(250,247,242,0.85)]">
+                by DKNOTT Photography
               </p>
               <button
                 onClick={() => setView("pin")}
-                className="mt-6 w-36 rounded-full px-6 py-3 text-sm font-semibold tracking-[0.15em] transition hover:opacity-90"
-                style={{ backgroundColor: TEAL, color: "#ffffff" }}
+                className="btn-primary mt-8 !px-10"
               >
-                ENTER
+                Enter gallery
               </button>
             </div>
           </div>
         )}
 
-        {/* ---- PIN: split-screen, separate boxes ---- */}
+        {/* ---- PIN gate: editorial split screen ---- */}
         {slug && eventInfo && !unlocked && view === "pin" && !infoLoading && (
-          <div className="flex min-h-[100dvh] flex-col sm:flex-row">
+          <div className="flex min-h-[100dvh] flex-col bg-ivory text-ink lg:flex-row">
+            {/* photo panel (top on mobile, right on desktop) */}
+            <div className="relative order-1 flex h-52 shrink-0 flex-col justify-end overflow-hidden sm:h-64 lg:order-2 lg:h-auto lg:flex-1">
+              {cover ? (
+                <img
+                  src={cover}
+                  alt={eventInfo.name}
+                  className="absolute inset-0 h-full w-full object-cover object-[center_28%]"
+                />
+              ) : (
+                <img
+                  src={ENTRY_PHOTO}
+                  alt="Couple in traditional wedding attire"
+                  className="absolute inset-0 h-full w-full object-cover object-[center_28%]"
+                />
+              )}
+              <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.35)]" />
+              <div className="relative hidden px-10 pb-14 lg:block">
+                <h2 style={serif} className="max-w-md text-[42px] leading-[1.15] text-ivory">
+                  {HERO_LINES[heroLine]}
+                </h2>
+                <div className="mt-5 flex gap-2">
+                  {HERO_LINES.map((_, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      aria-label={`Show headline ${i + 1}`}
+                      onClick={() => setHeroLine(i)}
+                      className="flex h-11 items-center"
+                    >
+                      <span
+                        className={`block h-1.5 rounded-full transition-all ${
+                          i === heroLine ? "w-8 bg-ivory" : "w-2 bg-[rgba(250,247,242,0.45)]"
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             {/* form panel */}
-            <div className="flex flex-1 flex-col px-6 py-5 sm:max-w-[480px] sm:shrink-0 sm:px-10 sm:py-6">
+            <div className="order-2 flex flex-1 flex-col px-5 py-5 sm:px-10 lg:order-1 lg:max-w-[520px] lg:shrink-0 lg:py-6">
               <button
                 onClick={() => {
                   setView("hero");
                   setPin("");
                   setUnlockError("");
                 }}
-                className="self-start rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 transition hover:bg-white/20"
+                className="btn-secondary self-start !min-h-[44px] !px-5 !py-2 text-sm"
               >
                 ← Back
               </button>
 
-              <div className="flex flex-1 flex-col justify-center py-10">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-white/50">
-                  DKNOTT Photography
-                </p>
-                <h1
-                  style={serif}
-                  className="mt-3 text-3xl font-semibold uppercase leading-tight tracking-wide sm:text-4xl"
-                >
+              <div className="mx-auto flex w-full max-w-[400px] flex-1 flex-col justify-center py-10">
+                <p className="eyebrow">Private Gallery</p>
+                <h1 style={serif} className="mt-3 text-[40px] leading-[1.1]">
                   {eventInfo.name}
                 </h1>
-                <p className="mt-2 text-sm text-white/60">
-                  {countLabel(mediaCount)} · Private gallery
+                <p className="mt-2 text-sm text-warmgrey">
+                  by DKNOTT Photography · Private gallery
                 </p>
 
-                <p className="mt-8 text-[12px] font-semibold uppercase tracking-[0.25em] text-white/70">
+                <p className="mt-9 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey">
                   Enter your 4-digit PIN
                 </p>
-                <div className="mt-4">
+                <div className={`mt-4 ${shake ? "animate-shake" : ""}`}>
                   <PinBoxes
                     value={pin}
                     disabled={unlocking}
@@ -610,322 +678,297 @@ export default function CoupleGallery() {
                   />
                 </div>
 
+                {unlockError && (
+                  <p role="alert" className="mt-4 text-sm font-medium text-danger">
+                    Incorrect PIN. Please try again — or ask your photographer
+                    for the gallery PIN.
+                  </p>
+                )}
+
                 <button
                   type="button"
                   onClick={() => attemptUnlock(pin)}
                   disabled={unlocking || pin.length !== 4}
-                  className="mt-7 w-full rounded-xl px-6 py-3.5 text-sm font-semibold tracking-[0.12em] transition hover:opacity-90 disabled:opacity-40 sm:max-w-[320px]"
-                  style={{ backgroundColor: TEAL, color: "#ffffff" }}
+                  className="btn-primary mt-7 w-full max-w-[320px]"
                 >
-                  {unlocking ? "CHECKING…" : "CONTINUE"}
+                  {unlocking ? "Checking…" : "Open gallery"}
                 </button>
 
-                {unlockError && (
-                  <p className="mt-4 text-sm text-[#FCA5A5]">
-                    Wrong PIN — ask your photographer for the gallery PIN.
-                  </p>
-                )}
-                <p className="mt-8 max-w-[320px] text-[11px] leading-relaxed text-white/45">
-                  By continuing further you consent to our Terms and
-                  Conditions and Privacy Policy.
+                <p className="mt-8 max-w-[320px] text-[12px] leading-relaxed text-warmgrey">
+                  By continuing you agree to our{" "}
+                  <a href="/terms" className="font-semibold text-wine underline-offset-2 hover:underline">
+                    Terms
+                  </a>{" "}
+                  and{" "}
+                  <a href="/privacy" className="font-semibold text-wine underline-offset-2 hover:underline">
+                    Privacy Policy
+                  </a>
+                  .
                 </p>
-              </div>
-            </div>
-
-            {/* photo hero panel */}
-            <div className="relative flex h-64 shrink-0 flex-col justify-end overflow-hidden sm:h-auto sm:flex-1">
-              {cover ? (
-                <img
-                  src={cover}
-                  alt={eventInfo.name}
-                  className="absolute inset-0 h-full w-full object-cover"
-                />
-              ) : (
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      "radial-gradient(110% 90% at 20% 0%, #1E3A34 0%, #17171A 55%, #101012 100%)",
-                  }}
-                />
-              )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-black/20" />
-              <div className="relative px-6 pb-8 sm:px-10 sm:pb-12">
-                <h2
-                  style={serif}
-                  className="max-w-md text-3xl font-semibold leading-snug sm:text-4xl"
-                >
-                  {HERO_LINES[heroLine]}
-                </h2>
-                <div className="mt-5 flex gap-2" aria-hidden="true">
-                  {HERO_LINES.map((_, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      aria-label={`Show headline ${i + 1}`}
-                      onClick={() => setHeroLine(i)}
-                      className={`h-1.5 rounded-full transition-all ${
-                        i === heroLine ? "w-7 bg-white" : "w-1.5 bg-white/30"
-                      }`}
-                    />
-                  ))}
-                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* ---- unlocked: albums / videos / favourites / more ---- */}
+        {/* ---- unlocked: editorial gallery ---- */}
         {slug && eventInfo && unlocked && !infoLoading && (
-          <div className="mx-auto flex min-h-[100dvh] w-full max-w-3xl flex-col pb-24">
-            <header className="relative border-b border-white/10 px-4 pb-4 pt-6 text-center">
-              <h1
-                style={serif}
-                className="text-2xl font-semibold uppercase tracking-wide"
-              >
-                {eventInfo.name}
-              </h1>
-              <p className="mt-1 text-xs text-white/50">
-                by DKNOTT Photography
+          <div className="mx-auto flex min-h-[100dvh] w-full max-w-[1100px] flex-col px-5 pb-16 sm:px-8">
+            <header className="flex items-center justify-between gap-4 py-6">
+              <p style={serif} className="truncate text-[22px]" >
+                <span style={{ color: theme.accent }}>DKNOTT Photography</span>
               </p>
-              <button
-                onClick={copyLink}
-                aria-label="Copy gallery link"
-                title="Copy gallery link"
-                className="absolute right-4 top-6 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-lg text-white transition hover:bg-white/20"
-              >
-                {copied ? (
-                  "✓"
-                ) : (
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                )}
-              </button>
+              <div className="flex shrink-0 items-center gap-3">
+                <p
+                  className="text-[11px] font-bold uppercase tracking-[0.16em]"
+                  style={{ color: theme.muted }}
+                >
+                  {countLabel(media.length, "Item", "Items")}
+                </p>
+                <button
+                  onClick={copyLink}
+                  aria-label="Copy gallery link"
+                  title="Copy gallery link"
+                  className="flex h-11 w-11 items-center justify-center rounded-full border transition"
+                  style={{ borderColor: theme.line, backgroundColor: theme.card, color: theme.text }}
+                >
+                  {copied ? (
+                    <span aria-hidden="true" className="text-base font-bold">✓</span>
+                  ) : (
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="9" y="9" width="11.5" height="11.5" rx="2" />
+                      <path d="M5.5 15H4.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1" />
+                    </svg>
+                  )}
+                </button>
+              </div>
             </header>
 
+            {/* hero cover — kept in frame, no black block */}
+            {cover && (
+              <img
+                src={cover}
+                alt={eventInfo.name}
+                className="h-[44vh] w-full rounded-[24px] object-cover object-[center_26%] sm:h-[56vh]"
+              />
+            )}
+            <p
+              className="mt-8 text-center text-[11px] font-bold uppercase tracking-[0.22em]"
+              style={{ color: theme.muted }}
+            >
+              Gallery by DKNOTT Photography
+            </p>
+            <h1
+              style={serif}
+              className="mt-2 text-center text-[42px] leading-[1.08] sm:text-[58px]"
+            >
+              {eventInfo.name}
+            </h1>
+
             {error && (
-              <p className="mx-4 mt-3 rounded-lg border border-red-400/30 bg-red-500/10 px-4 py-2.5 text-sm text-[#FCA5A5]">
+              <p className="mx-auto mt-6 w-full max-w-[640px] rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-center text-sm font-medium text-[#B32626]">
                 {error}
               </p>
             )}
 
-            {/* albums — Ve.ai-style grid: cover on top, name below */}
+            {/* folder text tabs, accent underline */}
+            <nav
+              aria-label="Gallery folders"
+              className="scrollbar-hide sticky top-0 z-30 -mx-5 mt-9 overflow-x-auto px-5 sm:-mx-8 sm:px-8"
+              style={{ backgroundColor: theme.ground }}
+            >
+              <div className="flex min-w-max justify-start gap-7 sm:justify-center">
+                {tabs.map((t) => {
+                  const active = activeTab === t.key;
+                  return (
+                    <button
+                      key={t.key}
+                      type="button"
+                      onClick={() => pickTab(t.key)}
+                      aria-current={active ? "page" : undefined}
+                      className="min-h-[48px] whitespace-nowrap border-b-2 px-0.5 py-3 text-[15px] transition"
+                      style={
+                        active
+                          ? { borderColor: theme.accent, color: theme.accent, fontWeight: 700 }
+                          : { borderColor: "transparent", color: theme.muted, fontWeight: 500 }
+                      }
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div aria-hidden="true" className="h-px" style={{ backgroundColor: theme.line }} />
+            </nav>
+
             {view === "albums" && (
-              <main className="mt-4 px-4">
+              <main className="mt-8">
                 {mediaLoading ? (
-                  <p className="py-16 text-center text-sm text-[#A8A29A]">
+                  <p className="py-16 text-center text-sm" style={{ color: theme.muted }}>
                     Loading your photos and videos…
                   </p>
-                ) : folders.length === 0 ? (
-                  <div className="rounded-2xl bg-white/5 p-10 text-center">
-                    <p className="text-sm text-[#A8A29A]">
+                ) : media.length === 0 ? (
+                  <div
+                    className="rounded-[20px] border p-10 text-center"
+                    style={{ borderColor: theme.line, backgroundColor: theme.card }}
+                  >
+                    <p className="text-[15px]" style={{ color: theme.muted }}>
                       Nothing here yet. Your photographer is still uploading.
                       Check back soon.
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    {folders.map(([name, items]) => {
-                      const coverUrl = folderCover(items);
-                      const hasVideo = items.some(
-                        (m) => m.media_type === "video"
-                      );
-                      return (
-                        <button
-                          key={name}
-                          onClick={() => {
-                            setOpenFolder(name);
-                            setView("folder");
-                          }}
-                          className="block w-full overflow-hidden rounded-2xl border border-white/10 text-left transition hover:border-white/25"
-                          style={{ backgroundColor: SURFACE }}
-                        >
-                          {coverUrl && (
-                            <img
-                              src={coverUrl}
-                              alt={name}
-                              className="aspect-[4/3] w-full object-cover"
-                              loading="lazy"
-                            />
-                          )}
-                          <div className="px-3 py-2.5">
-                            <p className="truncate text-[13px] font-semibold uppercase tracking-wide">
-                              {name}
-                            </p>
-                            <p className="mt-0.5 text-[11px] text-white/50">
-                              {countLabel(
-                                items.length,
-                                hasVideo ? "Item" : "Photo",
-                                hasVideo ? "Items" : "Photos"
-                              )}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <Masonry
+                    items={media}
+                    theme={theme}
+                    onOpen={(item, list) => openViewer(item, list)}
+                  />
                 )}
               </main>
             )}
 
-            {/* one folder's grid */}
             {view === "folder" && openFolder && (
               <FolderGrid
                 title={openFolder}
-                items={
-                  folders.find(([n]) => n === openFolder)?.[1] || []
-                }
-                onBack={() => {
-                  setOpenFolder(null);
-                  setView("albums");
-                }}
+                items={folders.find(([n]) => n === openFolder)?.[1] || []}
+                theme={theme}
                 onOpen={(item, list) => openViewer(item, list)}
               />
             )}
 
-            {/* videos only */}
             {view === "videos" && (
               <FolderGrid
                 title="Videos"
                 items={videos}
-                onBack={() => setView("albums")}
+                theme={theme}
                 onOpen={(item, list) => openViewer(item, list)}
                 emptyText="No videos in this gallery yet."
               />
             )}
 
-            {/* favourites */}
             {view === "favs" && (
               <FolderGrid
                 title="Favourites"
                 items={favItems}
-                onBack={() => setView("albums")}
+                theme={theme}
                 onOpen={(item, list) => openViewer(item, list)}
                 emptyText="Tap the heart on any photo to keep it here."
               />
             )}
 
-            {/* more */}
             {view === "more" && (
-              <main className="mt-6 space-y-3 px-4">
+              <main className="mx-auto mt-10 w-full max-w-[420px] space-y-3">
                 <button
                   onClick={handleDownloadAll}
                   disabled={downloadingAll || media.length === 0}
-                  style={{ color: "#17171A" }}
-                  className="mx-auto block w-full max-w-[280px] rounded-full bg-white px-6 py-2.5 text-sm font-semibold tracking-wide transition hover:bg-zinc-200 disabled:opacity-40"
+                  className="btn-primary w-full"
                 >
                   {downloadingAll ? "Downloading…" : "Download all photos"}
                 </button>
-                <button
-                  onClick={handleLock}
-                  className="mx-auto block w-full max-w-[280px] rounded-full border border-white/25 px-6 py-2.5 text-sm font-semibold text-[#F5F2EC] transition hover:border-white/60"
-                >
+                <button onClick={handleLock} className="btn-secondary w-full">
                   Lock gallery
                 </button>
-                <p className="pt-4 text-center text-xs leading-relaxed text-[#A8A29A]">
+                <p
+                  className="pt-4 text-center text-[13px] leading-relaxed"
+                  style={{ color: theme.muted }}
+                >
                   This is a private gallery, shared only with the couple by
                   their photographer. Please keep your PIN to yourselves.
                 </p>
               </main>
             )}
 
-            {/* bottom tabs */}
-            <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#17171A]/95 backdrop-blur">
-              <div className="mx-auto grid max-w-3xl grid-cols-4">
-                {[
-                  ["albums", "Albums", "▦"],
-                  ["videos", "Videos", "▶"],
-                  ["favs", "Favourites", "♡"],
-                  ["more", "More", "⋯"],
-                ].map(([key, label, icon]) => {
-                  const active =
-                    view === key || (key === "albums" && view === "folder");
-                  return (
-                  <button
-                    key={key}
-                    onClick={() => {
-                      setOpenFolder(null);
-                      setView(key);
-                    }}
-                    className="flex justify-center py-2"
-                  >
-                    <span
-                      className={`flex flex-col items-center gap-0.5 rounded-full px-4 py-1.5 text-[11px] font-medium transition ${
-                        active ? "bg-white/10 text-white" : "text-white/45"
-                      }`}
-                    >
-                      <span className="text-lg leading-none">{icon}</span>
-                      {label}
-                    </span>
-                  </button>
-                  );
-                })}
-              </div>
-            </nav>
+            <footer
+              className="mt-16 border-t pt-8 text-center"
+              style={{ borderColor: theme.line }}
+            >
+              <p style={serif} className="text-[22px]">
+                <span style={{ color: theme.accent }}>DKNOTT Photography</span>
+              </p>
+              <p className="mt-3 flex items-center justify-center gap-6 text-sm font-semibold">
+                <a
+                  href="https://www.instagram.com/dknottphotography"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[44px] items-center underline-offset-2 hover:underline"
+                  style={{ color: theme.text }}
+                >
+                  Instagram
+                </a>
+                <a
+                  href="https://m.youtube.com/@dknottphotography"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[44px] items-center underline-offset-2 hover:underline"
+                  style={{ color: theme.text }}
+                >
+                  YouTube
+                </a>
+              </p>
+              <p className="text-[12px]" style={{ color: theme.muted }}>
+                Private gallery · Moments
+              </p>
+            </footer>
           </div>
         )}
 
-        {/* ---- viewer ---- */}
+        {/* ---- lightbox ---- */}
         {viewer && (
-          <div className="fixed inset-0 z-50 flex flex-col bg-black">
-            <div className="flex items-center justify-between px-4 py-3">
+          <div
+            className="fixed inset-0 z-50 flex flex-col bg-ink"
+            role="dialog"
+            aria-modal="true"
+            aria-label={viewer.item.filename}
+          >
+            <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-4">
               <button
                 onClick={() => {
                   setViewer(null);
                   setSheet(null);
                 }}
                 aria-label="Close"
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-xl text-white transition hover:bg-white/20"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[rgba(250,247,242,0.14)] text-xl text-ivory transition hover:bg-[rgba(250,247,242,0.26)]"
               >
                 ✕
               </button>
-              <p className="max-w-[55%] truncate text-sm text-zinc-300">
+              <p className="min-w-0 flex-1 truncate text-center text-sm text-[rgba(250,247,242,0.85)]">
                 {viewer.item.filename}
+                {viewer.list.length > 1
+                  ? ` · ${viewerIndex + 1} / ${viewer.list.length}`
+                  : ""}
               </p>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <button
                   onClick={() => toggleFav(viewer.item.id)}
                   aria-label="Favourite"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-xl text-white transition hover:bg-white/20"
+                  aria-pressed={favs.includes(viewer.item.id)}
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-[rgba(250,247,242,0.14)] text-xl text-ivory transition hover:bg-[rgba(250,247,242,0.26)]"
                 >
                   {favs.includes(viewer.item.id) ? "♥" : "♡"}
                 </button>
                 <button
                   onClick={() => setSheet("download")}
                   aria-label="Download options"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-xl text-white transition hover:bg-white/20"
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-[rgba(250,247,242,0.14)] text-xl text-ivory transition hover:bg-[rgba(250,247,242,0.26)]"
                 >
                   ↓
                 </button>
               </div>
             </div>
 
-            <div className="relative flex flex-1 items-center justify-center overflow-hidden px-2">
+            <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               {viewer.list.length > 1 && (
                 <>
                   <button
                     onClick={() => stepViewer(-1)}
                     aria-label="Previous"
-                    className="absolute left-2 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-xl text-white transition hover:bg-black/80"
+                    className="absolute left-2 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-[rgba(23,18,20,0.72)] text-2xl text-ivory transition hover:bg-wine"
                   >
                     ‹
                   </button>
                   <button
                     onClick={() => stepViewer(1)}
                     aria-label="Next"
-                    className="absolute right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-xl text-white transition hover:bg-black/80"
+                    className="absolute right-2 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-[rgba(23,18,20,0.72)] text-2xl text-ivory transition hover:bg-wine"
                   >
                     ›
                   </button>
@@ -939,47 +982,45 @@ export default function CoupleGallery() {
                   controls
                   autoPlay
                   playsInline
-                  className="max-h-full max-w-full rounded-md object-contain"
+                  className="max-h-full max-w-full rounded-[12px] object-contain"
                 />
               ) : (
                 <img
                   key={viewer.item.id}
                   src={viewer.item.url}
                   alt={viewer.item.filename}
-                  className="max-h-full max-w-full rounded-md object-contain"
+                  className="max-h-full max-w-full rounded-[12px] object-contain"
                 />
               )}
             </div>
 
             {sheet === "download" && (
               <div
-                className="absolute inset-0 z-10 flex items-end bg-black/60"
+                className="absolute inset-0 z-10 flex items-end bg-[rgba(23,18,20,0.6)] sm:items-center sm:justify-center"
                 onClick={() => setSheet(null)}
               >
                 <div
-                  className="w-full rounded-t-2xl border-t border-white/10 p-5 pb-8"
-                  style={{ backgroundColor: SURFACE }}
+                  className="w-full rounded-t-[24px] bg-ivory p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-ink sm:max-w-[400px] sm:rounded-[24px]"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <p className="text-center text-sm font-semibold text-white/80">
-                    Download
+                  <p style={serif} className="text-center text-[26px]">
+                    Download <em className="text-wine">photo</em>
                   </p>
                   <button
                     onClick={() => downloadItem(viewer.item, true)}
-                    className="mt-4 w-full rounded-full bg-white px-6 py-3.5 text-sm font-semibold transition hover:bg-zinc-200"
-                    style={{ color: "#17171A" }}
+                    className="btn-primary mt-5 w-full"
                   >
                     Download Original
                   </button>
                   <button
                     onClick={() => downloadItem(viewer.item, false)}
-                    className="mt-2.5 w-full rounded-full border border-white/25 px-6 py-3.5 text-sm font-semibold text-[#F5F2EC] transition hover:border-white/60"
+                    className="btn-secondary mt-2.5 w-full"
                   >
                     Download Optimized
                   </button>
                   <button
                     onClick={() => setSheet(null)}
-                    className="mt-2.5 w-full rounded-full bg-white/10 px-6 py-3 text-sm font-medium text-white/80 transition hover:bg-white/20"
+                    className="mt-2.5 min-h-[48px] w-full rounded-full text-[15px] font-semibold text-warmgrey transition hover:text-ink"
                   >
                     Close
                   </button>
@@ -988,66 +1029,82 @@ export default function CoupleGallery() {
             )}
           </div>
         )}
+
+        {/* ---- toast ---- */}
+        {toast && (
+          <div
+            role="status"
+            className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 whitespace-nowrap rounded-full bg-ink px-5 py-3 text-sm font-semibold text-ivory shadow-float"
+          >
+            {toast}
+          </div>
+        )}
       </div>
     </>
   );
 }
 
-function FolderGrid({ title, items, onBack, onOpen, emptyText }) {
+function Masonry({ items, theme, onOpen }) {
   return (
-    <main className="mt-2 px-3">
-      <div className="flex items-center gap-3 px-1 pb-3 pt-2">
+    <div className="columns-2 gap-3 sm:columns-3">
+      {items.map((item) => (
         <button
-          onClick={onBack}
-          aria-label="Back to albums"
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-lg text-white transition hover:bg-white/20"
+          key={item.id}
+          onClick={() => onOpen(item, items)}
+          className="group relative mb-3 block w-full break-inside-avoid overflow-hidden rounded-[16px]"
+          style={{ backgroundColor: theme.card }}
+          aria-label={item.filename}
         >
-          ←
+          {item.media_type === "video" ? (
+            <span className="relative block aspect-[4/3] w-full">
+              <video
+                src={item.url}
+                poster={item.display_url}
+                preload="metadata"
+                muted
+                playsInline
+                className="h-full w-full object-cover"
+              />
+              <span className="absolute inset-0 flex items-center justify-center">
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[rgba(23,18,20,0.72)] text-sm text-ivory">
+                  ▶
+                </span>
+              </span>
+            </span>
+          ) : (
+            <img
+              src={item.display_url || item.url}
+              alt={item.filename}
+              className="w-full object-cover transition duration-500 group-hover:scale-[1.02]"
+              loading="lazy"
+            />
+          )}
         </button>
-        <h2 className="text-lg font-bold uppercase tracking-wide">{title}</h2>
-        <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs text-white/80">
+      ))}
+    </div>
+  );
+}
+
+function FolderGrid({ title, items, theme, onOpen, emptyText }) {
+  return (
+    <main className="mt-8">
+      <div className="flex items-baseline gap-3 pb-5">
+        <h2 style={serif} className="text-[30px] leading-tight">
+          {title}
+        </h2>
+        <span
+          className="rounded-full border px-3 py-1 text-[12px] font-semibold"
+          style={{ borderColor: theme.line, color: theme.muted }}
+        >
           {countLabel(items.length, "Item", "Items")}
         </span>
       </div>
       {items.length === 0 ? (
-        <p className="py-16 text-center text-sm text-[#A8A29A]">
+        <p className="py-16 text-center text-[15px]" style={{ color: theme.muted }}>
           {emptyText || "Nothing here yet."}
         </p>
       ) : (
-        <div className="grid grid-cols-3 gap-2">
-          {items.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => onOpen(item, items)}
-              className="group relative overflow-hidden rounded-xl bg-white/5 transition hover:ring-1 hover:ring-white/30"
-            >
-              {item.media_type === "video" ? (
-                <span className="relative block aspect-square w-full">
-                  <video
-                    src={item.url}
-                    poster={item.display_url}
-                    preload="metadata"
-                    muted
-                    playsInline
-                    className="h-full w-full object-cover"
-                  />
-                  <span className="absolute inset-0 flex items-center justify-center">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-sm text-white">
-                      ▶
-                    </span>
-                  </span>
-                </span>
-              ) : (
-                <img
-                  src={item.display_url || item.url}
-                  alt={item.filename}
-                  className="aspect-square w-full object-cover"
-                  loading="lazy"
-                />
-              )}
-            </button>
-          ))}
-        </div>
+        <Masonry items={items} theme={theme} onOpen={onOpen} />
       )}
     </main>
   );

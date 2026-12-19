@@ -38,17 +38,17 @@ export default function UploadDropzone({
           setDragOver(false);
           pick(e.dataTransfer.files);
         }}
-        className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-6 py-10 text-center transition ${
+        className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-2 rounded-[20px] border border-dashed px-6 py-10 text-center transition ${
           dragOver
-            ? "border-[#2DD4BF] bg-[rgba(45,212,191,0.06)]"
-            : "border-[rgba(255,255,255,0.25)] bg-[rgba(255,255,255,0.03)] hover:border-[rgba(45,212,191,0.5)]"
+            ? "border-wine bg-blush"
+            : "border-[#D8CEC0] bg-ivory hover:border-wine"
         }`}
       >
-        <span style={{ color: "#2DD4BF" }}>
-          <IconUpload size={34} />
+        <span className="text-wine">
+          <IconUpload size={32} />
         </span>
-        <p className="text-sm font-medium" style={{ color: "#F5F2EC" }}>{label}</p>
-        <p className="text-xs" style={{ color: "#A8A29A" }}>{hint}</p>
+        <p className="text-[15px] font-semibold text-ink">{label}</p>
+        <p className="text-[13px] text-warmgrey">{hint}</p>
       </div>
 
       <input
@@ -61,20 +61,19 @@ export default function UploadDropzone({
       />
 
       {files.length > 0 && (
-        <div className="mt-3 rounded-2xl border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.03)] p-3">
+        <div className="mt-3 rounded-[16px] border border-hairline bg-white p-4">
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-medium" style={{ color: "#A8A29A" }}>
+            <p className="text-sm font-semibold text-ink">
               {files.length} file{files.length > 1 ? "s" : ""} selected
             </p>
             <button
               onClick={clear}
-              className="text-xs underline transition hover:text-[#2DD4BF]"
-              style={{ color: "#A8A29A" }}
+              className="min-h-[44px] px-2 text-[13px] font-semibold text-wine underline-offset-2 hover:underline"
             >
               Clear
             </button>
           </div>
-          <ul className="max-h-32 space-y-1 overflow-y-auto text-xs" style={{ color: "#A8A29A" }}>
+          <ul className="scrollbar-hide max-h-32 space-y-1 overflow-y-auto text-[13px] text-warmgrey">
             {files.map((f, i) => (
               <li key={i} className="truncate">
                 {f.name} — {(f.size / 1024 / 1024).toFixed(2)} MB
