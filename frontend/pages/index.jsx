@@ -23,7 +23,7 @@ const UF = (path, w = 1200, ar = "3:2") =>
 const PHOTOS = {
   heroThumb: U("v1788932379/DKN_5330.jpg", 400, "5:4"),
   phoneCeremony: U("v1788939947/DSC_5088.jpg", 700, "9:5"),
-  featureCouple: U("v1788939889/DKN_6119.jpg", 900, "3:2"),
+  featureCouple: U("v1788939889/DKN_6119.jpg", 1000, "4:3"),
   whatsappCouple: U("v1789971239/10490ea6-69c3-4a15-b437-a4d6c77a67a9.jpg", 800, "8:3"),
   downloadsCouple: U("v1788939963/DKN_2843.jpg", 1000, "5:2"),
   solGalleries: U("v1788940079/DKN_6907.jpg", 900, "3:2"),
@@ -107,7 +107,7 @@ function ProductFrame() {
             <img
               src={PHOTOS.heroThumb}
               alt="Couple portrait in their private gallery"
-              className="h-16 w-20 shrink-0 rounded-[12px] object-cover object-[center_30%]"
+              className="h-16 w-20 shrink-0 rounded-[12px] object-cover"
               loading="lazy"
             />
             <div className="min-w-0">
@@ -136,7 +136,7 @@ function ProductFrame() {
             <img
               src={PHOTOS.phoneCeremony}
               alt="Couple on a marigold-decorated swing"
-              className="mt-3 h-[150px] w-full rounded-[14px] object-cover object-[center_30%]"
+              className="mt-3 aspect-[9/5] w-full rounded-[14px] object-cover"
               loading="lazy"
             />
             <div className="mt-3 flex flex-wrap justify-center gap-1.5">
@@ -171,7 +171,7 @@ function PinGateCard() {
         <img
           src={PHOTOS.featureCouple}
           alt="Couple in red traditional wedding attire"
-          className="h-52 w-full object-cover object-[center_28%]"
+          className="aspect-[4/3] w-full object-cover"
           loading="lazy"
         />
         <span className="absolute left-4 top-4 rounded-full bg-ink px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-ivory">
@@ -280,7 +280,7 @@ function WhatsAppCard() {
         <img
           src={PHOTOS.whatsappCouple}
           alt="Couple photograph shared with the gallery link"
-          className="h-28 w-full rounded-[10px] object-cover object-[center_30%]"
+          className="aspect-[8/3] w-full rounded-[10px] object-cover"
           loading="lazy"
         />
         <p className="mt-2.5 text-[13px] leading-relaxed text-ink">
@@ -580,7 +580,7 @@ export default function Home() {
                   <img
                     src={s.img}
                     alt={s.alt}
-                    className="h-56 w-full object-cover object-[center_30%] transition duration-500 group-hover:scale-[1.03]"
+                    className="aspect-[3/2] w-full object-cover transition duration-500 group-hover:scale-[1.03]"
                     loading="lazy"
                   />
                   <div className="p-6">
@@ -603,7 +603,7 @@ export default function Home() {
                   <img
                     src={o.img}
                     alt={o.alt}
-                    className="h-44 w-full object-cover object-[center_35%] transition duration-500 group-hover:scale-[1.03]"
+                    className="aspect-[7/4] w-full object-cover transition duration-500 group-hover:scale-[1.03]"
                     loading="lazy"
                   />
                   <span className="absolute bottom-4 left-4 rounded-full bg-white px-4 py-1.5 font-serif text-[18px] text-ink">
@@ -663,7 +663,7 @@ export default function Home() {
                   <img
                     src={c.img}
                     alt={c.alt}
-                    className="h-44 w-full rounded-[18px] object-cover object-[center_35%]"
+                    className="aspect-[7/4] w-full rounded-[18px] object-cover"
                     loading="lazy"
                   />
                   <h3 className="mt-5 font-serif text-[28px]">{c.title}</h3>
@@ -779,7 +779,7 @@ export default function Home() {
                       key={i}
                       src={src}
                       alt=""
-                      className="h-24 w-full rounded-[14px] object-cover object-[center_30%] sm:h-32"
+                      className="aspect-[3/2] w-full rounded-[14px] object-cover"
                       loading="lazy"
                     />
                   ))}
@@ -798,7 +798,7 @@ export default function Home() {
                 <img
                   src={PHOTOS.pinPhone}
                   alt=""
-                  className="mt-2 h-[150px] w-full rounded-[16px] object-cover object-[center_25%]"
+                  className="mt-2 aspect-[2/1] w-full rounded-[16px] object-cover"
                   loading="lazy"
                 />
                 <p className="mt-2 text-center font-serif text-[17px] leading-tight">
