@@ -12,25 +12,35 @@ import {
 // Wine & ivory editorial landing: Instrument Serif headlines with
 // italic wine accents, Manrope body, pill buttons, hairlines.
 // Real DKNOTT Photography photos (dknottphotography.in Cloudinary).
-const U = (path, w = 1200) =>
-  `https://res.cloudinary.com/ddcwf9ji/image/upload/w_${w},q_auto,f_auto/${path}`;
+// One photo per couple: every slot below is a different couple/subject.
+// ar matches the slot's CSS aspect ratio; g_auto keeps faces in frame.
+const U = (path, w = 1200, ar = "3:2") =>
+  `https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_${ar},w_${w},q_auto,f_auto/${path}`;
 
 const PHOTOS = {
-  heroCouple: U("v1788932379/DKN_5330.jpg", 900),
-  wedding: U("v1790328883/RSR_3555_1.jpg", 1400),
-  ceremony: U("v1788939947/DSC_5088.jpg", 900),
-  album: U("v1788939889/DKN_6119.jpg", 900),
-  bride: U("v1788939945/DSC_5153.jpg", 900),
-  dress: U("v1789971661/2d2d7117-57b0-4cfd-a2df-393d0e57a508.jpg", 900),
-  reception: U("v1790154903/1.jpg.jpg", 900),
-  engagement: U("v1789970665/img1.jpg", 900),
-  hands: U("v1789971616/fae2dea5-aabc-4277-a694-eb13901af76b.jpg", 600),
-  rings: U("v1788940079/DKN_6907.jpg", 600),
-  lights: U("v1790154924/4.jpg.jpg", 600),
-  decor: U("v1790350983/_ANV9169_1.jpg", 900),
-  couple2: U("v1788940083/DKN_6954.jpg", 900),
-  haldi: U("v1790154841/DKN_2.jpg.jpg", 900),
-  venue: U("v1788941778/gallery_5.jpg", 900),
+  heroThumb: U("v1788932379/DKN_5330.jpg", 400, "5:4"),
+  phoneCeremony: U("v1788939947/DSC_5088.jpg", 700, "9:5"),
+  featureCouple: U("v1788939889/DKN_6119.jpg", 900, "3:2"),
+  whatsappCouple: U("v1789971239/10490ea6-69c3-4a15-b437-a4d6c77a67a9.jpg", 800, "8:3"),
+  downloadsCouple: U("v1788939963/DKN_2843.jpg", 900, "3:2"),
+  solGalleries: U("v1788940079/DKN_6907.jpg", 900, "3:2"),
+  solFolders: U("v1788940205/RAM00733.jpg", 900, "3:2"),
+  solStudio: U("v1789971661/2d2d7117-57b0-4cfd-a2df-393d0e57a508.jpg", 900, "3:2"),
+  occWeddings: U("v1790328883/RSR_3555_1.jpg", 900, "7:4"),
+  occReceptions: U("v1790154903/1.jpg.jpg", 900, "7:4"),
+  occEngagements: U("v1790349408/RSR_5653-2_1.jpg", 900, "7:4"),
+  pillHands: U("v1789971616/fae2dea5-aabc-4277-a694-eb13901af76b.jpg", 400, "16:9"),
+  pillRings: U("v1790154845/DKN_4.jpg_1.jpg", 400, "16:9"),
+  pillLights: U("v1790154924/4.jpg.jpg", 400, "16:9"),
+  updUpload: U("v1790350983/_ANV9169_1.jpg", 900, "7:4"),
+  updProtect: U("v1790154841/DKN_2.jpg.jpg", 900, "7:4"),
+  updDeliver: U("v1788941778/gallery_5.jpg", 900, "7:4"),
+  pinBg: U("v1790154790/DKN_1893.JPG.jpg", 1600, "16:9"),
+  pinCover: U("v1790147838/DKN_13.jpg_1.jpg", 1200, "16:9"),
+  pinGrid1: U("v1788939980/5.jpg", 500, "3:2"),
+  pinGrid2: U("v1789970943/5aba0073-ade2-4b46-98d4-b5d85deec02c.jpg", 500, "3:2"),
+  pinGrid3: U("v1790154907/3.jpg.jpg", 500, "3:2"),
+  pinPhone: U("v1790154897/DKN_3.jpg.jpg", 800, "2:1"),
 };
 
 function Eyebrow({ children, center = false, light = false }) {
@@ -92,7 +102,7 @@ function ProductFrame() {
           </div>
           <div className="mt-3 flex items-center gap-4 rounded-[16px] border border-hairline bg-white p-3">
             <img
-              src={PHOTOS.heroCouple}
+              src={PHOTOS.heroThumb}
               alt="Couple portrait in their private gallery"
               className="h-16 w-20 shrink-0 rounded-[12px] object-cover object-[center_30%]"
               loading="lazy"
@@ -121,8 +131,8 @@ function ProductFrame() {
               Ananya &amp; Rohan
             </p>
             <img
-              src={PHOTOS.ceremony}
-              alt="Wedding ceremony photograph"
+              src={PHOTOS.phoneCeremony}
+              alt="Couple on a marigold-decorated swing"
               className="mt-3 h-[150px] w-full rounded-[14px] object-cover object-[center_30%]"
               loading="lazy"
             />
@@ -156,8 +166,8 @@ function PinGateCard() {
     <div className="card overflow-hidden shadow-soft">
       <div className="relative">
         <img
-          src={PHOTOS.heroCouple}
-          alt="Couple on their wedding day"
+          src={PHOTOS.featureCouple}
+          alt="Couple in red traditional wedding attire"
           className="h-52 w-full object-cover object-[center_28%]"
           loading="lazy"
         />
@@ -265,7 +275,7 @@ function WhatsAppCard() {
       <p className="px-1 text-[12px] font-bold text-ink">DKNOTT Photography</p>
       <div className="mt-3 rounded-[14px] rounded-tl-[4px] bg-white p-3 shadow-sm">
         <img
-          src={PHOTOS.couple2}
+          src={PHOTOS.whatsappCouple}
           alt="Couple photograph shared with the gallery link"
           className="h-28 w-full rounded-[10px] object-cover object-[center_30%]"
           loading="lazy"
@@ -285,7 +295,7 @@ function DownloadsCard() {
   return (
     <div className="card overflow-hidden shadow-soft">
       <img
-        src={PHOTOS.engagement}
+        src={PHOTOS.downloadsCouple}
         alt="Couple portrait ready to download"
         className="h-56 w-full object-cover object-[center_30%]"
         loading="lazy"
@@ -386,7 +396,7 @@ const FEATURES = [
 
 const SOLUTIONS = [
   {
-    img: PHOTOS.heroCouple,
+    img: PHOTOS.solGalleries,
     alt: "Couple in traditional wedding attire",
     title: "Private couple galleries",
     copy: "A PIN-protected gallery made from the couple's name — link, QR and WhatsApp delivery included.",
@@ -394,7 +404,7 @@ const SOLUTIONS = [
     cta: "Open my gallery",
   },
   {
-    img: PHOTOS.ceremony,
+    img: PHOTOS.solFolders,
     alt: "Wedding ceremony celebration",
     title: "Ceremony folders",
     copy: "Haldi to Reception, each ceremony in its own folder with counts — albums, not one endless grid.",
@@ -402,8 +412,8 @@ const SOLUTIONS = [
     cta: "See how it works",
   },
   {
-    img: PHOTOS.bride,
-    alt: "Bride portrait by the photographer",
+    img: PHOTOS.solStudio,
+    alt: "Bride in purple and gold traditional attire",
     title: "Photographer studio",
     copy: "Create galleries, upload five files at a time, watermark with your logo and manage user access.",
     href: "/login",
@@ -412,9 +422,9 @@ const SOLUTIONS = [
 ];
 
 const OCCASIONS = [
-  { img: PHOTOS.wedding, alt: "Wedding celebration", title: "Weddings" },
-  { img: PHOTOS.reception, alt: "Reception table setting", title: "Receptions" },
-  { img: PHOTOS.engagement, alt: "Engaged couple", title: "Engagements" },
+  { img: PHOTOS.occWeddings, alt: "Wedding ceremony with family and guests", title: "Weddings" },
+  { img: PHOTOS.occReceptions, alt: "Couple dancing under reception stage lights", title: "Receptions" },
+  { img: PHOTOS.occEngagements, alt: "Couple walking together by the sea", title: "Engagements" },
 ];
 
 const ADVANTAGES = [
@@ -606,11 +616,11 @@ export default function Home() {
         <section className="px-5 py-[100px] sm:px-8">
           <p className="mx-auto max-w-[900px] text-center font-serif text-[34px] leading-[1.35] sm:text-[48px]">
             Shoot the celebration{" "}
-            <img src={PHOTOS.hands} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" />
+            <img src={PHOTOS.pillHands} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" />
             , upload once{" "}
-            <img src={PHOTOS.rings} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" />
+            <img src={PHOTOS.pillRings} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" />
             , and the couple opens <em className="text-wine">only their</em> gallery{" "}
-            <img src={PHOTOS.lights} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" />{" "}
+            <img src={PHOTOS.pillLights} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" />{" "}
             with a PIN.
           </p>
         </section>
@@ -625,22 +635,22 @@ export default function Home() {
             <div className="mt-12 grid gap-10 md:grid-cols-3">
               {[
                 {
-                  img: PHOTOS.decor,
-                  alt: "Wedding venue prepared for the celebration",
+                  img: PHOTOS.updUpload,
+                  alt: "Couple on a swing decorated with marigold garlands",
                   title: "Upload",
                   copy: "Drop photos and videos into ceremony folders — five files at a time, with progress and cancel.",
                   note: "5 parallel uploads",
                 },
                 {
-                  img: PHOTOS.haldi,
-                  alt: "Haldi ceremony colours",
+                  img: PHOTOS.updProtect,
+                  alt: "Woman in an orange saree in a garden",
                   title: "Protect",
                   copy: "Set the 4-digit PIN and the studio logo watermark. Nothing is visible before the PIN.",
                   note: "PIN set · logo at 9%",
                 },
                 {
-                  img: PHOTOS.venue,
-                  alt: "Reception venue at dusk",
+                  img: PHOTOS.updDeliver,
+                  alt: "Couple embracing in a field at sunset",
                   title: "Deliver",
                   copy: "Share the private link or QR on WhatsApp. The couple opens, enters the PIN and downloads.",
                   note: "Link + PIN on WhatsApp",
@@ -698,7 +708,7 @@ export default function Home() {
         {/* ---------------- GALLERY THEMES / PALETTE PICKER ---------------- */}
         <section id="gallery-themes" className="relative scroll-mt-24 overflow-hidden py-[110px]">
           <img
-            src={PHOTOS.wedding}
+            src={PHOTOS.pinBg}
             alt=""
             aria-hidden="true"
             className="absolute inset-0 h-full w-full scale-110 object-cover blur-2xl"
@@ -734,7 +744,7 @@ export default function Home() {
                   </p>
                 </div>
                 <img
-                  src={PHOTOS.heroCouple}
+                  src={PHOTOS.pinCover}
                   alt="Couple gallery cover photograph"
                   className="mt-5 h-[240px] w-full rounded-[18px] object-cover object-[center_26%] sm:h-[300px]"
                   loading="lazy"
@@ -761,7 +771,7 @@ export default function Home() {
                   ))}
                 </div>
                 <div className="mt-6 grid grid-cols-3 gap-3">
-                  {[PHOTOS.ceremony, PHOTOS.dress, PHOTOS.album].map((src, i) => (
+                  {[PHOTOS.pinGrid1, PHOTOS.pinGrid2, PHOTOS.pinGrid3].map((src, i) => (
                     <img
                       key={i}
                       src={src}
@@ -783,7 +793,7 @@ export default function Home() {
                   DKNOTT
                 </p>
                 <img
-                  src={PHOTOS.bride}
+                  src={PHOTOS.pinPhone}
                   alt=""
                   className="mt-2 h-[150px] w-full rounded-[16px] object-cover object-[center_25%]"
                   loading="lazy"

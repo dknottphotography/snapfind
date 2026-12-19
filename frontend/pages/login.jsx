@@ -12,7 +12,7 @@ const HERO_LINES = [
   "Private by design — yours only.",
 ];
 const PHOTO =
-  "https://res.cloudinary.com/ddcwf9ji/image/upload/w_1400,q_auto,f_auto/v1788932379/DKN_5330.jpg";
+  "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1789970665/img1.jpg";
 
 export default function LoginPage() {
   const router = useRouter();
