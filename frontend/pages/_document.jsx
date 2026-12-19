@@ -1,8 +1,7 @@
 import { Html, Head, Main, NextScript } from "next/document";
 
-// Moments is light-theme only (dark mode removed 2026-11-07 at the
-// owner's request). Pin <html data-theme="light"> before first paint so
-// no visitor ever sees a dark flash, whatever they had saved before.
+// Moments is ivory/wine light-theme only. Pin <html data-theme="light">
+// before first paint so no visitor ever sees a dark flash.
 const themeInit = `document.documentElement.dataset.theme="light";`;
 
 export default function Document() {

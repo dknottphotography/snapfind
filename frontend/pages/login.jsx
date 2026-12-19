@@ -4,24 +4,15 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { login, saveAuth, getToken, getUser } from "../lib/api";
 
-// Login in the Ve.ai-style dark premium look (same family as the
-// rebuilt couple gallery): split screen — form on the left, brand
-// panel with a rotating serif headline on the right. Explicit rgba
-// colours throughout: the light-theme override in globals.css rewrites
-// text-white / bg-white-* / border-white-* into faint dark tints, so
-// those classes must never appear on this dark page.
-const serif = { fontFamily: "'Instrument Serif', Georgia, 'Times New Roman', serif" };
-const INK = "#17171A";
-const SURFACE = "#1E1E21";
-const TEAL = "#0F766E";
-const PAPER = "#F5F2EC";
-const MUTED = "#A8A29A";
-
+// Split screen: ivory form panel + warm wedding photo panel.
+// Inline field errors under each input; auth flow unchanged.
 const HERO_LINES = [
   "Every couple gets a private gallery.",
   "A 4-digit PIN is the key to the gallery.",
   "Private by design — yours only.",
 ];
+const PHOTO =
+  "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1400&q=80";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -29,6 +20,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [heroLine, setHeroLine] = useState(0);
 
@@ -50,6 +42,13 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const errs = {};
+    if (!email.trim()) errs.email = "Please enter your email.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+      errs.email = "That email does not look complete.";
+    if (!password) errs.password = "Please enter your password.";
+    setFieldErrors(errs);
+    if (Object.keys(errs).length) return;
     setError("");
     setLoading(true);
     try {
@@ -62,139 +61,146 @@ export default function LoginPage() {
     }
   };
 
+  const inputCls = (bad) =>
+    `mt-1.5 w-full rounded-[14px] border bg-white px-4 py-3.5 text-[15px] text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.16)] ${
+      bad ? "border-danger" : "border-hairline"
+    }`;
+
   return (
     <>
       <Head>
         <title>Log in to Moments</title>
-        <meta name="theme-color" content="#17171A" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap"
-          rel="stylesheet"
-        />
       </Head>
-      <div
-        className="flex min-h-[100dvh] flex-col sm:flex-row"
-        style={{ backgroundColor: INK, color: PAPER }}
-      >
+      <div className="flex min-h-[100dvh] flex-col bg-ivory text-ink lg:flex-row">
         {/* ---- form panel ---- */}
-        <div className="flex flex-1 flex-col px-6 py-6 sm:max-w-[480px] sm:shrink-0 sm:px-10 sm:py-8">
+        <div className="flex flex-1 flex-col px-6 py-6 sm:px-10 lg:max-w-[520px] lg:shrink-0">
           <Link href="/" className="flex items-center gap-2.5 self-start">
-            <img src="/logo-mark.svg" alt="Moments logo" className="h-10 w-10" />
-            <span className="font-display text-lg font-bold tracking-wide" style={{ color: PAPER }}>
-              Moments
-            </span>
+            <img src="/dknott-logo.svg" alt="DKNOTT Photography" className="h-14 w-auto object-contain" />
           </Link>
 
           <form
             onSubmit={handleSubmit}
-            className="flex flex-1 flex-col justify-center py-10"
+            noValidate
+            className="mx-auto flex w-full max-w-[400px] flex-1 flex-col justify-center py-12"
           >
-            <h1 style={serif} className="text-4xl font-normal sm:text-[42px]">
-              Welcome back
+            <p className="eyebrow">Photographer studio</p>
+            <h1 className="mt-3 font-serif text-[44px] leading-[1.05]">
+              Welcome <em className="text-wine">back</em>
             </h1>
-            <p className="mt-2 text-sm leading-relaxed" style={{ color: MUTED }}>
+            <p className="mt-2.5 text-[15px] leading-relaxed text-warmgrey">
               Log in to your photographer studio.
             </p>
 
             {error && (
-              <div className="mt-5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
+              <div
+                role="alert"
+                className="mt-5 rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-sm font-medium text-[#B32626]"
+              >
                 {error}
               </div>
             )}
 
-            <label className="mt-7 block text-sm font-medium" style={{ color: MUTED }}>
+            <label className="mt-8 block text-sm font-semibold text-ink">
               Email
               <input
                 type="email"
-                required
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-[rgba(255,255,255,0.2)] bg-[rgba(255,255,255,0.06)] px-4 py-3 text-sm outline-none transition placeholder:text-[rgba(255,255,255,0.4)] focus:border-[rgba(255,255,255,0.55)]"
-                style={{ color: PAPER }}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setFieldErrors((f) => ({ ...f, email: "" }));
+                }}
+                className={inputCls(fieldErrors.email)}
                 placeholder="you@example.com"
+                autoComplete="email"
               />
             </label>
+            {fieldErrors.email && (
+              <p className="mt-1.5 text-[13px] font-medium text-danger">{fieldErrors.email}</p>
+            )}
 
-            <label className="mt-4 block text-sm font-medium" style={{ color: MUTED }}>
+            <label className="mt-5 block text-sm font-semibold text-ink">
               Password
-              <div className="relative mt-1.5">
+              <div className="relative">
                 <input
                   type={showPassword ? "text" : "password"}
-                  required
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-xl border border-[rgba(255,255,255,0.2)] bg-[rgba(255,255,255,0.06)] px-4 py-3 pr-16 text-sm outline-none transition placeholder:text-[rgba(255,255,255,0.4)] focus:border-[rgba(255,255,255,0.55)]"
-                  style={{ color: PAPER }}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setFieldErrors((f) => ({ ...f, password: "" }));
+                  }}
+                  className={inputCls(fieldErrors.password) + " pr-16"}
                   placeholder="••••••••"
+                  autoComplete="current-password"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute inset-y-0 right-0 px-4 text-sm font-medium transition hover:text-[#F5F2EC]"
-                  style={{ color: MUTED }}
+                  className="absolute inset-y-0 right-0 min-h-[44px] px-4 text-sm font-semibold text-wine"
                   aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? "Hide" : "Show"}
                 </button>
               </div>
             </label>
+            {fieldErrors.password && (
+              <p className="mt-1.5 text-[13px] font-medium text-danger">{fieldErrors.password}</p>
+            )}
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="mt-7 w-full rounded-xl px-6 py-3.5 text-sm font-semibold tracking-[0.08em] transition hover:opacity-90 disabled:opacity-50"
-              style={{ backgroundColor: TEAL, color: "#ffffff" }}
-            >
+            <button type="submit" disabled={loading} className="btn-primary mt-8 w-full">
               {loading ? "Logging in…" : "Log in"}
             </button>
 
-            <p className="mt-5 text-center text-sm" style={{ color: MUTED }}>
+            <p className="mt-6 text-center text-sm text-warmgrey">
               New here?{" "}
-              <Link href="/signup" className="font-semibold" style={{ color: "#2DD4BF" }}>
+              <Link href="/signup" className="font-semibold text-wine underline-offset-2 hover:underline">
                 Create an account
               </Link>
+            </p>
+            <p className="mt-10 text-center text-[12px] text-warmgrey">
+              Moments · For photographers &amp; couples ·{" "}
+              <Link href="/privacy" className="underline-offset-2 hover:underline">Privacy</Link>
+              {" · "}
+              <Link href="/terms" className="underline-offset-2 hover:underline">Terms</Link>
             </p>
           </form>
         </div>
 
-        {/* ---- brand panel ---- */}
-        <div
-          className="relative flex h-64 shrink-0 flex-col justify-end overflow-hidden px-6 pb-8 sm:h-auto sm:flex-1 sm:px-10 sm:pb-12"
-          style={{
-            background:
-              "radial-gradient(110% 90% at 20% 0%, #1E3A34 0%, #17171A 55%, #101012 100%)",
-          }}
-        >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full opacity-25 blur-3xl"
-            style={{ background: TEAL }}
+        {/* ---- photo panel ---- */}
+        <div className="relative flex h-72 shrink-0 flex-col justify-end overflow-hidden lg:h-auto lg:flex-1">
+          <img
+            src={PHOTO}
+            alt="Couple in traditional wedding attire"
+            className="absolute inset-0 h-full w-full object-cover object-[center_28%]"
           />
-          <p className="relative text-[11px] font-semibold uppercase tracking-[0.3em] text-white/50">
-            Moments · For photographers &amp; couples
-          </p>
-          <h2
-            style={serif}
-            className="relative mt-3 max-w-md text-3xl font-normal leading-snug sm:text-4xl"
-          >
-            {HERO_LINES[heroLine]}
-          </h2>
-          <p className="relative mt-3 max-w-md text-sm leading-relaxed text-white/60">
-            Private galleries by PIN, permanent private storage,
-            folders and watermarking — no app, no accounts for the couple.
-          </p>
-          <div className="relative mt-6 flex gap-2" aria-hidden="true">
-            {HERO_LINES.map((_, i) => (
-              <button
-                key={i}
-                type="button"
-                aria-label={`Show headline ${i + 1}`}
-                onClick={() => setHeroLine(i)}
-                className={`h-1.5 rounded-full transition-all ${
-                  i === heroLine ? "w-7 bg-white" : "w-1.5 bg-white/30"
-                }`}
-              />
-            ))}
+          <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.38)]" />
+          <div className="relative px-6 pb-10 sm:px-10 lg:pb-14">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[rgba(250,247,242,0.85)]">
+              Moments · For photographers &amp; couples
+            </p>
+            <h2 className="mt-3 max-w-md font-serif text-[34px] leading-[1.15] text-ivory lg:text-[42px]">
+              {HERO_LINES[heroLine]}
+            </h2>
+            <p className="mt-3 hidden max-w-md text-[15px] leading-relaxed text-[rgba(250,247,242,0.85)] lg:block">
+              Private galleries by PIN, ceremony folders and watermarking —
+              no app, no accounts for the couple.
+            </p>
+            <div className="mt-6 flex gap-2">
+              {HERO_LINES.map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  aria-label={`Show headline ${i + 1}`}
+                  onClick={() => setHeroLine(i)}
+                  className="flex h-11 items-center"
+                >
+                  <span
+                    className={`block h-1.5 rounded-full transition-all ${
+                      i === heroLine ? "w-8 bg-ivory" : "w-2 bg-[rgba(250,247,242,0.45)]"
+                    }`}
+                  />
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>

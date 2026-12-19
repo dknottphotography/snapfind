@@ -1,17 +1,12 @@
 import Head from "next/head";
-import { useRouter } from "next/router";
 import "../styles/globals.css";
 
 export default function App({ Component, pageProps }) {
-  const router = useRouter();
-  // The couple's gallery is a standalone page with its own design.
-  // It does not share Moments' chrome (film grain, dark theme shell).
-  const standalone = router.pathname === "/couple-gallery";
-
   return (
     <>
       <Head>
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <meta name="theme-color" content="#FAF7F2" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
           rel="preconnect"
@@ -19,17 +14,11 @@ export default function App({ Component, pageProps }) {
           crossOrigin="anonymous"
         />
         <link
-          href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=Unbounded:wght@400;500;600;700;800;900&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Manrope:wght@400;500;600;700;800&display=swap"
           rel="stylesheet"
         />
       </Head>
-      {standalone ? (
-        <Component {...pageProps} />
-      ) : (
-        <div className="grain">
-          <Component {...pageProps} />
-        </div>
-      )}
+      <Component {...pageProps} />
     </>
   );
 }

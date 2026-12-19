@@ -5,7 +5,7 @@ const base = {
   viewBox: "0 0 24 24",
   fill: "none",
   stroke: "currentColor",
-  strokeWidth: 1.8,
+  strokeWidth: 1.6,
   strokeLinecap: "round",
   strokeLinejoin: "round",
 };
@@ -93,14 +93,6 @@ export const IconCopy = wrap(
 
 export const IconPlus = wrap(<path d="M12 5v14M5 12h14" />);
 
-export const IconFace = wrap(
-  <>
-    <circle cx="12" cy="12" r="8.5" />
-    <path d="M8.5 14.5c.8 1 2 1.6 3.5 1.6s2.7-.6 3.5-1.6" />
-    <path d="M9 9.5h.01M15 9.5h.01" />
-  </>
-);
-
 export const IconSpark = wrap(
   <path d="M12 3l1.9 5.7L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.3L12 3z" />
 );
@@ -115,3 +107,19 @@ export const IconUsers = wrap(
     <path d="M16 14.6c2.3.2 3.9 1.7 4.4 4" />
   </>
 );
+
+export const IconLock = wrap(
+  <>
+    <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+    <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
+    <path d="M12 14.5v2" />
+  </>
+);
+
+export const IconHeart = wrap(
+  <path d="M12 20s-7.5-4.6-9.3-9.2C1.4 7.4 3.6 4.5 6.8 4.5c2 0 3.9 1.1 5.2 3 1.3-1.9 3.2-3 5.2-3 3.2 0 5.4 2.9 4.1 6.3C19.5 15.4 12 20 12 20z" />
+);
+
+export const IconArrowRight = wrap(<path d="M4 12h15m0 0l-6-6m6 6l-6 6" />);
+
+export const IconPlay = wrap(<path d="M8 5.5v13l11-6.5z" />);
