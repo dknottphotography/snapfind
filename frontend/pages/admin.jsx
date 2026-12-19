@@ -1371,7 +1371,6 @@ export default function AdminPage() {
                     {viewerItem && (
                       <div
                         className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/95 p-4"
-                        onClick={() => setViewerIndex(null)}
                       >
                         <button
                           type="button"
