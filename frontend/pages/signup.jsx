@@ -199,11 +199,17 @@ export default function SignupPage() {
 
         {/* ---- photo panel ---- */}
         <div className="relative flex h-72 shrink-0 flex-col justify-end overflow-hidden lg:h-auto lg:flex-1">
-          <img
-            src={PHOTO}
-            alt="Wedding celebration"
-            className="absolute inset-0 h-full w-full object-cover object-[center_35%]"
-          />
+          <picture>
+            <source
+              media="(max-width: 1023px)"
+              srcSet="https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_2:1,w_1200,q_auto,f_auto/v1788939964/DKN_2865.jpg"
+            />
+            <img
+              src={PHOTO}
+              alt="Wedding celebration"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          </picture>
           <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.38)]" />
           <div className="relative px-6 pb-10 sm:px-10 lg:pb-14">
             <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[rgba(250,247,242,0.85)]">

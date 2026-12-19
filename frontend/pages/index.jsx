@@ -16,13 +16,16 @@ import {
 // ar matches the slot's CSS aspect ratio; g_auto keeps faces in frame.
 const U = (path, w = 1200, ar = "3:2") =>
   `https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_${ar},w_${w},q_auto,f_auto/${path}`;
+// g_face variant for wide banners where g_auto centred on torsos, not heads.
+const UF = (path, w = 1200, ar = "3:2") =>
+  `https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_face,ar_${ar},w_${w},q_auto,f_auto/${path}`;
 
 const PHOTOS = {
   heroThumb: U("v1788932379/DKN_5330.jpg", 400, "5:4"),
   phoneCeremony: U("v1788939947/DSC_5088.jpg", 700, "9:5"),
   featureCouple: U("v1788939889/DKN_6119.jpg", 900, "3:2"),
   whatsappCouple: U("v1789971239/10490ea6-69c3-4a15-b437-a4d6c77a67a9.jpg", 800, "8:3"),
-  downloadsCouple: U("v1788939963/DKN_2843.jpg", 900, "3:2"),
+  downloadsCouple: U("v1788939963/DKN_2843.jpg", 1000, "5:2"),
   solGalleries: U("v1788940079/DKN_6907.jpg", 900, "3:2"),
   solFolders: U("v1788940205/RAM00733.jpg", 900, "3:2"),
   solStudio: U("v1789971661/2d2d7117-57b0-4cfd-a2df-393d0e57a508.jpg", 900, "3:2"),
@@ -36,7 +39,7 @@ const PHOTOS = {
   updProtect: U("v1790154841/DKN_2.jpg.jpg", 900, "7:4"),
   updDeliver: U("v1788941778/gallery_5.jpg", 900, "7:4"),
   pinBg: U("v1790154790/DKN_1893.JPG.jpg", 1600, "16:9"),
-  pinCover: U("v1790147838/DKN_13.jpg_1.jpg", 1200, "16:9"),
+  pinCover: UF("v1790147838/DKN_13.jpg_1.jpg", 1200, "8:3"),
   pinGrid1: U("v1788939980/5.jpg", 500, "3:2"),
   pinGrid2: U("v1789970943/5aba0073-ade2-4b46-98d4-b5d85deec02c.jpg", 500, "3:2"),
   pinGrid3: U("v1790154907/3.jpg.jpg", 500, "3:2"),
@@ -297,7 +300,7 @@ function DownloadsCard() {
       <img
         src={PHOTOS.downloadsCouple}
         alt="Couple portrait ready to download"
-        className="h-56 w-full object-cover object-[center_30%]"
+        className="h-56 w-full object-cover"
         loading="lazy"
       />
       <div className="p-6">
@@ -746,7 +749,7 @@ export default function Home() {
                 <img
                   src={PHOTOS.pinCover}
                   alt="Couple gallery cover photograph"
-                  className="mt-5 h-[240px] w-full rounded-[18px] object-cover object-[center_26%] sm:h-[300px]"
+                  className="mt-5 h-[240px] w-full rounded-[18px] object-cover sm:h-[300px]"
                   loading="lazy"
                 />
                 <p className="mt-6 text-center text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: theme.muted }}>
