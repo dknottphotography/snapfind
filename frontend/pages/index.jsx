@@ -39,7 +39,7 @@ const PHOTOS = {
   updProtect: U("v1790154841/DKN_2.jpg.jpg", 900, "7:4"),
   updDeliver: U("v1788941778/gallery_5.jpg", 900, "7:4"),
   pinBg: U("v1790154790/DKN_1893.JPG.jpg", 1600, "16:9"),
-  pinCover: U("v1790147838/DKN_13.jpg_1.jpg", 1200, "3:2"),
+  pinCover: U("v1790147838/DKN_13.jpg_1.jpg", 1200, "4:3"),
   pinGrid1: U("v1788939980/5.jpg", 500, "3:2"),
   pinGrid2: U("v1789970943/5aba0073-ade2-4b46-98d4-b5d85deec02c.jpg", 500, "3:2"),
   pinGrid3: U("v1790154907/3.jpg.jpg", 500, "3:2"),
@@ -749,7 +749,7 @@ export default function Home() {
                 <img
                   src={PHOTOS.pinCover}
                   alt="Couple gallery cover photograph"
-                  className="mt-5 aspect-[3/2] w-full rounded-[18px] object-cover"
+                  className="mt-5 aspect-[4/3] w-full rounded-[18px] object-cover"
                   loading="lazy"
                 />
                 <p className="mt-6 text-center text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: theme.muted }}>
