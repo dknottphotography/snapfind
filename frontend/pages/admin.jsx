@@ -222,6 +222,7 @@ export default function AdminPage() {
   const [galleryFolder, setGalleryFolder] = useState("General");
   const [galleryFolderCustom, setGalleryFolderCustom] = useState("");
   const [galleryFolderFilter, setGalleryFolderFilter] = useState("All");
+  const [viewerIndex, setViewerIndex] = useState(null);
   const galleryCancelRef = useRef(false);
   const galleryXhrRef = useRef(new Set());
   // Standalone galleries: own list + own selection.
@@ -288,6 +289,22 @@ export default function AdminPage() {
       : galleryMedia.filter(
           (m) => (m.folder || "General") === activeFolderFilter
         );
+  const viewerItem =
+    viewerIndex != null ? visibleGalleryMedia[viewerIndex] : null;
+  useEffect(() => {
+    if (viewerIndex == null) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") setViewerIndex(null);
+      if (e.key === "ArrowRight")
+        setViewerIndex((i) =>
+          Math.min(visibleGalleryMedia.length - 1, (i ?? 0) + 1)
+        );
+      if (e.key === "ArrowLeft")
+        setViewerIndex((i) => Math.max(0, (i ?? 0) - 1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [viewerIndex, visibleGalleryMedia.length]);
 
   // ---- couple's galleries ----
   const loadGalleries = async () => {
@@ -1271,7 +1288,7 @@ export default function AdminPage() {
                       </p>
                     ) : (
                       <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                        {visibleGalleryMedia.map((m) => (
+                        {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
                             className="group relative overflow-hidden rounded-xl ring-1 ring-[rgba(255,255,255,0.1)]"
@@ -1290,18 +1307,20 @@ export default function AdminPage() {
                               </div>
                             ) : m.media_type === "video" ? (
                               <video
+                                onClick={() => setViewerIndex(mediaIdx)}
                                 src={m.url}
                                 poster={m.display_url}
                                 preload="metadata"
                                 muted
                                 playsInline
-                                className="aspect-video w-full object-cover"
+                                className="aspect-video w-full cursor-pointer object-cover"
                               />
                             ) : (
                               <img
+                                onClick={() => setViewerIndex(mediaIdx)}
                                 src={m.display_url || m.url}
                                 alt={m.filename}
-                                className="aspect-square w-full object-cover"
+                                className="aspect-square w-full cursor-pointer object-cover"
                                 loading="lazy"
                               />
                             )}
@@ -1347,6 +1366,75 @@ export default function AdminPage() {
                             )}
                           </div>
                         ))}
+                      </div>
+                    )}
+                    {viewerItem && (
+                      <div
+                        className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/95 p-4"
+                        onClick={() => setViewerIndex(null)}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setViewerIndex(null)}
+                          className="absolute right-4 top-4 rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-white"
+                        >
+                          Close ✕
+                        </button>
+                        <div
+                          className="flex max-h-full w-full max-w-5xl flex-col items-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {viewerItem.media_type === "video" ? (
+                            <video
+                              key={viewerItem.id}
+                              src={viewerItem.url}
+                              poster={viewerItem.display_url}
+                              controls
+                              autoPlay
+                              playsInline
+                              className="max-h-[80vh] w-full rounded-xl bg-black"
+                            />
+                          ) : (
+                            <img
+                              src={viewerItem.url || viewerItem.display_url}
+                              alt={viewerItem.filename}
+                              className="max-h-[80vh] w-auto max-w-full rounded-xl object-contain"
+                            />
+                          )}
+                          <p className="mt-3 max-w-full truncate text-sm text-white/80">
+                            {viewerItem.filename} · {viewerIndex + 1} of{" "}
+                            {visibleGalleryMedia.length}
+                          </p>
+                          <div className="mt-3 flex gap-3">
+                            <button
+                              type="button"
+                              disabled={viewerIndex <= 0}
+                              onClick={() =>
+                                setViewerIndex((i) => Math.max(0, i - 1))
+                              }
+                              className="rounded-full bg-white/10 px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                            >
+                              ← Prev
+                            </button>
+                            <button
+                              type="button"
+                              disabled={
+                                viewerIndex >= visibleGalleryMedia.length - 1
+                              }
+                              onClick={() =>
+                                setViewerIndex((i) =>
+                                  Math.min(
+                                    visibleGalleryMedia.length - 1,
+                                    i + 1
+                                  )
+                                )
+                              }
+                              className="rounded-full bg-white/10 px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                            >
+                              Next →
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     )}
                     {wmEditingId && (() => {
