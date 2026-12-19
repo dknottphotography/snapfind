@@ -11,25 +11,26 @@ import {
 // Moments — private PIN galleries for couples, by DKNOTT Photography.
 // Wine & ivory editorial landing: Instrument Serif headlines with
 // italic wine accents, Manrope body, pill buttons, hairlines.
-const U = (id, w = 1200) =>
-  `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=${w}&q=80`;
+// Real DKNOTT Photography photos (dknottphotography.in Cloudinary).
+const U = (path, w = 1200) =>
+  `https://res.cloudinary.com/ddcwf9ji/image/upload/w_${w},q_auto,f_auto/${path}`;
 
 const PHOTOS = {
-  heroCouple: U("1583939003579-730e3918a45a", 900),
-  wedding: U("1519741497674-611481863552", 1400),
-  ceremony: U("1591604466107-ec97de577aff", 900),
-  album: U("1511285560929-80b456fea0bc", 900),
-  bride: U("1537633552985-df8429e8048b", 900),
-  dress: U("1520854221256-17451cc331bf", 900),
-  reception: U("1519225421980-715cb0215aed", 900),
-  engagement: U("1529634806980-85c3dd6d34ac", 900),
-  hands: U("1522673607200-164d1b6ce486", 600),
-  rings: U("1606800052052-a08af7148866", 600),
-  lights: U("1465495976277-4387d4b0b4c6", 600),
-  decor: U("1532712938310-34cb3982ef74", 900),
-  couple2: U("1515934751635-c81c6bc9a2d8", 900),
-  haldi: U("1610030469983-98e550d6193c", 900),
-  venue: U("1587271636175-90d58cdad458", 900),
+  heroCouple: U("v1788932379/DKN_5330.jpg", 900),
+  wedding: U("v1790328883/RSR_3555_1.jpg", 1400),
+  ceremony: U("v1788939947/DSC_5088.jpg", 900),
+  album: U("v1788939889/DKN_6119.jpg", 900),
+  bride: U("v1788939945/DSC_5153.jpg", 900),
+  dress: U("v1789971661/2d2d7117-57b0-4cfd-a2df-393d0e57a508.jpg", 900),
+  reception: U("v1790154903/1.jpg.jpg", 900),
+  engagement: U("v1789970665/img1.jpg", 900),
+  hands: U("v1789971616/fae2dea5-aabc-4277-a694-eb13901af76b.jpg", 600),
+  rings: U("v1788940079/DKN_6907.jpg", 600),
+  lights: U("v1790154924/4.jpg.jpg", 600),
+  decor: U("v1790350983/_ANV9169_1.jpg", 900),
+  couple2: U("v1788940083/DKN_6954.jpg", 900),
+  haldi: U("v1790154841/DKN_2.jpg.jpg", 900),
+  venue: U("v1788941778/gallery_5.jpg", 900),
 };
 
 function Eyebrow({ children, center = false, light = false }) {

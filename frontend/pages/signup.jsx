@@ -12,7 +12,7 @@ const HERO_LINES = [
   "Share a link. Set a PIN. Done.",
 ];
 const PHOTO =
-  "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1400&q=80";
+  "https://res.cloudinary.com/ddcwf9ji/image/upload/w_1400,q_auto,f_auto/v1788932379/DKN_5330.jpg";
 
 export default function SignupPage() {
   const router = useRouter();
