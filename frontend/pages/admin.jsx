@@ -1378,7 +1378,7 @@ export default function AdminPage() {
                           aria-modal="true"
                         >
                           <div className="flex items-center justify-between gap-3 px-4 py-3">
-                            <p className="min-w-0 truncate text-sm text-white/85">
+                            <p className="min-w-0 truncate text-sm" style={{ color: "rgba(255,255,255,0.9)" }}>
                               {viewerItem.filename} · {viewerIndex + 1} of{" "}
                               {visibleGalleryMedia.length}
                             </p>
@@ -1389,7 +1389,11 @@ export default function AdminPage() {
                                 e.stopPropagation();
                                 setViewerIndex(null);
                               }}
-                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 text-2xl leading-none text-white hover:bg-white/25"
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-2xl leading-none"
+                              style={{
+                                backgroundColor: "rgba(255,255,255,0.18)",
+                                color: "#ffffff",
+                              }}
                             >
                               ×
                             </button>
@@ -1422,7 +1426,11 @@ export default function AdminPage() {
                               onClick={() =>
                                 setViewerIndex((i) => Math.max(0, i - 1))
                               }
-                              className="absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-2xl text-white hover:bg-white/25 disabled:opacity-30 max-sm:left-1"
+                              className="absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-2xl disabled:opacity-30 max-sm:left-1"
+                              style={{
+                                backgroundColor: "rgba(255,255,255,0.18)",
+                                color: "#ffffff",
+                              }}
                             >
                               ‹
                             </button>
@@ -1440,7 +1448,11 @@ export default function AdminPage() {
                                   )
                                 )
                               }
-                              className="absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-2xl text-white hover:bg-white/25 disabled:opacity-30 max-sm:right-1"
+                              className="absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-2xl disabled:opacity-30 max-sm:right-1"
+                              style={{
+                                backgroundColor: "rgba(255,255,255,0.18)",
+                                color: "#ffffff",
+                              }}
                             >
                               ›
                             </button>
