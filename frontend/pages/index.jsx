@@ -25,7 +25,7 @@ const PHOTOS = {
   phoneCeremony: U("v1788939947/DSC_5088.jpg", 700, "9:5"),
   featureCouple: U("v1788939889/DKN_6119.jpg", 1000, "4:3"),
   whatsappCouple: U("v1789971239/10490ea6-69c3-4a15-b437-a4d6c77a67a9.jpg", 800, "8:3"),
-  downloadsCouple: U("v1788939963/DKN_2843.jpg", 1000, "5:2"),
+  downloadsCouple: U("v1788939963/DKN_2843.jpg", 1000, "4:3"),
   solGalleries: U("v1788940079/DKN_6907.jpg", 900, "3:2"),
   solFolders: U("v1788940205/RAM00733.jpg", 900, "3:2"),
   solStudio: U("v1789971661/2d2d7117-57b0-4cfd-a2df-393d0e57a508.jpg", 900, "3:2"),
@@ -39,7 +39,7 @@ const PHOTOS = {
   updProtect: U("v1790154841/DKN_2.jpg.jpg", 900, "7:4"),
   updDeliver: U("v1788941778/gallery_5.jpg", 900, "7:4"),
   pinBg: U("v1790154790/DKN_1893.JPG.jpg", 1600, "16:9"),
-  pinCover: U("v1790147838/DKN_13.jpg_1.jpg", 1200, "8:3"),
+  pinCover: U("v1790147838/DKN_13.jpg_1.jpg", 1200, "3:2"),
   pinGrid1: U("v1788939980/5.jpg", 500, "3:2"),
   pinGrid2: U("v1789970943/5aba0073-ade2-4b46-98d4-b5d85deec02c.jpg", 500, "3:2"),
   pinGrid3: U("v1790154907/3.jpg.jpg", 500, "3:2"),
@@ -300,7 +300,7 @@ function DownloadsCard() {
       <img
         src={PHOTOS.downloadsCouple}
         alt="Couple portrait ready to download"
-        className="aspect-[5/2] w-full object-cover"
+        className="aspect-[4/3] w-full object-cover"
         loading="lazy"
       />
       <div className="p-6">
@@ -749,7 +749,7 @@ export default function Home() {
                 <img
                   src={PHOTOS.pinCover}
                   alt="Couple gallery cover photograph"
-                  className="mt-5 aspect-[8/3] w-full rounded-[18px] object-cover"
+                  className="mt-5 aspect-[3/2] w-full rounded-[18px] object-cover"
                   loading="lazy"
                 />
                 <p className="mt-6 text-center text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: theme.muted }}>
