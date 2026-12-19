@@ -39,7 +39,7 @@ const PHOTOS = {
   updProtect: U("v1790154841/DKN_2.jpg.jpg", 900, "7:4"),
   updDeliver: U("v1788941778/gallery_5.jpg", 900, "7:4"),
   pinBg: U("v1790154790/DKN_1893.JPG.jpg", 1600, "16:9"),
-  pinCover: UF("v1790147838/DKN_13.jpg_1.jpg", 1200, "8:3"),
+  pinCover: U("v1790147838/DKN_13.jpg_1.jpg", 1200, "8:3"),
   pinGrid1: U("v1788939980/5.jpg", 500, "3:2"),
   pinGrid2: U("v1789970943/5aba0073-ade2-4b46-98d4-b5d85deec02c.jpg", 500, "3:2"),
   pinGrid3: U("v1790154907/3.jpg.jpg", 500, "3:2"),
