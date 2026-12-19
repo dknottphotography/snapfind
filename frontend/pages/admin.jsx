@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import Navbar from "../components/Navbar";
@@ -1368,56 +1369,66 @@ export default function AdminPage() {
                         ))}
                       </div>
                     )}
-                    {viewerItem && (
-                      <div
-                        className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/95 p-4"
-                        onClick={() => setViewerIndex(null)}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setViewerIndex(null)}
-                          className="absolute right-4 top-4 rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-white"
-                        >
-                          Close ✕
-                        </button>
+                    {viewerItem &&
+                      createPortal(
                         <div
-                          className="flex max-h-full w-full max-w-5xl flex-col items-center"
-                          onClick={(e) => e.stopPropagation()}
+                          className="fixed inset-0 z-[9999] flex flex-col bg-black"
+                          onClick={() => setViewerIndex(null)}
+                          role="dialog"
+                          aria-modal="true"
                         >
-                          {viewerItem.media_type === "video" ? (
-                            <video
-                              key={viewerItem.id}
-                              src={viewerItem.url}
-                              poster={viewerItem.display_url}
-                              controls
-                              autoPlay
-                              playsInline
-                              className="max-h-[80vh] w-full rounded-xl bg-black"
-                            />
-                          ) : (
-                            <img
-                              src={viewerItem.url || viewerItem.display_url}
-                              alt={viewerItem.filename}
-                              className="max-h-[80vh] w-auto max-w-full rounded-xl object-contain"
-                            />
-                          )}
-                          <p className="mt-3 max-w-full truncate text-sm text-white/80">
-                            {viewerItem.filename} · {viewerIndex + 1} of{" "}
-                            {visibleGalleryMedia.length}
-                          </p>
-                          <div className="mt-3 flex gap-3">
+                          <div className="flex items-center justify-between gap-3 px-4 py-3">
+                            <p className="min-w-0 truncate text-sm text-white/85">
+                              {viewerItem.filename} · {viewerIndex + 1} of{" "}
+                              {visibleGalleryMedia.length}
+                            </p>
                             <button
                               type="button"
+                              aria-label="Close viewer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setViewerIndex(null);
+                              }}
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 text-2xl leading-none text-white hover:bg-white/25"
+                            >
+                              ×
+                            </button>
+                          </div>
+                          <div
+                            className="relative flex min-h-0 flex-1 items-center justify-center px-14 pb-4 max-sm:px-2"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {viewerItem.media_type === "video" ? (
+                              <video
+                                key={viewerItem.id}
+                                src={viewerItem.url}
+                                poster={viewerItem.display_url}
+                                controls
+                                autoPlay
+                                playsInline
+                                className="max-h-full w-auto max-w-full rounded-lg bg-black object-contain"
+                              />
+                            ) : (
+                              <img
+                                src={viewerItem.url || viewerItem.display_url}
+                                alt={viewerItem.filename}
+                                className="max-h-full w-auto max-w-full rounded-lg object-contain"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              aria-label="Previous"
                               disabled={viewerIndex <= 0}
                               onClick={() =>
                                 setViewerIndex((i) => Math.max(0, i - 1))
                               }
-                              className="rounded-full bg-white/10 px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                              className="absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-2xl text-white hover:bg-white/25 disabled:opacity-30 max-sm:left-1"
                             >
-                              ← Prev
+                              ‹
                             </button>
                             <button
                               type="button"
+                              aria-label="Next"
                               disabled={
                                 viewerIndex >= visibleGalleryMedia.length - 1
                               }
@@ -1429,14 +1440,14 @@ export default function AdminPage() {
                                   )
                                 )
                               }
-                              className="rounded-full bg-white/10 px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                              className="absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-2xl text-white hover:bg-white/25 disabled:opacity-30 max-sm:right-1"
                             >
-                              Next →
+                              ›
                             </button>
                           </div>
-                        </div>
-                      </div>
-                    )}
+                        </div>,
+                        document.body
+                      )}
                     {wmEditingId && (() => {
                       const editing = galleryMedia.find((p) => p.id === wmEditingId);
                       return (
