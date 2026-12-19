@@ -223,7 +223,7 @@ export default function AdminPage() {
   const [galleryFolderCustom, setGalleryFolderCustom] = useState("");
   const [galleryFolderFilter, setGalleryFolderFilter] = useState("All");
   const galleryCancelRef = useRef(false);
-  const galleryXhrRef = useRef(null);
+  const galleryXhrRef = useRef(new Set());
   // Standalone galleries: own list + own selection.
   const [galleries, setGalleries] = useState([]);
   const [selectedGalleryId, setSelectedGalleryId] = useState(null);
@@ -598,7 +598,7 @@ export default function AdminPage() {
   const cancelGalleryUpload = () => {
     galleryCancelRef.current = true;
     try {
-      galleryXhrRef.current?.abort();
+      galleryXhrRef.current.forEach((xhr) => xhr.abort());
     } catch {
       /* ignore */
     }
@@ -607,7 +607,7 @@ export default function AdminPage() {
   const handleGalleryFiles = async (files) => {
     if (!selectedGalleryId || !files.length || galleryUploading) return;
     galleryCancelRef.current = false;
-    galleryXhrRef.current = null;
+    galleryXhrRef.current = new Set();
     setGalleryUploading(true);
     setGalleryNote("");
     setGalleryProgress({ done: 0, total: files.length, fileName: "Preparing…", loaded: 0, fileTotal: 1 });
@@ -621,7 +621,10 @@ export default function AdminPage() {
         {
           isCancelled: () => galleryCancelRef.current,
           onXhr: (xhr) => {
-            galleryXhrRef.current = xhr;
+            galleryXhrRef.current.add(xhr);
+            xhr.addEventListener("loadend", () =>
+              galleryXhrRef.current.delete(xhr)
+            );
           },
         },
         targetFolder
@@ -651,7 +654,7 @@ export default function AdminPage() {
     } finally {
       setGalleryUploading(false);
       setGalleryProgress(null);
-      galleryXhrRef.current = null;
+      galleryXhrRef.current = new Set();
     }
   };
 
@@ -1183,7 +1186,7 @@ export default function AdminPage() {
                       />
                       {galleryUploading && galleryProgress && (() => {
                         const p = galleryProgress;
-                        const frac = p.total > 0 ? (p.done + (p.fileTotal > 0 ? p.loaded / p.fileTotal : 0)) / p.total : 0;
+                        const frac = p.totalBytes > 0 ? p.loadedBytes / p.totalBytes : p.total > 0 ? p.done / p.total : 0;
                         const pct = Math.min(100, Math.round(frac * 100));
                         return (
                           <div className="mt-4 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] p-4">

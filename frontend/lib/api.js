@@ -204,8 +204,8 @@ export const galleryQrUrl = (slug) =>
   `${API_URL}/api/gallery/${encodeURIComponent(slug)}/qr.png`;
 
 /**
- * Upload gallery photos/videos directly to S3, one file at a time with
- * progress. Flow per batch of files:
+ * Upload gallery photos/videos directly to S3, 5 files in parallel
+ * with aggregate progress. Flow per batch of files:
  *   1. POST .../media/presign  -> one presigned S3 PUT URL per file
  *   2. PUT each file straight to S3 (XHR, so progress + cancel work;
  *      the file bytes never pass through Lambda/API Gateway)
@@ -221,6 +221,7 @@ export const galleryQrUrl = (slug) =>
  * caller should keep its previous count).
  */
 const UPLOAD_BATCH_SIZE = 20;
+const UPLOAD_CONCURRENCY = 5;
 
 function uploadErrorText(err, fallbackName) {
   if (!err) return fallbackName ? `${fallbackName}: upload failed` : "Upload failed";
@@ -273,16 +274,26 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
   let mediaCount = null;
   const errors = [];
   let done = 0;
+  const totalBytes = list.reduce((sum, f) => sum + (f.size || 0), 0);
+  let completedBytes = 0;
+  const activeLoaded = new Map();
   const isCancelled = () => !!(hooks && hooks.isCancelled && hooks.isCancelled());
-  const report = (file, loaded, fileTotal) =>
+  const report = (file, loaded) => {
+    if (file && loaded != null) activeLoaded.set(file, loaded);
+    const loadedBytes =
+      completedBytes +
+      [...activeLoaded.values()].reduce((sum, n) => sum + n, 0);
     onProgress &&
-    onProgress({
-      done,
-      total: list.length,
-      fileName: file ? file.name : "",
-      loaded,
-      fileTotal,
-    });
+      onProgress({
+        done,
+        total: list.length,
+        fileName: file ? file.name : "",
+        loaded: loadedBytes,
+        fileTotal: totalBytes || 1,
+        loadedBytes,
+        totalBytes,
+      });
+  };
   const result = (cancelled) => ({
     media: allMedia,
     gallery_media_count: mediaCount,
@@ -332,29 +343,42 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
     });
     // Files the backend refused at presign time count as done.
     done += unmatched.length;
-    if (unmatched.length) report(batch[batch.length - 1], 0, 1);
+    if (unmatched.length) report(batch[batch.length - 1], null);
 
     const uploadedIds = [];
     let cancelled = false;
-    for (const { file, upload } of jobs) {
-      if (!file) continue;
-      if (isCancelled()) {
-        cancelled = true;
-        break;
-      }
-      try {
-        const outcome = await putFileToS3(file, upload, report, hooks);
-        if (outcome === "cancelled") {
+    let nextJob = 0;
+    const worker = async () => {
+      while (nextJob < jobs.length) {
+        if (isCancelled()) {
           cancelled = true;
-          break;
+          return;
         }
-        uploadedIds.push(upload.media_id);
-      } catch (err) {
-        errors.push(err.message);
+        const { file, upload } = jobs[nextJob++];
+        if (!file) continue;
+        try {
+          const outcome = await putFileToS3(file, upload, report, hooks);
+          if (outcome === "cancelled") {
+            cancelled = true;
+          } else {
+            uploadedIds.push(upload.media_id);
+          }
+        } catch (err) {
+          errors.push(err.message);
+        }
+        activeLoaded.delete(file);
+        completedBytes += file.size || 0;
+        done += 1;
+        report(file, null);
       }
-      done += 1;
-      report(file, file.size, file.size);
-    }
+    };
+    await Promise.all(
+      Array.from(
+        { length: Math.min(UPLOAD_CONCURRENCY, jobs.length) },
+        () => worker()
+      )
+    );
+    if (isCancelled()) cancelled = true;
 
     // Register whatever reached S3 — even after a cancel, so finished
     // files are saved instead of orphaned in the bucket.
