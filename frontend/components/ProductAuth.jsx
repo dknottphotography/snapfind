@@ -173,7 +173,14 @@ function AuthShell({ product, cfg, mode, children }) {
                 </span>
               </span>
             </Link>
-            <ProductToggle product={product} />
+            <ProductToggle
+              product={product}
+              hrefs={
+                mode === "signup"
+                  ? { moments: "/signup", events: "/events-signup" }
+                  : { moments: "/login", events: "/events-login" }
+              }
+            />
           </div>
 
           {children}
