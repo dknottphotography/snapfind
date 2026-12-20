@@ -300,6 +300,41 @@ class ApiFlowTest(unittest.TestCase):
         self.assertNotIn("originals/", og)
         self.assertNotIn("clean_url", og)
 
+    def test_video_display_url_never_video_url(self):
+        """No poster derivative -> display_url empty (frontend shows a
+        video frame); never the video URL as poster/img src."""
+        g = self._gallery()
+        resp = self.client.post(
+            f"/api/admin/galleries/{g['id']}/media/presign",
+            json={"files": [{"filename": "clip.mp4",
+                             "content_type": "video/mp4", "size": 999}]},
+            headers=self.h)
+        self.assertEqual(resp.status_code, 201, resp.get_json())
+        up = resp.get_json()["uploads"][0]
+        self.s3.objects[up["key"]] = (b"\x00\x00\x00\x18ftypmp42",
+                                      "video/mp4")
+        resp = self.client.post(
+            f"/api/admin/galleries/{g['id']}/media/complete",
+            json={"media_ids": [up["media_id"]]}, headers=self.h)
+        self.assertEqual(resp.status_code, 201, resp.get_json())
+        m = resp.get_json()["media"][0]
+        self.assertIn("originals/", m["url"])  # playable immediately
+        self.assertEqual(m["display_url"], "")  # no poster yet
+        # Poster key is preset at presign but object may not exist
+        # (ffmpeg failure) — display_url above already proved empty.
+        # Once the poster object exists, display_url is the poster.
+        item = self.store.get_media(up["media_id"])
+        self.assertTrue(item.s3_preview_key.endswith("-poster.jpg"))
+        self.s3.objects[item.s3_preview_key] = (make_photo_bytes(),
+                                                "image/jpeg")
+        item.status = "ready"
+        self.store.put_media(item)
+        resp = self.client.get(f"/api/admin/galleries/{g['id']}/media",
+                               headers=self.h)
+        m = resp.get_json()["media"][0]
+        self.assertIn("-poster.jpg", m["display_url"])
+        self.assertNotEqual(m["display_url"], m["url"])
+
     def test_admin_auth_and_user_management(self):
         resp = self.client.get("/api/admin/galleries")
         self.assertEqual(resp.status_code, 401)
