@@ -806,7 +806,7 @@ export default function EventsPage() {
         {/* ---------------- FOOTER ---------------- */}
         <footer className="border-t border-hairline px-5 pb-10 pt-16 sm:px-8">
           <div className="mx-auto max-w-site">
-            <div className="grid gap-12 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+            <div className="grid gap-12 md:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
               <div>
                 <img
                   src="/dknott-logo.svg"
@@ -836,6 +836,14 @@ export default function EventsPage() {
                   ],
                 },
                 {
+                  head: "Company",
+                  links: [
+                    ["https://www.dknottphotography.in", "dknottphotography.in"],
+                    ["https://www.instagram.com/dknottphotography", "Instagram"],
+                    ["https://m.youtube.com/@dknottphotography", "YouTube"],
+                  ],
+                },
+                {
                   head: "Legal",
                   links: [
                     ["/privacy", "Privacy Policy"],
@@ -848,16 +856,29 @@ export default function EventsPage() {
                     {col.head}
                   </p>
                   <ul className="mt-4 space-y-1">
-                    {col.links.map(([href, label]) => (
-                      <li key={label}>
-                        <Link
-                          href={href}
-                          className="inline-flex min-h-[44px] items-center text-[15px] text-ink transition hover:text-wine"
-                        >
-                          {label}
-                        </Link>
-                      </li>
-                    ))}
+                    {col.links.map(([href, label]) =>
+                      href.startsWith("http") ? (
+                        <li key={label}>
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex min-h-[44px] items-center text-[15px] text-ink transition hover:text-wine"
+                          >
+                            {label}
+                          </a>
+                        </li>
+                      ) : (
+                        <li key={label}>
+                          <Link
+                            href={href}
+                            className="inline-flex min-h-[44px] items-center text-[15px] text-ink transition hover:text-wine"
+                          >
+                            {label}
+                          </Link>
+                        </li>
+                      )
+                    )}
                   </ul>
                 </nav>
               ))}

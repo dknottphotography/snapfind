@@ -675,6 +675,15 @@ export default function EventPage() {
             <Link href="/terms" className="underline-offset-4 hover:text-wine hover:underline">
               Terms
             </Link>
+            {" · "}
+            <a
+              href="https://www.dknottphotography.in"
+              target="_blank"
+              rel="noreferrer"
+              className="underline-offset-4 hover:text-wine hover:underline"
+            >
+              dknottphotography.in
+            </a>
           </p>
         </main>
 

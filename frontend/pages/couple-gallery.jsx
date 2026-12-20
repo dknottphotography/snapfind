@@ -900,7 +900,16 @@ export default function CoupleGallery() {
               <p style={serif} className="text-[22px]">
                 <span style={{ color: theme.accent }}>DKNOTT Photography</span>
               </p>
-              <p className="mt-3 flex items-center justify-center gap-6 text-sm font-semibold">
+              <p className="mt-3 flex flex-wrap items-center justify-center gap-x-6 gap-y-1 text-sm font-semibold">
+                <a
+                  href="https://www.dknottphotography.in"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[44px] items-center underline-offset-2 hover:underline"
+                  style={{ color: theme.text }}
+                >
+                  dknottphotography.in
+                </a>
                 <a
                   href="https://www.instagram.com/dknottphotography"
                   target="_blank"

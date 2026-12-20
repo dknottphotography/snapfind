@@ -1092,6 +1092,7 @@ export default function Home() {
                 {
                   head: "Company",
                   links: [
+                    ["https://www.dknottphotography.in", "dknottphotography.in"],
                     ["https://www.instagram.com/dknottphotography", "Instagram"],
                     ["https://m.youtube.com/@dknottphotography", "YouTube"],
                   ],
