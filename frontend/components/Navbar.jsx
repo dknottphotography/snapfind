@@ -176,42 +176,62 @@ export default function Navbar({ product = "moments" }) {
           so the product toggle remains visible and usable). */}
       {menuOpen && (
         <div className="fixed inset-0 z-30 flex flex-col overflow-y-auto bg-ivory px-6 pb-10 pt-[150px] lg:pt-28 2xl:hidden">
-          <div className="flex flex-col items-center gap-2 text-center">
-            {cfg.links.map((l) => (
-              <Link
-                key={l.href}
-                href={l.href}
-                className="flex min-h-[56px] items-center font-serif text-4xl text-ink"
-              >
-                {l.label}
-              </Link>
-            ))}
-          </div>
-          <div className="mt-auto flex flex-col gap-3 pt-10">
-            {!user ? (
-              <>
-                <Link href={cfg.login} className="btn-secondary w-full">
-                  Photographer login
+          {/* Centred 420px column so menu buttons stay a sane size on
+              tablet/desktop instead of stretching the full screen. */}
+          <div className="mx-auto flex w-full max-w-[420px] flex-1 flex-col">
+            <div className="flex flex-col items-center gap-1 text-center">
+              {cfg.links.map((l) => (
+                <Link
+                  key={l.href}
+                  href={l.href}
+                  className="flex min-h-[52px] items-center justify-center px-4 font-serif text-[32px] leading-tight text-ink transition hover:text-wine sm:text-4xl"
+                >
+                  {l.label}
                 </Link>
-                <Link href={cfg.signup} className="btn-secondary w-full">
-                  Create account
-                </Link>
-              </>
-            ) : (
-              <>
-                {isAdmin && (
-                  <Link href={cfg.studio} className="btn-secondary w-full">
-                    {cfg.studioLabel}
+              ))}
+            </div>
+            <div className="mt-auto flex flex-col gap-3 pt-10">
+              {!user ? (
+                <>
+                  <Link
+                    href={cfg.login}
+                    className="btn-secondary h-[52px] w-full !min-h-[52px] !py-0 text-[15px]"
+                  >
+                    Photographer login
                   </Link>
-                )}
-                <button type="button" onClick={handleLogout} className="btn-secondary w-full">
-                  Logout
-                </button>
-              </>
-            )}
-            <Link href={cfg.ctaHref} className="btn-primary w-full">
-              {cfg.cta}
-            </Link>
+                  <Link
+                    href={cfg.signup}
+                    className="btn-secondary h-[52px] w-full !min-h-[52px] !py-0 text-[15px]"
+                  >
+                    Create account
+                  </Link>
+                </>
+              ) : (
+                <>
+                  {isAdmin && (
+                    <Link
+                      href={cfg.studio}
+                      className="btn-secondary h-[52px] w-full !min-h-[52px] !py-0 text-[15px]"
+                    >
+                      {cfg.studioLabel}
+                    </Link>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="btn-secondary h-[52px] w-full !min-h-[52px] !py-0 text-[15px]"
+                  >
+                    Logout
+                  </button>
+                </>
+              )}
+              <Link
+                href={cfg.ctaHref}
+                className="btn-primary h-[52px] w-full !min-h-[52px] !py-0 text-[15px]"
+              >
+                {cfg.cta}
+              </Link>
+            </div>
           </div>
         </div>
       )}
