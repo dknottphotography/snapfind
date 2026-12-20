@@ -424,7 +424,7 @@ def gallery_og():
     name = _html.escape(gallery.name or "Private Gallery", quote=True)
     url = _html.escape(_gallery_url(gallery), quote=True)
     image = _html.escape(cover_url, quote=True)
-    desc = ("Your private photo gallery from DKNOTT Photography. "
+    desc = ("Your private photo gallery from Dknott Photography. "
             "Open it with the PIN from your photographer.")
     page = f"""<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>{name} — Private Gallery</title>

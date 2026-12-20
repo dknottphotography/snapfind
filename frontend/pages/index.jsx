@@ -8,10 +8,10 @@ import {
   saveGalleryTheme,
 } from "../components/galleryThemes";
 
-// Moments — private PIN galleries for couples, by DKNOTT Photography.
+// Moments — private PIN galleries for couples, by Dknott Photography.
 // Wine & ivory editorial landing: Instrument Serif headlines with
 // italic wine accents, Manrope body, pill buttons, hairlines.
-// Real DKNOTT Photography photos (dknottphotography.in Cloudinary).
+// Real Dknott Photography photos (dknottphotography.in Cloudinary).
 // One photo per couple: every slot below is a different couple/subject.
 // ar matches the slot's CSS aspect ratio; g_auto keeps faces in frame.
 const U = (path, w = 1200, ar = "3:2") =>
@@ -91,7 +91,7 @@ function ProductFrame() {
             </span>
           </div>
           <p className="mt-3 font-serif text-[34px] leading-tight text-ink">
-            Good evening, <em className="text-wine">DKNOTT.</em>
+            Good evening, <em className="text-wine">Dknott.</em>
           </p>
           <div className="mt-5 grid grid-cols-3 gap-3">
             {[
@@ -182,7 +182,7 @@ function PinGateCard() {
       </div>
       <div className="px-6 py-6 text-center">
         <p className="font-serif text-[28px] leading-tight text-ink">Ananya &amp; Rohan</p>
-        <p className="mt-1 text-[13px] text-warmgrey">by DKNOTT Photography</p>
+        <p className="mt-1 text-[13px] text-warmgrey">by Dknott Photography</p>
         <div className="mt-5 flex justify-center gap-2.5" aria-hidden="true">
           {["2", "0", "", ""].map((d, i) => (
             <span
@@ -267,7 +267,7 @@ function QrCard() {
       </div>
       <p className="mt-4 font-serif text-[20px] text-ink">Ananya &amp; Rohan</p>
       <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-warmgrey">
-        DKNOTT Photography
+        Dknott Photography
       </p>
     </div>
   );
@@ -277,7 +277,7 @@ function WhatsAppCard() {
   return (
     <div className="mx-auto w-[280px] rounded-[36px] border-[6px] border-ink bg-[#E9E2D8] p-3 shadow-soft">
       <div className="mx-auto mb-3 h-1.5 w-14 rounded-full bg-[rgba(23,18,20,0.18)]" aria-hidden="true" />
-      <p className="px-1 text-[12px] font-bold text-ink">DKNOTT Photography</p>
+      <p className="px-1 text-[12px] font-bold text-ink">Dknott Photography</p>
       <div className="mt-3 rounded-[14px] rounded-tl-[4px] bg-white p-3 shadow-sm">
         <img
           src={PHOTOS.whatsappCouple}
@@ -506,7 +506,7 @@ const FAQS = [
   },
   {
     q: "How do I send the gallery to the couple?",
-    a: "From the studio, one tap opens WhatsApp with a ready message containing the gallery link, the PIN, and DKNOTT Photography's Instagram and YouTube. You can also copy the link or download the QR code to print.",
+    a: "From the studio, one tap opens WhatsApp with a ready message containing the gallery link, the PIN, and Dknott Photography's Instagram and YouTube. You can also copy the link or download the QR code to print.",
   },
 ];
 
@@ -526,10 +526,10 @@ export default function Home() {
   return (
     <>
       <Head>
-        <title>Moments by DKNOTT Photography — Private galleries for couples</title>
+        <title>Moments by Dknott Photography — Private galleries for couples</title>
         <meta
           name="description"
-          content="Moments by DKNOTT Photography: private PIN-protected photo galleries for couples. No app, no account for the couple — open the link, enter the PIN, download your photos."
+          content="Moments by Dknott Photography: private PIN-protected photo galleries for couples. No app, no account for the couple — open the link, enter the PIN, download your photos."
         />
       </Head>
 
@@ -542,7 +542,7 @@ export default function Home() {
           <div aria-hidden="true" className="glow-lavender -right-40 top-24 h-[420px] w-[420px]" />
           <div className="relative mx-auto max-w-site text-center">
             <p className="mx-auto w-fit rounded-full border border-hairline bg-white px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-wine">
-              Moments by DKNOTT Photography · Private galleries
+              Moments by Dknott Photography · Private galleries
             </p>
             <h1 className="mx-auto mt-7 max-w-[820px] font-serif text-[46px] leading-[1.06] sm:text-[72px]">
               Every couple keeps their photos{" "}
@@ -563,7 +563,7 @@ export default function Home() {
               </Link>
             </div>
             <p className="mt-6 text-[13px] font-medium text-warmgrey">
-              Moments by DKNOTT Photography, for weddings, receptions and celebrations.
+              Moments by Dknott Photography, for weddings, receptions and celebrations.
             </p>
             <ProductFrame />
           </div>
@@ -618,7 +618,7 @@ export default function Home() {
         </section>
 
 
-        {/* ---- DKNOTT EVENTS: separate product, one entry section ---- */}
+        {/* ---- Dknott Events: separate product, one entry section ---- */}
         <section id="events" className="scroll-mt-24 px-5 pb-[100px] sm:px-8">
           <div className="mx-auto grid max-w-site items-center gap-10 lg:grid-cols-2 lg:gap-20">
             <div>
@@ -650,7 +650,7 @@ export default function Home() {
             <div className="card overflow-hidden shadow-soft">
               <img
                 src={PHOTOS.eventsGuest}
-                alt="Wedding celebration photograph by DKNOTT Photography"
+                alt="Wedding celebration photograph by Dknott Photography"
                 className="aspect-[4/3] w-full object-cover"
                 loading="lazy"
               />
@@ -791,7 +791,7 @@ export default function Home() {
               >
                 <div className="flex items-baseline justify-between gap-4">
                   <p className="font-serif text-[20px]" style={{ color: theme.accent }}>
-                    DKNOTT Photography
+                    Dknott Photography
                   </p>
                   <p
                     className="text-[11px] font-bold uppercase tracking-[0.16em]"
@@ -807,7 +807,7 @@ export default function Home() {
                   loading="lazy"
                 />
                 <p className="mt-6 text-center text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: theme.muted }}>
-                  Gallery by DKNOTT Photography
+                  Gallery by Dknott Photography
                 </p>
                 <p className="mt-1 text-center font-serif text-[36px] leading-tight sm:text-[44px]">
                   Ananya &amp; Rohan
@@ -847,7 +847,7 @@ export default function Home() {
                 aria-hidden="true"
               >
                 <p className="text-center font-serif text-[16px]" style={{ color: theme.accent }}>
-                  DKNOTT
+                  Dknott
                 </p>
                 <img
                   src={PHOTOS.pinPhone}
@@ -1063,10 +1063,10 @@ export default function Home() {
             <div className="grid gap-12 md:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
               <div>
                 <p className="flex items-center gap-2.5">
-                  <img src="/dknott-logo.svg" alt="DKNOTT Photography" className="h-16 w-auto object-contain" />
+                  <img src="/dknott-logo.svg" alt="Dknott Photography" className="h-16 w-auto object-contain" />
                 </p>
                 <p className="mt-4 max-w-[300px] text-[14px] leading-relaxed text-warmgrey">
-                  Moments: private PIN galleries for couples, by DKNOTT Photography.
+                  Moments: private PIN galleries for couples, by Dknott Photography.
                   Your photos stay yours.
                 </p>
               </div>
@@ -1138,7 +1138,7 @@ export default function Home() {
               ))}
             </div>
             <div className="mt-14 flex flex-col items-center justify-between gap-3 border-t border-hairline pt-7 text-[13px] text-warmgrey sm:flex-row">
-              <p>© {new Date().getFullYear()} DKNOTT Photography · Moments</p>
+              <p>© {new Date().getFullYear()} Dknott Photography · Moments</p>
               <p>Private galleries. Your photos stay yours.</p>
             </div>
           </div>

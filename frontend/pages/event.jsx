@@ -276,7 +276,7 @@ export default function EventPage() {
           <div className="mx-auto flex h-[68px] max-w-site items-center justify-between gap-3 px-5 sm:px-8">
             <Link
               href="/events"
-              aria-label="Dknott Events by DKNOTT Photography — home"
+              aria-label="Dknott Events by Dknott Photography — home"
               className="flex min-w-0 items-center gap-2.5"
             >
               <img
@@ -289,7 +289,7 @@ export default function EventPage() {
                   Dknott Events
                 </span>
                 <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-[0.16em] text-warmgrey">
-                  by DKNOTT Photography
+                  by Dknott Photography
                 </span>
               </span>
             </Link>
@@ -532,7 +532,7 @@ export default function EventPage() {
                       </span>
                     </p>
                     <p className="mt-4 text-center text-[12px] font-semibold uppercase tracking-[0.16em] text-warmgrey">
-                      by DKNOTT Photography
+                      by Dknott Photography
                     </p>
                   </div>
                 </article>
@@ -667,7 +667,7 @@ export default function EventPage() {
           )}
 
           <p className="mx-auto mt-10 max-w-[720px] text-center text-[13px] text-warmgrey">
-            by DKNOTT Photography ·{" "}
+            by Dknott Photography ·{" "}
             <Link href="/privacy" className="underline-offset-4 hover:text-wine hover:underline">
               Privacy
             </Link>
