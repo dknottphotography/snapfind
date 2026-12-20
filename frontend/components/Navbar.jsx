@@ -86,9 +86,9 @@ export default function Navbar({ product = "moments" }) {
             aria-label={`${cfg.brand} by Dknott Photography — home`}
           >
             <img
-              src="/dknott-logo.svg"
+              src="/dknott-logo-round.svg"
               alt=""
-              className="h-11 w-auto shrink-0 object-contain lg:h-12"
+              className="h-11 w-11 shrink-0 rounded-full border border-hairline object-cover lg:h-12 lg:w-12"
             />
             <span className="shrink-0 leading-none">
               <span className="block whitespace-nowrap font-serif text-[21px] leading-[1.05] text-ink lg:text-[23px]">

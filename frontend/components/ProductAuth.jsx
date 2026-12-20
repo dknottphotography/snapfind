@@ -28,8 +28,8 @@ const CONFIG = {
     guestHome: "/couple-gallery",
     otherLogin: "/events-login",
     otherBrand: "Dknott Events",
-    loginTitle: "Log in to Moments",
-    signupTitle: "Sign up for Moments",
+    loginTitle: "Dknottai — Log in to Moments",
+    signupTitle: "Dknottai — Sign up for Moments",
     loginCopy: "Log in to your Moments photographer studio.",
     signupCopy:
       "One Moments account for your studio — create private galleries for every couple you shoot.",
@@ -68,8 +68,8 @@ const CONFIG = {
     guestHome: "/event",
     otherLogin: "/login",
     otherBrand: "Moments",
-    loginTitle: "Log in to Dknott Events",
-    signupTitle: "Sign up for Dknott Events",
+    loginTitle: "Dknottai — Log in to Dknott Events",
+    signupTitle: "Dknottai — Sign up for Dknott Events",
     loginCopy: "Log in to your Dknott Events photographer studio.",
     signupCopy:
       "One Dknott Events account for your studio — create events and let every guest find only their photos.",
@@ -160,9 +160,9 @@ function AuthShell({ product, cfg, mode, children }) {
               aria-label={`${cfg.brand} by Dknott Photography — home`}
             >
               <img
-                src="/dknott-logo.svg"
+                src="/dknott-logo-round.svg"
                 alt=""
-                className="h-12 w-auto shrink-0 object-contain"
+                className="h-12 w-12 shrink-0 rounded-full border border-hairline object-cover"
               />
               <span className="min-w-0 leading-none">
                 <span className="block truncate font-serif text-[22px] leading-[1.05]">

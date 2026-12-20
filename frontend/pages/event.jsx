@@ -262,7 +262,7 @@ export default function EventPage() {
     <>
       <Head>
         <title>
-          {event ? `${event.name} — Find my photos` : "Find my photos"} · Dknott Events
+          {event ? `Dknottai — ${event.name}, Find my photos` : "Dknottai — Find my photos"}
         </title>
         <meta
           name="description"
@@ -280,9 +280,9 @@ export default function EventPage() {
               className="flex min-w-0 items-center gap-2.5"
             >
               <img
-                src="/dknott-logo.svg"
+                src="/dknott-logo-round.svg"
                 alt=""
-                className="h-12 w-auto shrink-0 object-contain"
+                className="h-12 w-12 shrink-0 rounded-full border border-hairline object-cover"
               />
               <span className="min-w-0 leading-none">
                 <span className="block truncate font-serif text-[21px] leading-[1.05] text-ink">

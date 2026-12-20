@@ -436,11 +436,11 @@ export default function CoupleGallery() {
     <>
       <Head>
         <title>
-          {eventInfo ? `${eventInfo.name} — Private Gallery` : "Private Gallery"}
+          {eventInfo ? `Dknottai — ${eventInfo.name}, Private Gallery` : "Dknottai — Private Gallery"}
         </title>
         <meta name="robots" content="noindex, nofollow" />
         <meta name="theme-color" content={theme.ground} />
-        <link rel="icon" type="image/svg+xml" href="/gallery-favicon.svg" />
+        <link rel="icon" type="image/svg+xml" href="/gallery-favicon.svg?v=2" />
         <meta
           name="description"
           content="A private photo and video gallery for the bride and groom. Open it with the PIN from your photographer."
