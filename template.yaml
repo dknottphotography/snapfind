@@ -243,11 +243,8 @@ Resources:
       BuildArchitecture: arm64
     Properties:
       Description: >-
-        Builds watermarked previews/full copies when an original lands
-        in S3 (triggered by a bucket notification added once via CLI —
-        see README; the bucket pre-exists this stack). Also indexes
-        event faces (snapfind/events/<slug>/originals/) and runs the
-        daily expired-event cleanup on an EventBridge schedule.
+        Watermarked previews/full copies on S3 upload, DKNOTT Events
+        face indexing, and daily expired-event cleanup.
       CodeUri: backend/
       Handler: lambda_handler.derivative_handler
       MemorySize: 1536
