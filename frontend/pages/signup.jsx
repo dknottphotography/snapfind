@@ -198,11 +198,11 @@ export default function SignupPage() {
         </div>
 
         {/* ---- photo panel ---- */}
-        <div className="relative flex aspect-[2/1] shrink-0 flex-col justify-end overflow-hidden lg:aspect-auto lg:h-auto lg:flex-1">
+        <div className="relative flex aspect-[4/3] shrink-0 flex-col justify-end overflow-hidden lg:aspect-auto lg:h-auto lg:flex-1">
           <picture>
             <source
               media="(max-width: 1023px)"
-              srcSet="https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_2:1,w_1200,q_auto,f_auto/v1788939964/DKN_2865.jpg"
+              srcSet="https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:3,w_1200,q_auto,f_auto/v1788939964/DKN_2865.jpg"
             />
             <img
               src={PHOTO}
