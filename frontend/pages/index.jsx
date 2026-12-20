@@ -840,32 +840,88 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* phone preview overlapping */}
-              <div
-                className="absolute -bottom-10 -right-2 hidden w-[168px] rounded-[32px] border-[5px] border-ink p-2.5 shadow-float transition-colors duration-500 md:block"
-                style={{ backgroundColor: theme.ground, color: theme.text }}
-                aria-hidden="true"
-              >
-                <p className="text-center font-serif text-[16px]" style={{ color: theme.accent }}>
-                  Dknott
-                </p>
-                <img
-                  src={PHOTOS.pinPhone}
-                  alt=""
-                  className="mt-2 aspect-[3/2] w-full rounded-[16px] object-cover"
-                  loading="lazy"
-                />
-                <p className="mt-2 text-center font-serif text-[17px] leading-tight">
-                  Ananya &amp; Rohan
-                </p>
-                <p className="pb-1 text-center text-[10px] font-semibold" style={{ color: theme.muted }}>
-                  Private gallery
-                </p>
+              {/* phone preview, below the desktop preview */}
+              <div className="relative mx-auto mt-14 w-[300px] max-w-full" aria-hidden="true">
+                {/* side buttons */}
+                <span className="absolute -left-[3px] top-32 h-14 w-[3px] rounded-full bg-ink" />
+                <span className="absolute -left-[3px] top-52 h-10 w-[3px] rounded-full bg-ink" />
+                <span className="absolute -right-[3px] top-36 h-20 w-[3px] rounded-full bg-ink" />
+                <div className="rounded-[48px] border-[10px] border-ink bg-ink shadow-float">
+                  <div
+                    className="relative overflow-hidden rounded-[38px] transition-colors duration-500"
+                    style={{ backgroundColor: theme.ground, color: theme.text }}
+                  >
+                    {/* status bar + dynamic island */}
+                    <div className="relative flex items-center justify-between px-7 pt-3.5 text-[11px] font-bold">
+                      <span>9:41</span>
+                      <span className="absolute left-1/2 top-2.5 h-[22px] w-[88px] -translate-x-1/2 rounded-full bg-ink" />
+                      <span className="flex items-end gap-1" aria-hidden="true">
+                        <span className="flex items-end gap-[2px]">
+                          {[4, 6, 8, 10].map((h) => (
+                            <span key={h} className="w-[3px] rounded-sm" style={{ height: h, backgroundColor: theme.text }} />
+                          ))}
+                        </span>
+                        <span
+                          className="ml-1 inline-block h-[10px] w-[20px] rounded-[3px] border"
+                          style={{ borderColor: theme.muted }}
+                        >
+                          <span className="block h-full w-3/4 rounded-[2px]" style={{ backgroundColor: theme.text }} />
+                        </span>
+                      </span>
+                    </div>
+                    <div className="px-5 pb-5 pt-5 text-center">
+                      <img
+                        src="/dknott-logo-round.svg"
+                        alt=""
+                        className="mx-auto h-11 w-11 rounded-full border object-cover"
+                        style={{ borderColor: theme.line }}
+                        loading="lazy"
+                      />
+                      <p className="mt-2 font-serif text-[20px] leading-tight" style={{ color: theme.accent }}>
+                        Dknott
+                      </p>
+                      <img
+                        src={PHOTOS.pinPhone}
+                        alt=""
+                        className="mt-4 aspect-[3/2] w-full rounded-[20px] object-cover"
+                        loading="lazy"
+                      />
+                      <p className="mt-4 font-serif text-[26px] leading-tight">
+                        Ananya &amp; Rohan
+                      </p>
+                      <p className="mt-1 text-[12px] font-semibold" style={{ color: theme.muted }}>
+                        Private gallery
+                      </p>
+                      <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+                        {["Haldi", "Wedding", "Reception"].map((f, i) => (
+                          <span
+                            key={f}
+                            className="rounded-full px-3 py-1.5 text-[11px] font-semibold"
+                            style={
+                              i === 1
+                                ? { backgroundColor: theme.accent, color: theme.ground }
+                                : { border: `1px solid ${theme.line}`, color: theme.muted }
+                            }
+                          >
+                            {f}
+                          </span>
+                        ))}
+                      </div>
+                      <p className="mt-4 text-[11px] font-medium" style={{ color: theme.muted }}>
+                        Opened with a 4-digit PIN
+                      </p>
+                      <span
+                        className="mx-auto mt-5 block h-1 w-24 rounded-full opacity-60"
+                        style={{ backgroundColor: theme.muted }}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
             {/* palette picker */}
-            <div className="card mx-auto mt-20 max-w-[640px] p-6 shadow-soft">
+            <div className="card mx-auto mt-14 max-w-[640px] p-6 shadow-soft">
               <div className="flex items-center justify-between gap-4">
                 <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-warmgrey">
                   Gallery palette
