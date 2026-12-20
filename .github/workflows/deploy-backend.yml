@@ -151,7 +151,7 @@ jobs:
             "AdminName=Admin" \
             "AdminPassword=$ADMIN_PASSWORD" \
             "JwtSecret=$JWT_SECRET" \
-            "FrontendUrl=https://moments.dknottphotography.in" \
+            "FrontendUrl=https://dknottai.dknottphotography.in" \
             "BucketName=$BUCKET_NAME" \
             "GalleryTokenTtlHours=24"
 
@@ -207,6 +207,7 @@ jobs:
           s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
           desired = {
               "AllowedOrigins": [
+                  "https://dknottai.dknottphotography.in",
                   "https://moments.dknottphotography.in",
                   "http://localhost:3000",
               ],
