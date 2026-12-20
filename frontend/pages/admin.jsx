@@ -25,7 +25,7 @@ import {
   updateUser,
 } from "../lib/api";
 
-// Moments Photographer Studio (couple galleries only; DKNOTT Events
+// Moments Photographer Studio (couple galleries only; Dknott Events
 // has its own studio at /events-admin) — wine & ivory editorial system: ivory ground,
 // white hairline panels, Instrument Serif headings, wine pill actions.
 const serif = { fontFamily: "'Instrument Serif', Georgia, 'Times New Roman', serif" };
@@ -251,7 +251,7 @@ export default function AdminPage() {
   useEffect(() => {
     if (!router.isReady) return;
     // Old combined-studio links (?tab=events) now go to the separate
-    // DKNOTT Events studio, keeping the demo flag if present.
+    // Dknott Events studio, keeping the demo flag if present.
     if (router.query.tab === "events") {
       router.replace(
         router.query.demo === "1" ? "/events-admin?demo=1" : "/events-admin"

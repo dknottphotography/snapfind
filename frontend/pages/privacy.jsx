@@ -16,8 +16,8 @@ const SECTIONS = [
     body: "Photos and videos in a gallery belong to the photographer and the couple. DKNOTT Photography does not sell gallery photos, use them for advertising, or share them with third parties. Photos are delivered with the studio's logo watermark as set by the photographer.",
   },
   {
-    title: "DKNOTT Events and guest selfies",
-    body: "DKNOTT Events lets event guests find only the photos they appear in: the guest scans the event QR code and takes one selfie, which is matched against the event photos at a strict similarity threshold. The selfie is held in memory for that one search only — it is never stored, logged or used for anything else, and guests need no account. Face-matching data for an event is deleted when the photographer deletes the event or its retention period ends (60 days by default), together with the event photos. Guests are shown only watermarked copies of photos they appear in, never the full album or anyone else's photos.",
+    title: "Dknott Events and guest selfies",
+    body: "Dknott Events lets event guests find only the photos they appear in: the guest scans the event QR code and takes one selfie, which is matched against the event photos at a strict similarity threshold. The selfie is held in memory for that one search only — it is never stored, logged or used for anything else, and guests need no account. Face-matching data for an event is deleted when the photographer deletes the event or its retention period ends (60 days by default), together with the event photos. Guests are shown only watermarked copies of photos they appear in, never the full album or anyone else's photos.",
   },
   {
     title: "Sharing on WhatsApp",
@@ -59,7 +59,7 @@ export default function PrivacyPage() {
             Privacy <em className="text-wine">Policy</em>
           </h1>
           <p className="mt-4 text-[16px] leading-relaxed text-warmgrey">
-            Moments private galleries and DKNOTT Events, by DKNOTT Photography.
+            Moments private galleries and Dknott Events, by DKNOTT Photography.
             Last updated 20 December 2026.
           </p>
           <div className="mt-12 space-y-10">

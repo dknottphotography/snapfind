@@ -2,7 +2,7 @@ import Link from "next/link";
 
 // Moments | Events switcher, modelled on the AI Studio pill toggle:
 // a bordered pill container with the active product filled in wine.
-// Moments (couple galleries) lives at /, DKNOTT Events at /events —
+// Moments (couple galleries) lives at /, Dknott Events at /events —
 // same domain, separate products, separate logins.
 const PRODUCTS = [
   { key: "moments", label: "Moments", href: "/" },

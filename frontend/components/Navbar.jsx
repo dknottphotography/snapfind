@@ -8,7 +8,7 @@ import ProductToggle from "./ProductToggle";
 // content scrolls beneath it. One header, two separate products:
 //   product="moments" -> Moments by DKNOTT Photography, CTA
 //     "Open my gallery", photographer login at /login, studio /admin.
-//   product="events"  -> DKNOTT Events by DKNOTT Photography, CTA
+//   product="events"  -> Dknott Events by DKNOTT Photography, CTA
 //     "Find my photos", photographer login at /events-login,
 //     studio /events-admin.
 // The Moments|Events pill toggle switches products on the same
@@ -34,7 +34,7 @@ const PRODUCT = {
     ],
   },
   events: {
-    brand: "DKNOTT Events",
+    brand: "Dknott Events",
     home: "/events",
     login: "/events-login",
     signup: "/events-signup",

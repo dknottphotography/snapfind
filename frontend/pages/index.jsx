@@ -622,12 +622,12 @@ export default function Home() {
         <section id="events" className="scroll-mt-24 px-5 pb-[100px] sm:px-8">
           <div className="mx-auto grid max-w-site items-center gap-10 lg:grid-cols-2 lg:gap-20">
             <div>
-              <Eyebrow>DKNOTT Events · Guest photo finder</Eyebrow>
+              <Eyebrow>Dknott Events · Guest photo finder</Eyebrow>
               <h2 className="mt-4 font-serif text-[40px] leading-[1.1] sm:text-[52px]">
                 Every guest finds <em className="text-wine">their</em> photos.
               </h2>
               <p className="mt-4 max-w-[480px] text-[16px] leading-relaxed text-warmgrey">
-                DKNOTT Events is our separate guest photo finder — not part
+                Dknott Events is our separate guest photo finder — not part
                 of your couple gallery. Every guest finds only the photos
                 they appear in: scan the QR code at the venue, take one
                 selfie, and your photos are ready to download. No app, no
@@ -640,7 +640,7 @@ export default function Home() {
               </ul>
               <div className="mt-8 flex flex-wrap gap-3.5">
                 <Link href="/events" className="btn-primary">
-                  Explore DKNOTT Events
+                  Explore Dknott Events
                 </Link>
                 <Link href="/event" className="btn-secondary">
                   Find my photos
@@ -1083,7 +1083,7 @@ export default function Home() {
                   head: "Solutions",
                   links: [
                     ["/#solutions", "Private couple galleries"],
-                    ["/events", "DKNOTT Events"],
+                    ["/events", "Dknott Events"],
                     ["/#gallery-themes", "Gallery themes"],
                     ["/#how-it-works", "How it works"],
                     ["/#faq", "FAQ"],

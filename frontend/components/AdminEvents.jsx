@@ -15,7 +15,7 @@ import {
 import { DEMO_ADMIN_EVENTS, DEMO_ADMIN_MEDIA, isApiUnreachable } from "../lib/events-demo";
 import { qrPngDataUrl, qrSvg } from "../lib/qrcode";
 
-// DKNOTT Events studio (/events-admin, separate from Moments):
+// Dknott Events studio (/events-admin, separate from Moments):
 // create events,
 // upload photos (5-parallel presigned, same pattern as galleries),
 // share the guest QR / join link, see stats, delete events.
@@ -732,7 +732,7 @@ export default function AdminEvents({ demoMode = false }) {
                     />
                     <p className="mt-3 truncate font-serif text-[17px]">{selected.name}</p>
                     <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-warmgrey">
-                      DKNOTT Events
+                      Dknott Events
                     </p>
                     <div className="mt-4 flex flex-col gap-2">
                       <button type="button" onClick={downloadQrPng} className={btnPrimaryCls}>
