@@ -96,7 +96,8 @@ Resources:
       Description: Moments API (Flask on Lambda)
       CorsConfiguration:
         AllowOrigins:
-          - !Ref FrontendUrl
+          - https://dknottai.dknottphotography.in
+          - https://moments.dknottphotography.in
           - http://localhost:3000
         AllowMethods:
           - GET
@@ -135,7 +136,7 @@ Resources:
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
-          FRONTEND_URL: !Ref FrontendUrl
+          FRONTEND_URL: https://dknottai.dknottphotography.in
           # Empty: backend derives its public URL from the request Host
           # (the execute-api host). Set this only if a custom API
           # domain is added later.
@@ -260,7 +261,7 @@ Resources:
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
-          FRONTEND_URL: !Ref FrontendUrl
+          FRONTEND_URL: https://dknottai.dknottphotography.in
           BACKEND_URL: ""
           GALLERY_TOKEN_TTL_HOURS: !Ref GalleryTokenTtlHours
           # Deliberately NO admin password / JWT secret here: this
