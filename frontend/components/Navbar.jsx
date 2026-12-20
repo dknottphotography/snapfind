@@ -2,82 +2,135 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { getUser, clearAuth } from "../lib/api";
+import ProductToggle from "./ProductToggle";
 
 // Fixed translucent ivory nav with a hairline bottom border; page
-// content scrolls beneath it. Wordmark in Instrument Serif wine.
-const LINKS = [
-  { href: "/#solutions", label: "Solutions" },
-  { href: "/#how-it-works", label: "How it works" },
-  { href: "/#gallery-themes", label: "Gallery themes" },
-  { href: "/#faq", label: "FAQ" },
-];
+// content scrolls beneath it. One header, two separate products:
+//   product="moments" -> Moments by DKNOTT Photography, CTA
+//     "Open my gallery", photographer login at /login, studio /admin.
+//   product="events"  -> DKNOTT Events by DKNOTT Photography, CTA
+//     "Find my photos", photographer login at /events-login,
+//     studio /events-admin.
+// The Moments|Events pill toggle switches products on the same
+// domain. Sessions are per product: the user shown (and the logout)
+// here is only this product's session. On mobile the header wraps to
+// two rows — brand + login + menu, then toggle + CTA — so the toggle
+// stays visible and everything fits a 390px screen.
+const PRODUCT = {
+  moments: {
+    brand: "Moments",
+    home: "/",
+    login: "/login",
+    signup: "/signup",
+    studio: "/admin",
+    studioLabel: "Photographer studio",
+    cta: "Open my gallery",
+    ctaHref: "/couple-gallery",
+    links: [
+      { href: "/#solutions", label: "Solutions" },
+      { href: "/#how-it-works", label: "How it works" },
+      { href: "/#gallery-themes", label: "Gallery themes" },
+      { href: "/#faq", label: "FAQ" },
+    ],
+  },
+  events: {
+    brand: "DKNOTT Events",
+    home: "/events",
+    login: "/events-login",
+    signup: "/events-signup",
+    studio: "/events-admin",
+    studioLabel: "Events studio",
+    cta: "Find my photos",
+    ctaHref: "/event",
+    links: [
+      { href: "/events#solutions", label: "Solutions" },
+      { href: "/events#how-it-works", label: "How it works" },
+      { href: "/events#faq", label: "FAQ" },
+    ],
+  },
+};
 
-export default function Navbar() {
+export default function Navbar({ product = "moments" }) {
+  const cfg = PRODUCT[product] || PRODUCT.moments;
   const router = useRouter();
   const [user, setUser] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    setUser(getUser());
-  }, []);
+    setUser(getUser(product));
+  }, [product]);
 
   useEffect(() => {
     setMenuOpen(false);
   }, [router.asPath]);
 
   const handleLogout = () => {
-    clearAuth();
+    // Only this product's session ends; the other product stays
+    // signed in on this browser.
+    clearAuth(product);
     setUser(null);
-    router.push("/");
+    setMenuOpen(false);
+    router.push(cfg.home);
   };
 
-  // Admins don't use the couple's gallery, so their pill goes to the studio.
   const isAdmin = user?.role === "admin";
 
   return (
     <>
-      <nav className="fixed inset-x-0 top-0 z-40 border-b border-hairline bg-[rgba(250,247,242,0.88)] backdrop-blur-md">
-        <div className="mx-auto flex h-[68px] max-w-site items-center justify-between gap-4 px-5 sm:px-8">
-          <Link href="/" className="flex min-w-0 items-baseline gap-2.5">
-            <img src="/dknott-logo.svg" alt="DKNOTT Photography" className="h-12 w-auto shrink-0 object-contain" />
+      <nav className="fixed inset-x-0 top-0 z-40 border-b border-hairline bg-[rgba(250,247,242,0.92)] backdrop-blur-md">
+        <div className="mx-auto flex max-w-site flex-wrap items-center gap-x-3 gap-y-2.5 px-4 py-3 sm:px-8 lg:h-[76px] lg:flex-nowrap lg:gap-x-5 lg:py-0">
+          {/* brand: logo + product name, by DKNOTT Photography */}
+          <Link
+            href={cfg.home}
+            className="order-1 flex min-w-0 items-center gap-2.5"
+            aria-label={`${cfg.brand} by DKNOTT Photography — home`}
+          >
+            <img
+              src="/dknott-logo.svg"
+              alt=""
+              className="h-11 w-auto shrink-0 object-contain lg:h-12"
+            />
+            <span className="min-w-0 leading-none">
+              <span className="block truncate font-serif text-[21px] leading-[1.05] text-ink lg:text-[23px]">
+                {cfg.brand}
+              </span>
+              <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-[0.16em] text-warmgrey lg:text-[10px]">
+                by DKNOTT Photography
+              </span>
+            </span>
           </Link>
 
-          <div className="hidden items-center gap-8 whitespace-nowrap text-[15px] font-medium text-ink lg:flex">
-            {LINKS.map((l) => (
-              <Link key={l.href} href={l.href} className="transition hover:text-wine">
-                {l.label}
-              </Link>
-            ))}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-3 sm:gap-5">
+          {/* login / studio + menu (first row on mobile) */}
+          <div className="order-2 ml-auto flex shrink-0 items-center gap-2 lg:order-5 lg:ml-0 lg:gap-4">
             {user ? (
               <>
-                <span className="hidden max-w-[140px] truncate text-sm text-warmgrey sm:block">
+                <span className="hidden max-w-[120px] truncate text-sm text-warmgrey xl:block">
                   {user.name}
                 </span>
+                {isAdmin && (
+                  <Link
+                    href={cfg.studio}
+                    className="inline-flex min-h-[44px] items-center whitespace-nowrap text-[15px] font-semibold text-wine transition hover:text-wine-deep"
+                  >
+                    <span className="lg:hidden">Studio</span>
+                    <span className="hidden lg:inline">{cfg.studioLabel}</span>
+                  </Link>
+                )}
                 <button
+                  type="button"
                   onClick={handleLogout}
-                  className="btn-secondary hidden !min-h-[44px] !px-5 !py-2 text-sm sm:inline-flex"
+                  className="hidden min-h-[44px] items-center text-[15px] font-medium text-ink transition hover:text-wine xl:inline-flex"
                 >
                   Logout
                 </button>
               </>
             ) : (
               <Link
-                href="/login"
-                className="hidden text-[15px] font-medium text-ink transition hover:text-wine sm:block"
+                href={cfg.login}
+                className="inline-flex min-h-[44px] items-center whitespace-nowrap text-[15px] font-medium text-ink transition hover:text-wine"
               >
-                Photographer login
-              </Link>
-            )}
-            {isAdmin ? (
-              <Link href="/admin" className="btn-primary whitespace-nowrap !min-h-[44px] !px-4 !py-2.5 text-[13px] sm:!px-6 sm:text-sm">
-                <span className="hidden sm:inline">Photographer&nbsp;</span>Studio
-              </Link>
-            ) : (
-              <Link href="/couple-gallery" className="btn-primary whitespace-nowrap !min-h-[44px] !px-4 !py-2.5 text-[13px] sm:!px-6 sm:text-sm">
-                Open my gallery
+                <span className="lg:hidden">Log in</span>
+                <span className="hidden lg:inline">Photographer login</span>
               </Link>
             )}
             <button
@@ -85,7 +138,7 @@ export default function Navbar() {
               aria-label={menuOpen ? "Close menu" : "Open menu"}
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((v) => !v)}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-hairline bg-white text-ink lg:hidden"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-hairline bg-white text-ink xl:hidden"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
                 {menuOpen ? (
@@ -96,14 +149,35 @@ export default function Navbar() {
               </svg>
             </button>
           </div>
+
+          {/* product toggle (second row on mobile, centre on desktop) */}
+          <ProductToggle product={product} className="order-3 lg:order-2 lg:mx-auto" />
+
+          {/* section links, wide screens only */}
+          <div className="order-4 hidden items-center gap-7 whitespace-nowrap text-[15px] font-medium text-ink xl:flex">
+            {cfg.links.map((l) => (
+              <Link key={l.href} href={l.href} className="transition hover:text-wine">
+                {l.label}
+              </Link>
+            ))}
+          </div>
+
+          {/* product CTA */}
+          <Link
+            href={cfg.ctaHref}
+            className="btn-primary order-4 ml-auto whitespace-nowrap !min-h-[44px] !px-4 !py-2.5 text-[13px] sm:!px-6 sm:text-sm lg:order-6 lg:ml-0"
+          >
+            {cfg.cta}
+          </Link>
         </div>
       </nav>
 
-      {/* Mobile full-screen ivory menu */}
+      {/* Mobile / tablet full-screen ivory menu (header stays on top,
+          so the product toggle remains visible and usable). */}
       {menuOpen && (
-        <div className="fixed inset-0 z-30 flex flex-col bg-ivory px-6 pb-10 pt-24 lg:hidden">
+        <div className="fixed inset-0 z-30 flex flex-col overflow-y-auto bg-ivory px-6 pb-10 pt-[150px] lg:pt-28 xl:hidden">
           <div className="flex flex-col items-center gap-2 text-center">
-            {LINKS.map((l) => (
+            {cfg.links.map((l) => (
               <Link
                 key={l.href}
                 href={l.href}
@@ -113,25 +187,31 @@ export default function Navbar() {
               </Link>
             ))}
           </div>
-          <div className="mt-auto flex flex-col gap-3">
+          <div className="mt-auto flex flex-col gap-3 pt-10">
             {!user ? (
-              <Link href="/login" className="btn-secondary w-full">
-                Photographer login
-              </Link>
+              <>
+                <Link href={cfg.login} className="btn-secondary w-full">
+                  Photographer login
+                </Link>
+                <Link href={cfg.signup} className="btn-secondary w-full">
+                  Create account
+                </Link>
+              </>
             ) : (
-              <button type="button" onClick={handleLogout} className="btn-secondary w-full">
-                Logout
-              </button>
+              <>
+                {isAdmin && (
+                  <Link href={cfg.studio} className="btn-secondary w-full">
+                    {cfg.studioLabel}
+                  </Link>
+                )}
+                <button type="button" onClick={handleLogout} className="btn-secondary w-full">
+                  Logout
+                </button>
+              </>
             )}
-            {isAdmin ? (
-              <Link href="/admin" className="btn-primary w-full">
-                Photographer studio
-              </Link>
-            ) : (
-              <Link href="/couple-gallery" className="btn-primary w-full">
-                Open my gallery
-              </Link>
-            )}
+            <Link href={cfg.ctaHref} className="btn-primary w-full">
+              {cfg.cta}
+            </Link>
           </div>
         </div>
       )}

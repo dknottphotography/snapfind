@@ -1,4 +1,4 @@
-// Central API client for the Moments backend (AWS Lambda + API Gateway,
+// Central API client for the Moments / DKNOTT Events backend (AWS Lambda + API Gateway,
 // DynamoDB for records, private S3 bucket for gallery media).
 // Backend base URL: NEXT_PUBLIC_API_URL (production: the SAM stack's
 // ApiUrl output, e.g. https://<api-id>.execute-api.ap-southeast-2.amazonaws.com;
@@ -13,42 +13,97 @@ export function resolveUrl(u) {
   return `${API_URL}${u.startsWith("/") ? "" : "/"}${u}`;
 }
 
-// ---------- auth storage ----------
+// ---------- auth storage (separate session per product) ----------
+//
+// Moments (couple galleries) and DKNOTT Events are separate products
+// on the same domain with separate photographer logins, so each keeps
+// its own session in localStorage:
+//   moments -> "moments:token" / "moments:user"
+//   events  -> "events:token"  / "events:user"
+// Signing in or out of one product never touches the other. Sessions
+// saved by the old combined login ("token" / "user") are migrated to
+// Moments once, then the legacy keys are removed.
 
-export function getToken() {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("token");
+export function normalizeProduct(product) {
+  return product === "events" ? "events" : "moments";
 }
 
-export function getUser() {
-  if (typeof window === "undefined") return null;
+function authKeys(product) {
+  const p = normalizeProduct(product);
+  return { token: `${p}:token`, user: `${p}:user` };
+}
+
+function migrateLegacyAuth() {
   try {
-    const raw = localStorage.getItem("user");
+    const legacyToken = localStorage.getItem("token");
+    const legacyUser = localStorage.getItem("user");
+    if (legacyToken && !localStorage.getItem("moments:token")) {
+      localStorage.setItem("moments:token", legacyToken);
+      if (legacyUser && !localStorage.getItem("moments:user")) {
+        localStorage.setItem("moments:user", legacyUser);
+      }
+    }
+    if (legacyToken) localStorage.removeItem("token");
+    if (legacyUser) localStorage.removeItem("user");
+  } catch {
+    /* storage unavailable — treat as signed out */
+  }
+}
+
+export function getToken(product = "moments") {
+  if (typeof window === "undefined") return null;
+  migrateLegacyAuth();
+  try {
+    return localStorage.getItem(authKeys(product).token);
+  } catch {
+    return null;
+  }
+}
+
+export function getUser(product = "moments") {
+  if (typeof window === "undefined") return null;
+  migrateLegacyAuth();
+  try {
+    const raw = localStorage.getItem(authKeys(product).user);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-export function saveAuth(token, user) {
-  localStorage.setItem("token", token);
-  localStorage.setItem("user", JSON.stringify(user));
+export function saveAuth(token, user, product = "moments") {
+  migrateLegacyAuth();
+  const keys = authKeys(product);
+  localStorage.setItem(keys.token, token);
+  localStorage.setItem(keys.user, JSON.stringify(user));
 }
 
-export function clearAuth() {
-  localStorage.removeItem("token");
-  localStorage.removeItem("user");
+export function clearAuth(product = "moments") {
+  migrateLegacyAuth();
+  const keys = authKeys(product);
+  localStorage.removeItem(keys.token);
+  localStorage.removeItem(keys.user);
 }
 
-export function authHeaders() {
-  const t = getToken();
+export function authHeaders(product = "moments") {
+  const t = getToken(product);
   return t ? { Authorization: `Bearer ${t}` } : {};
+}
+
+// Which product's session a request belongs to. Events admin calls
+// use the Events token; everything else (gallery admin, public
+// gallery/event guest calls) uses the Moments token. Auth calls pass
+// their product explicitly, since /api/auth/* is shared.
+export function productForPath(path) {
+  return path.includes("/admin/events") || path.includes("/admin/event-media")
+    ? "events"
+    : "moments";
 }
 
 // ---------- core request helper ----------
 
-async function api(path, { method = "GET", body, formData } = {}) {
-  const headers = { ...authHeaders() };
+async function api(path, { method = "GET", body, formData, product } = {}) {
+  const headers = { ...authHeaders(product || productForPath(path)) };
   let payload;
   if (formData) {
     payload = formData; // browser sets multipart boundary automatically
@@ -74,23 +129,33 @@ async function api(path, { method = "GET", body, formData } = {}) {
   if (!res.ok) {
     const msg =
       (data && (data.message || data.error)) || `Request failed (${res.status})`;
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
 
 // ---------- auth ----------
 
-export const signup = (name, email, password, phone) =>
+export const signup = (name, email, password, phone, product = "moments") =>
   api("/api/auth/signup", {
     method: "POST",
-    body: { name, email, password, phone },
+    product: normalizeProduct(product),
+    body: { name, email, password, phone, product: normalizeProduct(product) },
   });
 
-export const login = (email, password) =>
-  api("/api/auth/login", { method: "POST", body: { email, password } });
+export const login = (email, password, product = "moments") =>
+  api("/api/auth/login", {
+    method: "POST",
+    product: normalizeProduct(product),
+    body: { email, password, product: normalizeProduct(product) },
+  });
 
-export const fetchMe = () => api("/api/auth/me");
+export const fetchMe = (product = "moments") =>
+  api(`/api/auth/me?product=${normalizeProduct(product)}`, {
+    product: normalizeProduct(product),
+  });
 
 // ---------- couple's gallery (passcode-only, no account) ----------
 
@@ -420,3 +485,224 @@ export const listUsers = () => api("/api/admin/users");
 
 export const updateUser = (id, data) =>
   api(`/api/admin/users/${id}`, { method: "PATCH", body: data });
+
+// ---------- guest Events (QR -> selfie -> only-my-photos) ----------
+//
+// Backend contract: backend/EVENTS_API.md
+//   GET  /api/events/:slug                 public event info, no photos
+//   POST /api/events/:slug/search          multipart selfie (+ pin)
+//   GET  /api/admin/events                 list with stats
+//   POST /api/admin/events                 create { name, event_date,
+//                                            retention_days, pin_enabled, pin }
+//   PATCH/DELETE /api/admin/events/:id
+//   POST /api/admin/events/:id/media/presign   presigned upload URLs
+//   POST /api/admin/events/:id/media/complete  register uploads
+// Responses are normalised here so pages see one stable shape even if
+// the backend nests payloads ({ event: {...} }) or names fields
+// slightly differently (photo_count vs media_count, url vs preview_url).
+
+function normalizeEvent(raw) {
+  if (!raw) return null;
+  const e = raw.event || raw;
+  return {
+    id: e.id || e.slug,
+    slug: e.slug,
+    name: e.name || "Event",
+    date: e.date || e.event_date || e.created_at || null,
+    cover_url: e.cover_url || e.coverUrl || null,
+    join_url: e.join_url || null,
+    qr_url: e.qr_url || null,
+    photo_count:
+      e.photo_count ?? e.stats?.photos ?? e.media_count ?? e.photos_count ?? 0,
+    pin_required: !!(e.pin_required ?? e.pin_enabled ?? e.has_pin),
+    retention_days: e.retention_days ?? 60,
+    expires_at: e.expires_at || e.expiry_date || null,
+    // Admin stats (present in the admin list, absent in public info).
+    searches: e.stats?.searches ?? e.search_count ?? e.searches ?? null,
+    search_cap: e.search_cap ?? e.stats?.search_cap ?? null,
+    photos_indexed: e.stats?.photos_indexed ?? null,
+    faces: e.stats?.faces ?? null,
+    status: e.status || null,
+  };
+}
+
+function normalizeEventPhoto(raw) {
+  if (!raw) return null;
+  const url = raw.preview_url || raw.url || raw.thumbnail_url || raw.full_url;
+  if (!url) return null;
+  return {
+    id: raw.id || raw.media_id || url,
+    url,
+    full_url: raw.full_url || raw.original_url || url,
+    filename: raw.filename || "",
+    score: raw.score ?? raw.similarity ?? null,
+  };
+}
+
+// Public info only: event name/date/cover + whether a PIN is needed.
+// No photo URLs are returned before a selfie search.
+export async function getEventPublic(slug) {
+  const data = await api(`/api/events/${encodeURIComponent(slug)}`);
+  return { event: normalizeEvent(data) };
+}
+
+// Send the guest's selfie (multipart) and get back only the photos
+// they appear in. The selfie is matched server-side and not stored.
+export async function searchEventPhotos(slug, selfieFile, pin) {
+  const formData = new FormData();
+  formData.append("selfie", selfieFile, selfieFile.name || "selfie.jpg");
+  if (pin) formData.append("pin", pin);
+  const data = await api(`/api/events/${encodeURIComponent(slug)}/search`, {
+    method: "POST",
+    formData,
+  });
+  const list = data.photos || data.matches || data.results || [];
+  return {
+    event: data.event ? normalizeEvent(data) : null,
+    photos: list.map(normalizeEventPhoto).filter(Boolean),
+  };
+}
+
+// ---------- admin: Events ----------
+
+export async function listEvents() {
+  const data = await api("/api/admin/events");
+  const list = data.events || data.items || [];
+  return { events: list.map(normalizeEvent).filter(Boolean) };
+}
+
+export async function createEvent({ name, date, retentionDays, pinRequired, pin }) {
+  const data = await api("/api/admin/events", {
+    method: "POST",
+    body: {
+      name,
+      ...(date ? { event_date: date } : {}),
+      retention_days: retentionDays ?? 60,
+      pin_enabled: !!pinRequired,
+      ...(pinRequired && pin ? { pin } : {}),
+    },
+  });
+  return { event: normalizeEvent(data) };
+}
+
+export const deleteEvent = (eventId) =>
+  api(`/api/admin/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
+
+export async function updateEvent(eventId, fields) {
+  const data = await api(`/api/admin/events/${encodeURIComponent(eventId)}`, {
+    method: "PATCH",
+    body: fields,
+  });
+  return { event: normalizeEvent(data) };
+}
+
+export const getEventStats = (eventId) =>
+  api(`/api/admin/events/${encodeURIComponent(eventId)}/stats`);
+
+/**
+ * Upload event photos directly to S3, 5 files in parallel — the same
+ * presigned pattern as gallery uploads. Per batch of 20 files:
+ *   1. POST /api/admin/events/:id/media/presign -> presigned PUT/file
+ *   2. PUT each file straight to S3 (progress via onProgress)
+ *   3. POST /api/admin/events/:id/media/complete to register them;
+ *      watermarked derivatives + face indexing then run server-side.
+ * Resolves { uploaded, errors }; per-file failures land in `errors`.
+ */
+export async function uploadEventPhotosProgress(eventId, files, onProgress) {
+  const list = [...files];
+  const errors = [];
+  let uploaded = 0;
+  let done = 0;
+  const totalBytes = list.reduce((sum, f) => sum + (f.size || 0), 0);
+  let completedBytes = 0;
+  const activeLoaded = new Map();
+  const report = (file, loaded) => {
+    if (file && loaded != null) activeLoaded.set(file, loaded);
+    const loadedBytes =
+      completedBytes + [...activeLoaded.values()].reduce((s, n) => s + n, 0);
+    onProgress &&
+      onProgress({
+        done,
+        total: list.length,
+        fileName: file ? file.name : "",
+        loadedBytes,
+        totalBytes,
+      });
+  };
+
+  for (let start = 0; start < list.length; start += UPLOAD_BATCH_SIZE) {
+    const batch = list.slice(start, start + UPLOAD_BATCH_SIZE);
+    let presign;
+    try {
+      presign = await api(
+        `/api/admin/events/${encodeURIComponent(eventId)}/media/presign`,
+        {
+          method: "POST",
+          body: {
+            files: batch.map((f) => ({
+              filename: f.name,
+              content_type: f.type || "application/octet-stream",
+              size: f.size,
+            })),
+          },
+        }
+      );
+    } catch (err) {
+      if (uploaded === 0 && errors.length === 0) throw err;
+      errors.push(err.message);
+      break;
+    }
+    for (const err of presign.errors || []) errors.push(uploadErrorText(err));
+
+    const uploads = presign.uploads || presign.urls || [];
+    const unmatched = [...batch];
+    const jobs = uploads.map((upload) => {
+      let idx = unmatched.findIndex((f) => f.name === upload.filename);
+      if (idx === -1) idx = 0;
+      const [file] = unmatched.splice(idx, 1);
+      return { file, upload };
+    });
+    done += unmatched.length;
+    if (unmatched.length) report(batch[batch.length - 1], null);
+
+    const uploadedIds = [];
+    let nextJob = 0;
+    const worker = async () => {
+      while (nextJob < jobs.length) {
+        const { file, upload } = jobs[nextJob++];
+        if (!file) continue;
+        try {
+          await putFileToS3(file, upload, report, null);
+          uploaded += 1;
+          if (upload.media_id) uploadedIds.push(upload.media_id);
+        } catch (err) {
+          errors.push(err.message);
+        }
+        activeLoaded.delete(file);
+        completedBytes += file.size || 0;
+        done += 1;
+        report(file, null);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(UPLOAD_CONCURRENCY, jobs.length) }, () =>
+        worker()
+      )
+    );
+
+    if (uploadedIds.length) {
+      try {
+        await api(
+          `/api/admin/events/${encodeURIComponent(eventId)}/media/complete`,
+          { method: "POST", body: { media_ids: uploadedIds } }
+        );
+      } catch (err) {
+        errors.push(
+          `${uploadedIds.length} file(s) reached storage but could not be registered (${err.message}). Refresh before re-uploading.`
+        );
+      }
+    }
+  }
+
+  return { uploaded, errors };
+}

@@ -16,6 +16,10 @@ const SECTIONS = [
     body: "Photos and videos in a gallery belong to the photographer and the couple. DKNOTT Photography does not sell gallery photos, use them for advertising, or share them with third parties. Photos are delivered with the studio's logo watermark as set by the photographer.",
   },
   {
+    title: "DKNOTT Events and guest selfies",
+    body: "DKNOTT Events lets event guests find only the photos they appear in: the guest scans the event QR code and takes one selfie, which is matched against the event photos at a strict similarity threshold. The selfie is held in memory for that one search only — it is never stored, logged or used for anything else, and guests need no account. Face-matching data for an event is deleted when the photographer deletes the event or its retention period ends (60 days by default), together with the event photos. Guests are shown only watermarked copies of photos they appear in, never the full album or anyone else's photos.",
+  },
+  {
     title: "Sharing on WhatsApp",
     body: "Galleries are usually shared by sending the private link and PIN through WhatsApp. That message is sent by the photographer from their own WhatsApp; Moments does not read your WhatsApp chats or contacts. Anyone who has both the link and the PIN can open the gallery, so treat the PIN like a house key.",
   },
@@ -48,15 +52,15 @@ export default function PrivacyPage() {
         />
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
-        <Navbar />
-        <main className="mx-auto max-w-[820px] px-5 pb-24 pt-36 sm:px-8">
+        <Navbar product="moments" />
+        <main className="mx-auto max-w-[820px] px-5 pb-24 pt-44 sm:px-8 lg:pt-36">
           <p className="eyebrow">Legal</p>
           <h1 className="mt-4 font-serif text-[44px] leading-[1.08] sm:text-[56px]">
             Privacy <em className="text-wine">Policy</em>
           </h1>
           <p className="mt-4 text-[16px] leading-relaxed text-warmgrey">
-            Moments private galleries, by DKNOTT Photography. Last updated
-            19 December 2026.
+            Moments private galleries and DKNOTT Events, by DKNOTT Photography.
+            Last updated 20 December 2026.
           </p>
           <div className="mt-12 space-y-10">
             {SECTIONS.map((s) => (

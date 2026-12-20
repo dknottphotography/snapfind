@@ -25,10 +25,15 @@ from flask import Flask, request, jsonify, send_file, abort
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
 
+import events_service
 import gallery_s3
+from events_service import EventServiceError, SelfieError
 from gallery_s3 import GalleryStorageError
 from config import Config
-from store import CoupleGallery, GalleryMedia, User, get_store, table_names
+from store import (
+    PRODUCTS, CoupleGallery, Event, EventMedia, GalleryMedia, User,
+    get_store, normalize_product, table_names, user_product,
+)
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -40,56 +45,133 @@ def store():
 
 
 # ---------------------------------------------------------------- auth helpers
+# Moments and Events are separate products on one domain/backend: each
+# account belongs to one product, tokens carry that product scope, and
+# admin endpoints accept only their own product's admin scope. The same
+# email may hold one account per product (separate passwords). Legacy
+# accounts/tokens without a product are Moments.
+def parse_product(data):
+    """Product from a signup/login body; missing/empty = moments (legacy
+    clients), anything else invalid = None (caller returns 400)."""
+    value = (data or {}).get("product")
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "moments"
+    return normalize_product(value)
+
+
+def _product_error():
+    return jsonify({
+        "error": "Product must be 'moments' or 'events'.",
+    }), 400
+
+
 def make_token(user) -> str:
+    product = user_product(user)
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user.id),
         "role": user.role,
+        "product": product,
+        "scope": f"{product}:{user.role}",
         "iat": now,
         "exp": now + timedelta(days=7),
     }
     return jwt.encode(payload, app.config["JWT_SECRET"], algorithm="HS256")
 
 
-def get_current_user():
+def get_current_auth():
+    """(user, product, scope) for a valid account token, else None.
+
+    A token whose product claim is invalid or does not match the
+    account's product is invalid (401), as are guest gallery/event
+    tokens. Legacy tokens without product/scope claims are Moments.
+    """
     auth = request.headers.get("Authorization", "")
     if not auth.startswith("Bearer "):
         return None
     try:
         data = jwt.decode(auth[7:], app.config["JWT_SECRET"], algorithms=["HS256"])
-        return store().get_user(str(data["sub"]))
+        if data.get("type") in ("gallery", "event"):
+            return None
+        user = store().get_user(str(data["sub"]))
     except Exception:
         return None
+    if user is None:
+        return None
+    if "product" in data:
+        product = normalize_product(data.get("product"))
+        if product is None:
+            return None
+    else:
+        product = "moments"  # legacy token
+    if product != user_product(user):
+        return None
+    scope = data.get("scope")
+    if scope is not None and not (
+            isinstance(scope, str) and scope.startswith(f"{product}:")):
+        return None
+    return user, product, scope or f"{product}:{user.role}"
+
+
+def get_current_user():
+    auth = get_current_auth()
+    return auth[0] if auth else None
 
 
 def login_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        user = get_current_user()
-        if not user:
+        auth = get_current_auth()
+        if not auth:
             return jsonify({"error": "Authentication required"}), 401
+        user, product, scope = auth
         if not user.is_active:
             return jsonify({"error": "This account has been disabled."}), 401
         request.current_user = user
+        request.current_product = product
+        request.current_scope = scope
         return fn(*args, **kwargs)
     return wrapper
 
 
-def admin_required(fn):
-    @wraps(fn)
-    @login_required
-    def wrapper(*args, **kwargs):
-        if request.current_user.role != "admin":
-            return jsonify({"error": "Admin only"}), 403
-        return fn(*args, **kwargs)
-    return wrapper
+def admin_required(product):
+    """Admin of one product only: a valid login for the other product
+    (or a non-admin) gets 403; no/invalid token gets 401."""
+    product = normalize_product(product)
+    if product is None:
+        raise ValueError(f"admin_required product must be one of {PRODUCTS}")
+
+    def decorator(fn):
+        @wraps(fn)
+        @login_required
+        def wrapper(*args, **kwargs):
+            if request.current_user.role != "admin":
+                return jsonify({"error": "Admin only"}), 403
+            if request.current_product != product:
+                return jsonify({
+                    "error": "This admin login is for "
+                             f"{request.current_product}, not {product}.",
+                    "product": request.current_product,
+                    "required_product": product,
+                }), 403
+            return fn(*args, **kwargs)
+        return wrapper
+    return decorator
 
 
-def is_owner(user) -> bool:
-    """The main admin: the seeded ADMIN_EMAIL account. Untouchable."""
-    return (user.email or "").strip().lower() == (
-        app.config.get("ADMIN_EMAIL") or ""
-    ).strip().lower()
+def is_owner(user, product=None) -> bool:
+    """The main admin of a product: its seeded ADMIN_EMAIL account.
+
+    Each product has its own seeded record, so the Moments owner and
+    the Events owner are different accounts. With no product given,
+    either product's seeded admin counts as an owner.
+    """
+    if (user.email or "").strip().lower() != (
+            app.config.get("ADMIN_EMAIL") or "").strip().lower():
+        return False
+    if product is None:
+        return True
+    return user_product(user) == normalize_product(product)
 
 
 # ------------------------------------------------- couple's gallery tokens
@@ -348,6 +430,9 @@ PHONE_RE = re.compile(r"^[+\d][\d\s\-()]{6,18}$")
 @app.post("/api/auth/signup")
 def signup():
     data = request.get_json(force=True, silent=True) or {}
+    product = parse_product(data)
+    if product is None:
+        return _product_error()
     name = (data.get("name") or "").strip()
     email = (data.get("email") or "").strip().lower()
     phone = (data.get("phone") or "").strip()
@@ -360,33 +445,47 @@ def signup():
         return jsonify({"error": "Please enter a valid phone number."}), 400
     if len(password) < 6:
         return jsonify({"error": "Password must be at least 6 characters."}), 400
-    if store().get_user_by_email(email):
+    # One account per email per product; the other product may still
+    # sign the same email up separately.
+    if store().get_user_by_email(email, product):
         return jsonify({"error": "An account with this email already exists."}), 409
-    user = User(name=name, email=email, phone=phone, role="guest")
+    user = User(name=name, email=email, phone=phone, role="guest",
+                product=product)
     user.set_password(password)
     store().put_user(user)
-    return jsonify({"token": make_token(user), "user": user.to_dict()}), 201
+    return jsonify({
+        "token": make_token(user), "user": user.to_dict(),
+        "product": product, "scope": f"{product}:{user.role}",
+    }), 201
 
 
 @app.post("/api/auth/login")
 def login():
     data = request.get_json(force=True, silent=True) or {}
+    product = parse_product(data)
+    if product is None:
+        return _product_error()
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
     ensure_admin()
-    user = store().get_user_by_email(email)
+    user = store().get_user_by_email(email, product)
     if not user or not user.check_password(password):
         return jsonify({"error": "Invalid email or password."}), 401
     if not user.is_active:
         return jsonify({"error": "This account has been disabled. Contact the administrator."}), 403
-    return jsonify({"token": make_token(user), "user": user.to_dict()})
+    return jsonify({
+        "token": make_token(user), "user": user.to_dict(),
+        "product": product, "scope": f"{product}:{user.role}",
+    })
 
 
 @app.get("/api/auth/me")
 @login_required
 def me():
     u = request.current_user.to_dict()
-    u["is_owner"] = is_owner(request.current_user)
+    u["product"] = request.current_product
+    u["scope"] = request.current_scope
+    u["is_owner"] = is_owner(request.current_user, request.current_product)
     return jsonify({"user": u})
 
 
@@ -399,14 +498,14 @@ def _own_gallery_or_none(gallery_id):
 
 
 @app.get("/api/admin/galleries")
-@admin_required
+@admin_required("moments")
 def list_galleries():
     galleries = store().list_galleries_by_admin(request.current_user.id)
     return jsonify({"galleries": [gallery_payload(g) for g in galleries]})
 
 
 @app.post("/api/admin/galleries")
-@admin_required
+@admin_required("moments")
 def create_gallery():
     data = request.get_json(force=True, silent=True) or {}
     name = (data.get("name") or "").strip()
@@ -421,7 +520,7 @@ def create_gallery():
 
 
 @app.delete("/api/admin/galleries/<gallery_id>")
-@admin_required
+@admin_required("moments")
 def delete_gallery(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
@@ -434,7 +533,7 @@ def delete_gallery(gallery_id):
 
 
 @app.put("/api/admin/galleries/<gallery_id>/passcode")
-@admin_required
+@admin_required("moments")
 def set_gallery_passcode(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
@@ -453,7 +552,7 @@ def set_gallery_passcode(gallery_id):
 
 
 @app.put("/api/admin/galleries/<gallery_id>/cover")
-@admin_required
+@admin_required("moments")
 def set_gallery_cover(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
@@ -475,7 +574,7 @@ def set_gallery_cover(gallery_id):
 
 
 @app.put("/api/admin/galleries/<gallery_id>/rename")
-@admin_required
+@admin_required("moments")
 def rename_gallery(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
@@ -497,7 +596,7 @@ MAX_FILE_MB = int(os.environ.get("MAX_UPLOAD_MB", "2048"))
 
 
 @app.post("/api/admin/galleries/<gallery_id>/media/presign")
-@admin_required
+@admin_required("moments")
 def presign_gallery_media(gallery_id):
     """Step 1 of direct upload: create media records + presigned PUTs.
 
@@ -569,7 +668,7 @@ def presign_gallery_media(gallery_id):
 
 
 @app.post("/api/admin/galleries/<gallery_id>/media/complete")
-@admin_required
+@admin_required("moments")
 def complete_gallery_media(gallery_id):
     """Step 2: confirm browser-direct uploads landed in S3.
 
@@ -617,7 +716,7 @@ def complete_gallery_media(gallery_id):
 
 
 @app.post("/api/admin/galleries/<gallery_id>/media")
-@admin_required
+@admin_required("moments")
 def upload_gallery_media(gallery_id):
     """Legacy multipart upload (local/dev + small files).
 
@@ -678,7 +777,7 @@ def upload_gallery_media(gallery_id):
 
 
 @app.get("/api/admin/galleries/<gallery_id>/media")
-@admin_required
+@admin_required("moments")
 def list_gallery_media(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
@@ -693,7 +792,7 @@ def list_gallery_media(gallery_id):
 
 
 @app.delete("/api/admin/gallery-media/<media_id>")
-@admin_required
+@admin_required("moments")
 def delete_gallery_media(media_id):
     item = store().get_media(str(media_id))
     if item is None:
@@ -733,7 +832,7 @@ def _parse_wm_size(data):
 
 
 @app.put("/api/admin/gallery-media/<media_id>/watermark")
-@admin_required
+@admin_required("moments")
 def set_media_watermark(media_id):
     item = store().get_media(str(media_id))
     if item is None:
@@ -764,7 +863,7 @@ def set_media_watermark(media_id):
 
 
 @app.put("/api/admin/galleries/<gallery_id>/watermark")
-@admin_required
+@admin_required("moments")
 def set_gallery_watermark(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
@@ -810,30 +909,597 @@ def _delete_gallery_media_files(item) -> None:
         [item.s3_key, item.s3_preview_key, item.s3_full_key])
 
 
+# ------------------------------------------------- SnapFind Events
+# Guest events inside the Moments site: QR -> selfie -> only-my-photos.
+# Admin CRUD mirrors couple galleries (/api/admin/events, events:admin
+# scope only; /api/events aliases for create/list/update/delete/upload).
+# Guest endpoints are public (no signup): /api/events/<slug>/...
+# See EVENTS_API.md for the full contract.
+def _event_url(event) -> str:
+    return f"{_frontend_base()}/event?slug={event.slug}"
+
+
+def make_event_slug(name: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "event"
+    slug = base
+    counter = 2
+    while store().get_event_by_slug(slug):
+        slug = f"{base}-{counter}"
+        counter += 1
+    return slug
+
+
+def _event_media(event):
+    return store().list_event_media_by_event(event.id)
+
+
+def _event_stats(event, media=None) -> dict:
+    media = _event_media(event) if media is None else media
+    return {
+        "photos": len([m for m in media if m.status != "processing"]),
+        "photos_ready": len([m for m in media if m.status == "ready"]),
+        "photos_indexed": len([m for m in media
+                               if m.index_status == "indexed"]),
+        "photos_failed": len([m for m in media
+                              if m.index_status == "failed"]),
+        "faces": sum(m.face_count or 0 for m in media),
+        "searches": event.search_count or 0,
+        "search_cap": event.search_cap,
+        "searches_remaining": max(
+            0, (event.search_cap or 0) - (event.search_count or 0)),
+    }
+
+
+def event_payload(event, media=None) -> dict:
+    return {
+        "id": event.id,
+        "name": event.name,
+        "slug": event.slug,
+        "event_date": event.event_date,
+        "join_url": _event_url(event),
+        "qr_url": f"{_public_base()}/api/admin/events/{event.id}/qr.png",
+        "pin_enabled": bool(event.pin_enabled),
+        "has_pin": event.has_pin,
+        "pin_required": event.pin_required,
+        "search_cap": event.search_cap,
+        "search_count": event.search_count or 0,
+        "retention_days": event.retention_days,
+        "expires_at": event.expires_at,
+        "status": event.status,
+        "created_at": event.created_at,
+        "stats": _event_stats(event, media),
+    }
+
+
+def event_media_payload(item, similarity=None) -> dict:
+    """Presigned preview/full only — clean originals are never exposed."""
+    preview_url = full_url = download_url = ""
+    if item.status == "ready":
+        preview_url = gallery_s3.presigned_url(item.s3_preview_key) or ""
+        full_url = gallery_s3.presigned_url(item.s3_full_key) or preview_url
+        download_name = os.path.splitext(item.filename or "photo")[0] + ".jpg"
+        download_url = gallery_s3.presigned_url(
+            item.s3_full_key, download_filename=download_name) or full_url
+    payload = {
+        "id": item.id,
+        "media_id": item.id,
+        "event_id": item.event_id,
+        "filename": item.filename,
+        "media_type": "photo",
+        "status": item.status,
+        "index_status": item.index_status,
+        "face_count": item.face_count or 0,
+        "preview_url": preview_url,
+        "display_url": preview_url,
+        "full_url": full_url,
+        "url": full_url,
+        "download_url": download_url,
+        "created_at": item.created_at,
+    }
+    if similarity is not None:
+        payload["similarity"] = round(float(similarity), 2)
+    return payload
+
+
+def _own_event_or_none(event_id):
+    event = store().get_event(str(event_id))
+    if event is None or event.admin_id != request.current_user.id:
+        return None
+    return event
+
+
+def _parse_event_int(data, field, default, lo, hi):
+    value = data.get(field, default)
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field} must be a whole number.")
+    if value < lo or value > hi:
+        raise ValueError(f"{field} must be between {lo} and {hi}.")
+    return value
+
+
+def _apply_event_pin(event, data):
+    """PIN switch: default off. Sending a pin turns it on unless
+    pin_enabled is explicitly false; pin_enabled=false clears it."""
+    pin = (data.get("pin") or "").strip() if isinstance(
+        data.get("pin"), str) else data.get("pin")
+    if "pin_enabled" in data and not data["pin_enabled"]:
+        event.clear_pin()
+        return
+    if pin:
+        pin = str(pin).strip()
+        if not re.fullmatch(r"\d{4}", pin):
+            raise ValueError("The event PIN must be exactly 4 digits.")
+        event.set_pin(pin)
+    elif data.get("pin_enabled") and not event.has_pin:
+        raise ValueError("Set a 4-digit pin when turning the PIN on.")
+
+
+@app.post("/api/admin/events")
+@app.post("/api/events")
+@admin_required("events")
+def create_event():
+    data = request.get_json(force=True, silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "Please enter the event name."}), 400
+    if len(name) > 120:
+        return jsonify({"error": "That name is too long."}), 400
+    try:
+        search_cap = _parse_event_int(
+            data, "search_cap", app.config["EVENTS_SEARCH_CAP_DEFAULT"],
+            1, 100000)
+        retention_days = _parse_event_int(
+            data, "retention_days",
+            app.config["EVENTS_RETENTION_DAYS_DEFAULT"], 1, 365)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    event = Event(
+        name=name, slug=make_event_slug(name),
+        admin_id=request.current_user.id,
+        event_date=(data.get("event_date") or None),
+        search_cap=search_cap, retention_days=retention_days,
+    )
+    try:
+        _apply_event_pin(event, data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    event.expires_at = events_service.expiry_iso(
+        event.created_at, event.retention_days)
+    store().put_event(event)
+    return jsonify({"event": event_payload(event, media=[])}), 201
+
+
+@app.get("/api/admin/events")
+@app.get("/api/events")
+@admin_required("events")
+def list_events():
+    events = store().list_events_by_admin(request.current_user.id)
+    return jsonify({"events": [event_payload(e) for e in events]})
+
+
+@app.get("/api/admin/events/<event_id>")
+@admin_required("events")
+def get_event(event_id):
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    return jsonify({"event": event_payload(event)})
+
+
+@app.patch("/api/admin/events/<event_id>")
+@app.patch("/api/events/<event_id>")
+@admin_required("events")
+def update_event(event_id):
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        if "name" in data:
+            name = (data.get("name") or "").strip()
+            if not name or len(name) > 120:
+                return jsonify({"error": "Please enter a valid event name."}), 400
+            event.name = name
+        if "event_date" in data:
+            event.event_date = data.get("event_date") or None
+        if "search_cap" in data:
+            event.search_cap = _parse_event_int(
+                data, "search_cap", event.search_cap, 1, 100000)
+        if "retention_days" in data:
+            event.retention_days = _parse_event_int(
+                data, "retention_days", event.retention_days, 1, 365)
+            event.expires_at = events_service.expiry_iso(
+                event.created_at, event.retention_days)
+        if "pin" in data or "pin_enabled" in data:
+            _apply_event_pin(event, data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    store().put_event(event)
+    return jsonify({"event": event_payload(event)})
+
+
+@app.delete("/api/admin/events/<event_id>")
+@app.delete("/api/events/<event_id>")
+@admin_required("events")
+def delete_event(event_id):
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    summary = events_service.delete_event_everything(store(), event)
+    return jsonify({"ok": True, **summary})
+
+
+@app.get("/api/admin/events/<event_id>/stats")
+@app.get("/api/events/<event_id>/stats")
+@admin_required("events")
+def event_stats(event_id):
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    return jsonify({"event_id": event.id, "slug": event.slug,
+                    "stats": _event_stats(event),
+                    "expires_at": event.expires_at})
+
+
+@app.get("/api/admin/events/<event_id>/qr")
+@admin_required("events")
+def event_qr_data(event_id):
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    return jsonify({
+        "slug": event.slug,
+        "join_url": _event_url(event),
+        "qr_url": f"{_public_base()}/api/admin/events/{event.id}/qr.png",
+    })
+
+
+@app.get("/api/admin/events/<event_id>/qr.png")
+@admin_required("events")
+def event_qr_png(event_id):
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    img = qrcode.make(_event_url(event), box_size=10, border=2)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return send_file(buf, mimetype="image/png",
+                     download_name=f"{event.slug}-event-qr.png")
+
+
+@app.post("/api/admin/events/<event_id>/media/presign")
+@app.post("/api/events/<event_id>/media/presign")
+@admin_required("events")
+def presign_event_media(event_id):
+    """Step 1 of direct upload (photos only, JPEG/PNG for Rekognition).
+
+    Body: {files:[{filename, content_type, size}]}. Records start as
+    status=processing; browser PUTs to S3, then calls .../complete.
+    """
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    if not gallery_s3.configured():
+        return jsonify({"error": "S3 storage is not configured (S3_BUCKET)."}), 503
+    data = request.get_json(force=True, silent=True) or {}
+    files = data.get("files") or []
+    if not isinstance(files, list) or not files:
+        return jsonify({"error": "No files received."}), 400
+    if len(files) > MAX_PRESIGN_FILES:
+        return jsonify({"error": f"Too many files at once (max {MAX_PRESIGN_FILES})."}), 400
+    uploads, errors = [], []
+    for entry in files:
+        if not isinstance(entry, dict):
+            errors.append("Invalid file entry.")
+            continue
+        filename = secure_filename(entry.get("filename") or "")
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        if ext not in events_service.EVENT_IMAGE_EXTS:
+            errors.append(
+                f"{entry.get('filename')}: event photos must be JPEG or PNG "
+                "(face search cannot index other formats).")
+            continue
+        try:
+            size = int(entry.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        if size <= 0 or size > MAX_FILE_MB * 1024 * 1024:
+            errors.append(f"{filename}: file size missing or over {MAX_FILE_MB} MB.")
+            continue
+        content_type = (entry.get("content_type") or "").strip() \
+            or gallery_s3._content_type(filename)
+        item = EventMedia(event_id=event.id, filename=filename,
+                          status="processing")
+        keys = events_service.build_event_keys(item.id, filename, event.slug)
+        item.s3_key = keys["s3_key"]
+        item.s3_preview_key = keys["s3_preview_key"]
+        item.s3_full_key = keys["s3_full_key"]
+        url = gallery_s3.presigned_put_url(item.s3_key, content_type)
+        if not url:
+            errors.append(f"{filename}: could not create upload URL.")
+            continue
+        store().put_event_media(item)
+        uploads.append({
+            "media_id": item.id,
+            "filename": filename,
+            "upload_url": url,
+            "key": item.s3_key,
+            "headers": {"Content-Type": content_type},
+            "expires_in": 3600,
+        })
+    return jsonify({"uploads": uploads, "errors": errors}), \
+        (201 if uploads else 400)
+
+
+@app.post("/api/admin/events/<event_id>/media/complete")
+@app.post("/api/events/<event_id>/media/complete")
+@admin_required("events")
+def complete_event_media(event_id):
+    """Step 2: confirm uploads landed. The S3-triggered derivative
+    Lambda builds watermarked copies + indexes faces; with
+    DERIVATIVES_SYNC=1 / EVENTS_PROCESS_SYNC=1 (local dev) that runs
+    inline here instead."""
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    media_ids = data.get("media_ids") or []
+    if not isinstance(media_ids, list) or not media_ids:
+        return jsonify({"error": "No media_ids received."}), 400
+    sync = os.environ.get("DERIVATIVES_SYNC") == "1" or \
+        os.environ.get("EVENTS_PROCESS_SYNC") == "1"
+    saved, errors = [], []
+    for media_id in media_ids:
+        item = store().get_event_media(str(media_id))
+        if item is None or item.event_id != event.id:
+            errors.append(f"{media_id}: not in this event.")
+            continue
+        if not gallery_s3.object_exists(item.s3_key):
+            errors.append(f"{item.filename}: upload not found in S3 yet.")
+            continue
+        gallery_s3.tag_original(item.s3_key)
+        if item.status == "processing":
+            item.status = "uploaded"
+            store().put_event_media(item)
+        if sync:
+            try:
+                events_service.process_event_media(store(), event, item)
+            except GalleryStorageError as exc:
+                errors.append(f"{item.filename}: {exc}")
+        saved.append(item)
+    return jsonify({
+        "media": [event_media_payload(p) for p in saved],
+        "stats": _event_stats(event),
+        "errors": errors,
+    }), (201 if saved else 400)
+
+
+@app.get("/api/admin/events/<event_id>/media")
+@admin_required("events")
+def list_event_media(event_id):
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    items = _event_media(event)
+    return jsonify({
+        "media": [event_media_payload(p) for p in items],
+        "join_url": _event_url(event),
+        "stats": _event_stats(event, items),
+    })
+
+
+@app.post("/api/admin/events/<event_id>/media/<media_id>/reindex")
+@admin_required("events")
+def reindex_event_media(event_id, media_id):
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    item = store().get_event_media(str(media_id))
+    if item is None or item.event_id != event.id:
+        return jsonify({"error": "That photo is not in this event."}), 400
+    try:
+        events_service.process_event_media(
+            store(), event, item, force_reindex=True)
+    except GalleryStorageError as exc:
+        return jsonify({"error": str(exc)}), 502
+    return jsonify({"media": event_media_payload(item)})
+
+
+@app.delete("/api/admin/event-media/<media_id>")
+@admin_required("events")
+def delete_event_media(media_id):
+    item = store().get_event_media(str(media_id))
+    if item is None:
+        return jsonify({"error": "Media not found."}), 404
+    event = store().get_event(item.event_id)
+    if event is None or event.admin_id != request.current_user.id:
+        return jsonify({"error": "Not your event."}), 403
+    events_service.delete_faces(event.collection_id, item.face_ids)
+    gallery_s3.delete_media(
+        [item.s3_key, item.s3_preview_key, item.s3_full_key])
+    store().delete_event_media(item.id)
+    return jsonify({"ok": True})
+
+
+# ------------------------------------------------- guest events (no signup)
+def make_event_token(event) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "type": "event",
+        "event": event.slug,
+        "iat": now,
+        "exp": now + timedelta(hours=app.config["EVENT_TOKEN_TTL_HOURS"]),
+    }
+    return jwt.encode(payload, app.config["JWT_SECRET"], algorithm="HS256")
+
+
+def _event_token_ok(event) -> bool:
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return False
+    try:
+        data = jwt.decode(auth[7:], app.config["JWT_SECRET"],
+                          algorithms=["HS256"])
+    except Exception:
+        return False
+    return data.get("type") == "event" and data.get("event") == event.slug
+
+
+def _guest_event_or_error(slug):
+    event = store().get_event_by_slug(slug.strip().lower())
+    if event is None:
+        return None, (jsonify({"error": "Event not found"}), 404)
+    if events_service.is_expired(event):
+        return None, (jsonify(
+            {"error": "This event has expired. "
+                      "Ask your photographer for help."}), 410)
+    return event, None
+
+
+def _guest_pin_ok(event, supplied_pin) -> bool:
+    if not event.pin_required:
+        return True
+    if supplied_pin and event.check_pin(str(supplied_pin).strip()):
+        return True
+    return _event_token_ok(event)
+
+
+@app.get("/api/events/<slug>")
+def event_public(slug):
+    event, error = _guest_event_or_error(slug)
+    if error:
+        return error
+    media = _event_media(event)
+    return jsonify({"event": {
+        "name": event.name,
+        "slug": event.slug,
+        "event_date": event.event_date,
+        "pin_required": event.pin_required,
+        "photo_count": len([m for m in media if m.status == "ready"]),
+        "expires_at": event.expires_at,
+    }})
+
+
+@app.post("/api/events/<slug>/unlock")
+def event_unlock(slug):
+    event, error = _guest_event_or_error(slug)
+    if error:
+        return error
+    if not event.pin_required:
+        return jsonify({"pin_required": False, "token": None,
+                        "event": {"name": event.name, "slug": event.slug}})
+    data = request.get_json(force=True, silent=True) or {}
+    pin = str(data.get("pin") or data.get("passcode") or "").strip()
+    if not event.check_pin(pin):
+        return jsonify({"error": "Wrong PIN — ask your photographer "
+                                 "for the event PIN."}), 401
+    return jsonify({
+        "pin_required": True,
+        "token": make_event_token(event),
+        "expires_in_hours": app.config["EVENT_TOKEN_TTL_HOURS"],
+        "event": {"name": event.name, "slug": event.slug},
+    })
+
+
+@app.post("/api/events/<slug>/search")
+def event_search(slug):
+    """Selfie -> only-my-photos. Multipart field `selfie` (JPEG/PNG),
+    or JSON {selfie_base64}. PIN (when enabled) via form/JSON `pin`,
+    X-Event-Pin header, or Bearer token from /unlock. The selfie is
+    held in memory for the Rekognition call only — never stored."""
+    event, error = _guest_event_or_error(slug)
+    if error:
+        return error
+    selfie_bytes = None
+    supplied_pin = request.headers.get("X-Event-Pin")
+    for field in ("selfie", "photo", "image", "file"):
+        upload = request.files.get(field)
+        if upload is not None and upload.filename:
+            selfie_bytes = upload.read()
+            break
+    if selfie_bytes is None and request.is_json:
+        import base64
+
+        data = request.get_json(force=True, silent=True) or {}
+        supplied_pin = supplied_pin or data.get("pin") or data.get("passcode")
+        encoded = data.get("selfie_base64") or ""
+        if "," in encoded[:64]:  # tolerate data: URLs
+            encoded = encoded.split(",", 1)[1]
+        try:
+            selfie_bytes = base64.b64decode(encoded, validate=True) \
+                if encoded else None
+        except Exception:
+            return jsonify({"error": "Selfie must be a JPEG or PNG photo."}), 400
+    supplied_pin = supplied_pin or request.form.get("pin") \
+        or request.form.get("passcode")
+    if not _guest_pin_ok(event, supplied_pin):
+        return jsonify({"error": "This event needs its PIN.",
+                        "pin_required": True}), 401
+    try:
+        events_service.validate_selfie(selfie_bytes or b"")
+    except SelfieError as exc:
+        return jsonify({"error": str(exc)}), 400
+    # Consume one search atomically BEFORE the paid Rekognition call,
+    # so concurrent guests cannot overshoot the cap.
+    new_count = store().increment_event_search_count(
+        event.id, event.search_cap)
+    if new_count is None:
+        return jsonify({
+            "error": "This event has reached its photo-search limit. "
+                     "Ask your photographer for help.",
+            "search_cap": event.search_cap,
+        }), 429
+    try:
+        matches = events_service.search_event_faces(event, selfie_bytes)
+    except SelfieError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except EventServiceError as exc:
+        return jsonify({"error": str(exc)}), 502
+    finally:
+        selfie_bytes = None  # drop the only reference promptly
+    results = []
+    for match in matches:
+        item = store().get_event_media(match["media_id"])
+        if item is None or item.event_id != event.id \
+                or item.status != "ready":
+            continue
+        results.append(event_media_payload(item, match["similarity"]))
+    return jsonify({
+        "matches": results,
+        "count": len(results),
+        "searches_remaining": max(0, event.search_cap - new_count),
+    })
+
+
 # ---------------------------------------------------------------- admin: users
 @app.get("/api/admin/users")
-@admin_required
+@admin_required("moments")
 def list_users():
+    # Moments user management only: Events accounts are separate and
+    # never listed or managed from here.
     out = []
-    for u in store().list_users():
+    for u in store().list_users(product="moments"):
         d = u.to_dict()
-        d["is_owner"] = is_owner(u)
+        d["is_owner"] = is_owner(u, "moments")
         out.append(d)
     return jsonify({"users": out})
 
 
 @app.patch("/api/admin/users/<user_id>")
-@admin_required
+@admin_required("moments")
 def update_user(user_id):
     user = store().get_user(str(user_id))
-    if user is None:
+    if user is None or user_product(user) != "moments":
         return jsonify({"error": "User not found."}), 404
     if user.id == request.current_user.id:
         return jsonify({"error": "You cannot change your own account."}), 400
-    if is_owner(user):
+    if is_owner(user, "moments"):
         return jsonify({"error": "The main admin account cannot be changed."}), 403
     data = request.get_json(force=True, silent=True) or {}
-    me_is_owner = is_owner(request.current_user)
+    me_is_owner = is_owner(request.current_user, "moments")
     changed = False
 
     if "is_active" in data:
@@ -853,7 +1519,7 @@ def update_user(user_id):
             else:
                 if not me_is_owner:
                     return jsonify({"error": "Only the main admin can remove admin access."}), 403
-                remaining = len([u for u in store().list_users()
+                remaining = len([u for u in store().list_users(product="moments")
                                  if u.role == "admin" and u.id != user.id])
                 if remaining == 0:
                     return jsonify({"error": "You cannot demote the last admin."}), 400
@@ -864,7 +1530,7 @@ def update_user(user_id):
         return jsonify({"error": "Nothing to update. Send {is_active} and/or {role}."}), 400
     store().put_user(user)
     d = user.to_dict()
-    d["is_owner"] = is_owner(user)
+    d["is_owner"] = is_owner(user, "moments")
     return jsonify({"user": d})
 
 
@@ -891,7 +1557,13 @@ _admin_ensured = False
 
 
 def ensure_admin():
-    """Seed the owner admin from env (idempotent, check-by-email)."""
+    """Seed the owner admin from env (idempotent, check-by-email).
+
+    Moments and Events get separate admin records (same env email and
+    initial password) so each product's login stands alone afterwards;
+    an existing record — including a legacy Moments admin with a
+    changed password — is never touched.
+    """
     global _admin_ensured
     if _admin_ensured:
         return
@@ -900,12 +1572,13 @@ def ensure_admin():
     if not email or not password:
         return
     try:
-        if not store().get_user_by_email(email):
-            admin = User(name=app.config.get("ADMIN_NAME") or "Admin",
-                         email=email, role="admin")
-            admin.set_password(password)
-            store().put_user(admin)
-            print(f"[moments] Admin created -> {email}")
+        for product in PRODUCTS:
+            if not store().get_user_by_email(email, product):
+                admin = User(name=app.config.get("ADMIN_NAME") or "Admin",
+                             email=email, role="admin", product=product)
+                admin.set_password(password)
+                store().put_user(admin)
+                print(f"[{product}] Admin created -> {email}")
         _admin_ensured = True
     except Exception as exc:  # tables may not exist yet during deploy
         print(f"[moments] Admin seed skipped: {exc}")
