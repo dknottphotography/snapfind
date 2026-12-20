@@ -50,6 +50,21 @@ const btnTealCls =
 const btnOutlineCls =
   "inline-flex min-h-[44px] items-center justify-center rounded-full border border-hairline bg-white px-5 py-2.5 text-sm font-semibold transition hover:border-[#CFC2B2] disabled:opacity-50";
 const panelStyle = { backgroundColor: PANEL, border: "1px solid #E7DFD6" };
+// Video thumbnails: a poster image only exists if the derivative
+// Lambda produced one (display_url set and different from the video
+// URL itself). Never use the video URL as a poster/<img> src — that
+// renders blank/broken. Without a poster, seek the <video> to 1s
+// (#t=1.0 + preload="metadata") so the browser paints that frame.
+function videoPoster(item) {
+  return item?.display_url && item.display_url !== item.url
+    ? item.display_url
+    : undefined;
+}
+function videoThumbSrc(item) {
+  if (!item?.url) return undefined;
+  return item.url.includes("#") ? item.url : `${item.url}#t=1.0`;
+}
+
 
 // Custom folder menu replacing the native <select>: a styled button +
 // popover list in the site's own look, with keyboard support and
@@ -1262,7 +1277,17 @@ export default function AdminPage() {
                         </p>
                         {dpMedia ? (
                           <div className="mt-2.5 flex items-center gap-3">
-                            {dpMedia.display_url || dpMedia.url ? (
+                            {dpMedia.media_type === "video" && dpMedia.url ? (
+                              <video
+                                src={videoThumbSrc(dpMedia)}
+                                poster={videoPoster(dpMedia)}
+                                preload="metadata"
+                                muted
+                                playsInline
+                                className="h-16 w-16 shrink-0 rounded-[14px] object-cover ring-1 ring-hairline"
+                              />
+                            ) : dpMedia.media_type !== "video" &&
+                              (dpMedia.display_url || dpMedia.url) ? (
                               <img
                                 src={dpMedia.display_url || dpMedia.url}
                                 alt="Display picture for the WhatsApp preview"
@@ -1543,8 +1568,8 @@ export default function AdminPage() {
                             ) : m.media_type === "video" ? (
                               <video
                                 onClick={() => setViewerIndex(mediaIdx)}
-                                src={m.url}
-                                poster={m.display_url}
+                                src={videoThumbSrc(m)}
+                                poster={videoPoster(m)}
                                 preload="metadata"
                                 muted
                                 playsInline
@@ -1613,7 +1638,17 @@ export default function AdminPage() {
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="flex items-center gap-3 px-5 pb-3 pt-5">
-                              {menuItem.display_url || menuItem.url ? (
+                              {menuItem.media_type === "video" && menuItem.url ? (
+                                <video
+                                  src={videoThumbSrc(menuItem)}
+                                  poster={videoPoster(menuItem)}
+                                  preload="metadata"
+                                  muted
+                                  playsInline
+                                  className="h-12 w-12 shrink-0 rounded-[12px] object-cover"
+                                />
+                              ) : menuItem.media_type !== "video" &&
+                                (menuItem.display_url || menuItem.url) ? (
                                 <img
                                   src={menuItem.display_url || menuItem.url}
                                   alt=""
@@ -1734,7 +1769,7 @@ export default function AdminPage() {
                               <video
                                 key={viewerItem.id}
                                 src={viewerItem.url}
-                                poster={viewerItem.display_url}
+                                poster={videoPoster(viewerItem)}
                                 controls
                                 autoPlay
                                 playsInline

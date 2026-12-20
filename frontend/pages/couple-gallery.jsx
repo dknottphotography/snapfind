@@ -35,6 +35,21 @@ const HERO_LINES = [
   "A private gallery, made for two.",
 ];
 
+// Video thumbnails: a poster image only exists if the derivative
+// Lambda produced one (display_url set and different from the video
+// URL itself). Never use the video URL as a poster/<img> src — that
+// renders blank/broken. Without a poster, seek the <video> to 1s
+// (#t=1.0 + preload="metadata") so the browser paints that frame.
+function videoPoster(item) {
+  return item?.display_url && item.display_url !== item.url
+    ? item.display_url
+    : undefined;
+}
+function videoThumbSrc(item) {
+  if (!item?.url) return undefined;
+  return item.url.includes("#") ? item.url : `${item.url}#t=1.0`;
+}
+
 function countLabel(n, singular = "Photo", plural = "Photos") {
   return `${n} ${n === 1 ? singular : plural}`;
 }
@@ -365,8 +380,9 @@ export default function CoupleGallery() {
 
   const folderCover = (items) => {
     const photo = items.find((m) => m.media_type !== "video");
-    const item = photo || items[0];
-    return item ? item.display_url || item.url : null;
+    if (photo) return photo.display_url || photo.url;
+    // Video-only folder: poster image only, never the video URL.
+    return items[0] ? videoPoster(items[0]) || null : null;
   };
 
   const cover = eventInfo?.cover_url || null;
@@ -978,7 +994,7 @@ export default function CoupleGallery() {
                 <video
                   key={viewer.item.id}
                   src={viewer.item.url}
-                  poster={viewer.item.display_url}
+                  poster={videoPoster(viewer.item)}
                   controls
                   autoPlay
                   playsInline
@@ -1058,8 +1074,8 @@ function Masonry({ items, theme, onOpen }) {
           {item.media_type === "video" ? (
             <span className="relative block aspect-[4/3] w-full">
               <video
-                src={item.url}
-                poster={item.display_url}
+                src={videoThumbSrc(item)}
+                poster={videoPoster(item)}
                 preload="metadata"
                 muted
                 playsInline

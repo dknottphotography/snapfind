@@ -270,7 +270,20 @@ def gallery_media_payload(item, admin=False) -> dict:
     else:
         if status in ("uploaded", "ready"):
             url = gallery_s3.presigned_url(item.s3_key) or ""
-            display_url = gallery_s3.presigned_url(item.s3_preview_key) or url
+            # Poster only if derivative Lambda actually made one.
+            # s3_preview_key is preset deterministically at presign
+            # time, so key-set does NOT mean the poster object exists
+            # (ffmpeg poster extraction can fail) — check existence,
+            # else poster points at a missing object = blank tile.
+            # Never fall back to the video URL either: frontend would
+            # use it as poster/<img> src. Empty means "no poster —
+            # show a video frame instead".
+            display_url = (
+                gallery_s3.presigned_url(item.s3_preview_key)
+                if item.s3_preview_key
+                and gallery_s3.object_exists(item.s3_preview_key)
+                else ""
+            ) or ""
             download_url = gallery_s3.presigned_url(
                 item.s3_key, download_filename=item.filename or "video.mp4"
             ) or url
