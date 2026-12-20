@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Head from "next/head";
 import { useRouter } from "next/router";
-import Navbar from "../components/Navbar";
+import StudioHeader from "../components/StudioHeader";
 import UploadDropzone from "../components/UploadDropzone";
 import { IconRefresh } from "../components/icons";
 import {
@@ -791,8 +791,8 @@ export default function AdminPage() {
   if (notAdmin) {
     return (
       <div className="min-h-screen bg-ivory text-ink">
-        <Navbar product="moments" />
-        <div className="mx-auto max-w-xl px-5 pb-24 pt-44 text-center sm:px-8 lg:pt-40">
+        <StudioHeader studioName="Moments Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
+        <div className="mx-auto max-w-xl px-5 pb-24 pt-32 text-center sm:px-8">
           <h1 style={serif} className="text-4xl font-normal">Admins only</h1>
           <p className="mt-3 text-sm leading-relaxed" style={{ color: MUTED }}>
             This studio panel is for photographer accounts. The couple&apos;s
@@ -816,9 +816,9 @@ export default function AdminPage() {
         <title>Moments Studio — Moments by DKNOTT Photography</title>
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
-        <Navbar product="moments" />
+        <StudioHeader studioName="Moments Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
 
-        <div className="mx-auto grid max-w-site gap-8 px-5 pb-16 pt-[212px] sm:px-8 lg:grid-cols-[232px_minmax(0,1fr)] lg:gap-10 lg:pt-28">
+        <div className="mx-auto grid max-w-site gap-8 px-5 pb-16 pt-24 sm:px-8 lg:grid-cols-[232px_minmax(0,1fr)] lg:gap-10 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
           <aside className="lg:sticky lg:top-24 lg:self-start">
             <nav aria-label="Studio" className="flex flex-wrap gap-2 lg:flex-col lg:flex-nowrap lg:gap-1">
@@ -906,16 +906,7 @@ export default function AdminPage() {
                   {me?.name}
                   {me?.email ? <span className="block truncate text-[13px]">{me.email}</span> : null}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearAuth("moments");
-                    router.push("/");
-                  }}
-                  className="flex min-h-[44px] items-center rounded-full border border-hairline bg-white px-4 py-2 text-sm font-medium text-ink transition hover:border-[#CFC2B2] lg:w-full lg:border-0 lg:bg-transparent lg:px-3.5"
-                >
-                  Logout
-                </button>
+
               </div>
             </nav>
           </aside>

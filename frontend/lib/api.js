@@ -706,3 +706,38 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress) {
 
   return { uploaded, errors };
 }
+
+// ---------- admin: Events uploaded photos grid ----------
+
+function normalizeAdminEventMedia(raw) {
+  if (!raw) return null;
+  const url =
+    raw.preview_url || raw.display_url || raw.url || raw.thumbnail_url || raw.full_url || "";
+  return {
+    id: raw.id || raw.media_id,
+    url,
+    full_url: raw.full_url || raw.url || url,
+    filename: raw.filename || "photo.jpg",
+    status: raw.status || "processing",
+    index_status: raw.index_status || "pending",
+    face_count: raw.face_count ?? 0,
+    created_at: raw.created_at || null,
+  };
+}
+
+export async function listEventMedia(eventId) {
+  const data = await api(`/api/admin/events/${encodeURIComponent(eventId)}/media`);
+  const list = data.media || data.photos || data.items || [];
+  return { media: list.map(normalizeAdminEventMedia).filter(Boolean), stats: data.stats || null };
+}
+
+export const deleteEventMedia = (mediaId) =>
+  api(`/api/admin/event-media/${encodeURIComponent(mediaId)}`, { method: "DELETE" });
+
+export async function reindexEventMedia(eventId, mediaId) {
+  const data = await api(
+    `/api/admin/events/${encodeURIComponent(eventId)}/media/${encodeURIComponent(mediaId)}/reindex`,
+    { method: "POST" }
+  );
+  return { media: normalizeAdminEventMedia(data.media || data) };
+}

@@ -4,12 +4,15 @@ import { IconCopy, IconDownload, IconLock, IconRefresh } from "./icons";
 import {
   createEvent,
   deleteEvent,
+  deleteEventMedia,
+  listEventMedia,
   listEvents,
+  reindexEventMedia,
   resolveUrl,
   updateEvent,
   uploadEventPhotosProgress,
 } from "../lib/api";
-import { DEMO_ADMIN_EVENTS, isApiUnreachable } from "../lib/events-demo";
+import { DEMO_ADMIN_EVENTS, DEMO_ADMIN_MEDIA, isApiUnreachable } from "../lib/events-demo";
 import { qrPngDataUrl, qrSvg } from "../lib/qrcode";
 
 // DKNOTT Events studio (/events-admin, separate from Moments):
@@ -69,6 +72,9 @@ export default function AdminEvents({ demoMode = false }) {
   const [copied, setCopied] = useState(false);
   const [pinSaving, setPinSaving] = useState(false);
   const [newPin, setNewPin] = useState("");
+  const [media, setMedia] = useState([]);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaBusyId, setMediaBusyId] = useState(null);
 
   const selected = events.find((e) => e.id === selectedId) || null;
 
@@ -117,6 +123,63 @@ export default function AdminEvents({ demoMode = false }) {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode]);
+
+  const loadMedia = async (eventId = selectedId) => {
+    if (!eventId) { setMedia([]); return; }
+    if (demo) { setMedia(DEMO_ADMIN_MEDIA[eventId] || []); return; }
+    setMediaLoading(true);
+    try {
+      const data = await listEventMedia(eventId);
+      setMedia(data.media);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setMediaLoading(false);
+    }
+  };
+
+  useEffect(() => { loadMedia(selectedId); /* eslint-disable-next-line */ }, [selectedId, demo]);
+
+  // Poll while any photo is still processing / indexing.
+  useEffect(() => {
+    if (demo || !selectedId) return;
+    const pending = media.some(
+      (m) => m.status !== "ready" || ["pending", "processing"].includes(m.index_status)
+    );
+    if (!pending) return;
+    const t = setTimeout(() => loadMedia(selectedId), 4000);
+    return () => clearTimeout(t);
+    /* eslint-disable-next-line */
+  }, [media, selectedId, demo]);
+
+  const handleDeleteMedia = async (item) => {
+    if (!window.confirm(`Delete "${item.filename}" from this event?`)) return;
+    setMediaBusyId(item.id); setError("");
+    try {
+      if (!demo) await deleteEventMedia(item.id);
+      setMedia((prev) => prev.filter((m) => m.id !== item.id));
+      setEvents((prev) => prev.map((ev) => ev.id === selectedId
+        ? { ...ev, photo_count: Math.max(0, (ev.photo_count || 1) - 1) } : ev));
+      setNote("Photo deleted.");
+    } catch (err) { setError(err.message); }
+    finally { setMediaBusyId(null); }
+  };
+
+  const handleReindexMedia = async (item) => {
+    setMediaBusyId(item.id); setError("");
+    try {
+      if (demo) {
+        setMedia((prev) => prev.map((m) => m.id === item.id
+          ? { ...m, index_status: "indexed", face_count: m.face_count || 2 } : m));
+      } else {
+        const { media: updated } = await reindexEventMedia(selectedId, item.id);
+        if (updated) setMedia((prev) => prev.map((m) => (m.id === item.id ? updated : m)));
+        else await loadMedia(selectedId);
+      }
+      setNote("Face indexing re-run for that photo.");
+    } catch (err) { setError(err.message); }
+    finally { setMediaBusyId(null); }
+  };
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -210,6 +273,18 @@ export default function AdminEvents({ demoMode = false }) {
               : ev
           )
         );
+        setMedia((prev) => [
+          ...photosOnly.map((f, i) => ({
+            id: `demo-upload-${Date.now()}-${i}`,
+            url: URL.createObjectURL(f),
+            full_url: "",
+            filename: f.name,
+            status: "ready",
+            index_status: "indexed",
+            face_count: 2,
+          })),
+          ...prev,
+        ]);
         setNote(`Demo upload finished — ${photosOnly.length} photo(s) counted locally.`);
       } else {
         const data = await uploadEventPhotosProgress(
@@ -222,6 +297,7 @@ export default function AdminEvents({ demoMode = false }) {
           `${data.uploaded} photo(s) uploaded. Watermarked previews and face indexing run in the background — guests can search in a few moments.`
         );
         await load();
+        await loadMedia(selected.id);
       }
     } catch (err) {
       setError(err.message);
@@ -716,6 +792,71 @@ export default function AdminEvents({ demoMode = false }) {
                         }}
                       />
                     </div>
+                  </div>
+                )}
+              </div>
+
+                            {/* uploaded photos grid */}
+              <div className="card mt-6 p-6 sm:p-7">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h3 style={serif} className="text-[24px] font-normal">Uploaded photos</h3>
+                  <span className="rounded-full bg-peach px-2.5 py-0.5 text-xs font-semibold text-wine">
+                    {media.length}
+                  </span>
+                  <button type="button" onClick={() => loadMedia(selected.id)}
+                    className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-semibold text-wine">
+                    <IconRefresh size={15} /> Refresh
+                  </button>
+                </div>
+                {mediaLoading && media.length === 0 && (
+                  <p className="mt-4 text-sm text-warmgrey">Loading uploaded photos…</p>
+                )}
+                {!mediaLoading && media.length === 0 && (
+                  <p className="mt-4 text-sm leading-relaxed text-warmgrey">
+                    No photos uploaded yet for this event. Upload above and they will appear here.
+                  </p>
+                )}
+                {media.length > 0 && (
+                  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                    {media.map((item) => (
+                      <figure key={item.id} className="overflow-hidden rounded-[14px] border border-hairline bg-white">
+                        <div className="relative aspect-square w-full bg-blush">
+                          {item.url ? (
+                            <img src={resolveUrl(item.url)} alt={item.filename}
+                              className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+                          ) : (
+                            <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs font-semibold text-warmgrey">
+                              Processing…
+                            </span>
+                          )}
+                          <span className="absolute left-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                            {item.status}
+                          </span>
+                          <span className="absolute right-2 top-2 rounded-full bg-[rgba(82,19,36,0.82)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                            {item.index_status === "indexed"
+                              ? `${item.face_count} face${item.face_count === 1 ? "" : "s"}`
+                              : item.index_status}
+                          </span>
+                        </div>
+                        <figcaption className="p-2.5">
+                          <p className="truncate text-xs font-medium text-ink" title={item.filename}>{item.filename}</p>
+                          <div className="mt-2 flex gap-2">
+                            {item.index_status === "failed" && (
+                              <button type="button" disabled={mediaBusyId === item.id}
+                                onClick={() => handleReindexMedia(item)}
+                                className="min-h-[36px] flex-1 rounded-full border border-hairline bg-white px-2 text-xs font-semibold text-wine disabled:opacity-50">
+                                {mediaBusyId === item.id ? "…" : "Reindex"}
+                              </button>
+                            )}
+                            <button type="button" disabled={mediaBusyId === item.id}
+                              onClick={() => handleDeleteMedia(item)}
+                              className="min-h-[36px] flex-1 rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-2 text-xs font-semibold text-[#B32626] disabled:opacity-50">
+                              {mediaBusyId === item.id ? "…" : "Delete"}
+                            </button>
+                          </div>
+                        </figcaption>
+                      </figure>
+                    ))}
                   </div>
                 )}
               </div>
