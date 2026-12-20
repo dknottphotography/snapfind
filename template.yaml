@@ -171,12 +171,16 @@ Resources:
                 - !Sub "${EventsTable.Arn}/index/*"
                 - !GetAtt EventMediaTable.Arn
                 - !Sub "${EventMediaTable.Arn}/index/*"
+            - Sid: RekognitionCreateCollection
+              # CreateCollection has no resource-level ARN in IAM.
+              Effect: Allow
+              Action: rekognition:CreateCollection
+              Resource: "*"
             - Sid: RekognitionEventCollections
               # Guest search + admin delete/reindex, scoped to this
               # app's snapfind-<slug> collections only.
               Effect: Allow
               Action:
-                - rekognition:CreateCollection
                 - rekognition:DeleteCollection
                 - rekognition:IndexFaces
                 - rekognition:SearchFacesByImage
@@ -286,12 +290,16 @@ Resources:
                 - !Sub "${EventsTable.Arn}/index/*"
                 - !GetAtt EventMediaTable.Arn
                 - !Sub "${EventMediaTable.Arn}/index/*"
+            - Sid: RekognitionCreateCollection
+              # CreateCollection has no resource-level ARN in IAM.
+              Effect: Allow
+              Action: rekognition:CreateCollection
+              Resource: "*"
             - Sid: RekognitionEventCollections
               # Guest search + admin delete/reindex, scoped to this
               # app's snapfind-<slug> collections only.
               Effect: Allow
               Action:
-                - rekognition:CreateCollection
                 - rekognition:DeleteCollection
                 - rekognition:IndexFaces
                 - rekognition:SearchFacesByImage
