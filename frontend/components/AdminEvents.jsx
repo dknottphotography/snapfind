@@ -717,9 +717,9 @@ export default function AdminEvents({ demoMode = false }) {
                   {/* QR standee preview + downloads (QR generated in-browser) */}
                   <div className="border-t border-hairline bg-ivory p-6 text-center sm:border-l sm:border-t-0">
                     <img
-                      src="/dknott-logo.svg"
+                      src="/dknott-logo-round.svg"
                       alt="Dknott Photography"
-                      className="mx-auto h-11 w-auto object-contain"
+                      className="mx-auto h-11 w-11 rounded-full border border-hairline object-cover"
                     />
                     <p className="mt-2.5 font-serif text-[20px] leading-tight">
                       Scan here, get <em className="text-wine">your photos</em>

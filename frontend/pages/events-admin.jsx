@@ -97,7 +97,7 @@ export default function EventsAdminPage() {
   return (
     <>
       <Head>
-        <title>Events Studio — Dknott Events</title>
+        <title>Dknottai — Dknott Events Studio</title>
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
         <StudioHeader studioName="Dknott Events Studio" homeHref="/events" onLogout={handleLogout} />

@@ -45,7 +45,7 @@ export default function PrivacyPage() {
   return (
     <>
       <Head>
-        <title>Privacy Policy — Moments</title>
+        <title>Dknottai — Privacy Policy</title>
         <meta
           name="description"
           content="How Moments by Dknott Photography handles PIN-private galleries, photos, WhatsApp sharing and downloads."

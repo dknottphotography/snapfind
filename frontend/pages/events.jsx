@@ -186,7 +186,7 @@ export default function EventsPage() {
   return (
     <>
       <Head>
-        <title>Dknott Events by Dknott Photography — Every guest finds their photos</title>
+        <title>Dknottai — Dknott Events, every guest finds their photos</title>
         <meta
           name="description"
           content="Dknott Events by Dknott Photography. Guests scan a QR code, check in with one selfie, and get only the photos they appear in — no app, no signup. The selfie is never stored."
@@ -445,9 +445,9 @@ export default function EventsPage() {
               <div className="flex justify-center">
                 <div className="card w-full max-w-[340px] p-7 text-center shadow-soft">
                   <img
-                    src="/dknott-logo.svg"
+                    src="/dknott-logo-round.svg"
                     alt="Dknott Photography"
-                    className="mx-auto h-12 w-auto object-contain"
+                    className="mx-auto h-12 w-12 rounded-full border border-hairline object-cover"
                   />
                   <p className="mt-3 font-serif text-[28px] leading-tight">
                     Scan here, get <em className="text-wine">your photos</em>
@@ -809,9 +809,9 @@ export default function EventsPage() {
             <div className="grid gap-12 md:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
               <div>
                 <img
-                  src="/dknott-logo.svg"
+                  src="/dknott-logo-round.svg"
                   alt="Dknott Photography"
-                  className="h-16 w-auto object-contain"
+                  className="h-16 w-16 rounded-full border border-hairline object-cover"
                 />
                 <p className="mt-4 max-w-[300px] text-[14px] leading-relaxed text-warmgrey">
                   Dknott Events by Dknott Photography: every guest finds

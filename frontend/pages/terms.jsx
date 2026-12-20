@@ -45,7 +45,7 @@ export default function TermsPage() {
   return (
     <>
       <Head>
-        <title>Terms of Service — Moments</title>
+        <title>Dknottai — Terms of Service</title>
         <meta
           name="description"
           content="Terms for Moments private galleries by Dknott Photography: PIN sharing, downloads, gallery availability and acceptable use."

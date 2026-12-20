@@ -526,7 +526,7 @@ export default function Home() {
   return (
     <>
       <Head>
-        <title>Moments by Dknott Photography — Private galleries for couples</title>
+        <title>Dknottai — Moments, private galleries for couples</title>
         <meta
           name="description"
           content="Moments by Dknott Photography: private PIN-protected photo galleries for couples. No app, no account for the couple — open the link, enter the PIN, download your photos."
@@ -1063,7 +1063,7 @@ export default function Home() {
             <div className="grid gap-12 md:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
               <div>
                 <p className="flex items-center gap-2.5">
-                  <img src="/dknott-logo.svg" alt="Dknott Photography" className="h-16 w-auto object-contain" />
+                  <img src="/dknott-logo-round.svg" alt="Dknott Photography" className="h-16 w-16 rounded-full border border-hairline object-cover" />
                 </p>
                 <p className="mt-4 max-w-[300px] text-[14px] leading-relaxed text-warmgrey">
                   Moments: private PIN galleries for couples, by Dknott Photography.

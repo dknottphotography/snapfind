@@ -8,7 +8,7 @@ export default function StudioHeader({ studioName, homeHref, onLogout }) {
     <header className="fixed inset-x-0 top-0 z-40 border-b border-hairline bg-[rgba(250,247,242,0.94)] backdrop-blur-md">
       <div className="mx-auto flex h-[68px] w-full max-w-[1600px] items-center gap-3 px-4 sm:px-8">
         <Link href={homeHref} className="flex min-w-0 items-center gap-2.5" aria-label={`${studioName} — home`}>
-          <img src="/dknott-logo.svg" alt="" className="h-10 w-auto shrink-0 object-contain" />
+          <img src="/dknott-logo-round.svg" alt="" className="h-10 w-10 shrink-0 rounded-full border border-hairline object-cover" />
           <span className="min-w-0 leading-none">
             <span className="block truncate font-serif text-[20px] leading-[1.05] text-ink">{studioName}</span>
             <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-[0.16em] text-warmgrey">
