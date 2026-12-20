@@ -1,7 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >-
-  Moments backend: API Gateway HTTP API + Lambda (Flask) + DynamoDB,
+  Moments + SnapFind Events backend: API Gateway HTTP API + Lambda
+  (Flask) + DynamoDB,
   with gallery media in the EXISTING private S3 bucket (referenced by
   name, never created or deleted by this stack). Frontend is on Vercel.
   Deploy in ap-southeast-2 (Sydney), the bucket's region. See the
@@ -59,6 +60,25 @@ Parameters:
     ConstraintDescription: Must be a whole number of hours.
     Description: How long a couple's gallery unlock (PIN) token lasts.
 
+  EventsFaceThreshold:
+    Type: String
+    Default: "90"
+    Description: >-
+      Rekognition SearchFacesByImage threshold for guest selfie
+      search. 90 is the Phase 0 PASS value; lower only with evidence.
+  EventsSearchCapDefault:
+    Type: String
+    Default: "2000"
+    AllowedPattern: "^[0-9]+$"
+    Description: Default per-event guest search cap (paid-call bound).
+  EventsRetentionDaysDefault:
+    Type: String
+    Default: "60"
+    AllowedPattern: "^[0-9]+$"
+    Description: >-
+      Default days before an event (S3 + DynamoDB + face collection)
+      is auto-deleted by the daily expiry schedule.
+
 Globals:
   Function:
     Runtime: python3.12
@@ -110,6 +130,11 @@ Resources:
           USERS_TABLE: !Ref UsersTable
           GALLERIES_TABLE: !Ref GalleriesTable
           MEDIA_TABLE: !Ref MediaTable
+          EVENTS_TABLE: !Ref EventsTable
+          EVENT_MEDIA_TABLE: !Ref EventMediaTable
+          EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
+          EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
+          EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
           FRONTEND_URL: !Ref FrontendUrl
           # Empty: backend derives its public URL from the request Host
           # (the execute-api host). Set this only if a custom API
@@ -142,6 +167,36 @@ Resources:
                 - !Sub "${GalleriesTable.Arn}/index/*"
                 - !GetAtt MediaTable.Arn
                 - !Sub "${MediaTable.Arn}/index/*"
+                - !GetAtt EventsTable.Arn
+                - !Sub "${EventsTable.Arn}/index/*"
+                - !GetAtt EventMediaTable.Arn
+                - !Sub "${EventMediaTable.Arn}/index/*"
+            - Sid: RekognitionEventCollections
+              # Guest search + admin delete/reindex, scoped to this
+              # app's snapfind-<slug> collections only.
+              Effect: Allow
+              Action:
+                - rekognition:CreateCollection
+                - rekognition:DeleteCollection
+                - rekognition:IndexFaces
+                - rekognition:SearchFacesByImage
+                - rekognition:DeleteFaces
+                - rekognition:ListFaces
+                - rekognition:DescribeCollection
+              Resource: !Sub "arn:aws:rekognition:${AWS::Region}:${AWS::AccountId}:collection/snapfind-*"
+            - Sid: S3EventObjects
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+                - s3:DeleteObjectVersion
+                - s3:GetObjectTagging
+                - s3:PutObjectTagging
+                - s3:DeleteObjectTagging
+                - s3:AbortMultipartUpload
+                - s3:ListMultipartUploadParts
+              Resource: !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
             - Sid: S3ObjectsInMediaBucket
               Effect: Allow
               Action:
@@ -186,7 +241,9 @@ Resources:
       Description: >-
         Builds watermarked previews/full copies when an original lands
         in S3 (triggered by a bucket notification added once via CLI —
-        see README; the bucket pre-exists this stack).
+        see README; the bucket pre-exists this stack). Also indexes
+        event faces (snapfind/events/<slug>/originals/) and runs the
+        daily expired-event cleanup on an EventBridge schedule.
       CodeUri: backend/
       Handler: lambda_handler.derivative_handler
       MemorySize: 1536
@@ -197,6 +254,11 @@ Resources:
           USERS_TABLE: !Ref UsersTable
           GALLERIES_TABLE: !Ref GalleriesTable
           MEDIA_TABLE: !Ref MediaTable
+          EVENTS_TABLE: !Ref EventsTable
+          EVENT_MEDIA_TABLE: !Ref EventMediaTable
+          EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
+          EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
+          EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
           FRONTEND_URL: !Ref FrontendUrl
           BACKEND_URL: ""
           GALLERY_TOKEN_TTL_HOURS: !Ref GalleryTokenTtlHours
@@ -204,7 +266,7 @@ Resources:
           # function only reacts to S3 events.
       Policies:
         - Statement:
-            - Sid: DynamoDbMediaTableCrud
+            - Sid: DynamoDbMediaAndEventTablesCrud
               Effect: Allow
               Action:
                 - dynamodb:GetItem
@@ -220,6 +282,36 @@ Resources:
               Resource:
                 - !GetAtt MediaTable.Arn
                 - !Sub "${MediaTable.Arn}/index/*"
+                - !GetAtt EventsTable.Arn
+                - !Sub "${EventsTable.Arn}/index/*"
+                - !GetAtt EventMediaTable.Arn
+                - !Sub "${EventMediaTable.Arn}/index/*"
+            - Sid: RekognitionEventCollections
+              # Guest search + admin delete/reindex, scoped to this
+              # app's snapfind-<slug> collections only.
+              Effect: Allow
+              Action:
+                - rekognition:CreateCollection
+                - rekognition:DeleteCollection
+                - rekognition:IndexFaces
+                - rekognition:SearchFacesByImage
+                - rekognition:DeleteFaces
+                - rekognition:ListFaces
+                - rekognition:DescribeCollection
+              Resource: !Sub "arn:aws:rekognition:${AWS::Region}:${AWS::AccountId}:collection/snapfind-*"
+            - Sid: S3EventObjects
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+                - s3:DeleteObjectVersion
+                - s3:GetObjectTagging
+                - s3:PutObjectTagging
+                - s3:DeleteObjectTagging
+                - s3:AbortMultipartUpload
+                - s3:ListMultipartUploadParts
+              Resource: !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
             - Sid: S3ObjectsInMediaBucket
               Effect: Allow
               Action:
@@ -241,6 +333,15 @@ Resources:
                 - s3:ListBucketMultipartUploads
                 - s3:GetBucketLocation
               Resource: !Sub "arn:aws:s3:::${BucketName}"
+      Events:
+        # Daily expired-event cleanup (retention default 60 days):
+        # derivative_handler dispatches on source=aws.events.
+        DailyEventExpiry:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 day)
+            Description: Delete expired SnapFind events (S3+DynamoDB+faces)
+            Enabled: true
 
   # Lets S3 invoke the derivative function. The notification itself is
   # configured on the pre-existing bucket with one CLI command after
@@ -263,7 +364,9 @@ Resources:
   #   users     3/3 + email-index   2/2 = 5/5
   #   galleries 3/3 + slug-index    2/2 + admin-index 2/2 = 7/7
   #   media     3/3 + gallery-index 2/2 = 5/5
-  #   TOTAL                                 17 RCU / 17 WCU  (< 25/25)
+  #   events    2/2 + slug-index    1/1 + admin-index 1/1 = 4/4
+  #   snapmedia 2/2 + event-index   1/1 = 3/3
+  #   TOTAL                                 24 RCU / 24 WCU  (< 25/25)
   # Point-in-time recovery is left off (it is billed per GB-month);
   # DeletionPolicy Retain keeps the data if the stack is ever deleted.
   UsersTable:
@@ -370,6 +473,79 @@ Resources:
       SSESpecification:
         SSEEnabled: true
 
+  EventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: snapfind-events
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 2
+        WriteCapacityUnits: 2
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: slug
+          AttributeType: S
+        - AttributeName: admin_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: slug-index
+          KeySchema:
+            - AttributeName: slug
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+          ProvisionedThroughput:
+            ReadCapacityUnits: 1
+            WriteCapacityUnits: 1
+        - IndexName: admin-index
+          KeySchema:
+            - AttributeName: admin_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+          ProvisionedThroughput:
+            ReadCapacityUnits: 1
+            WriteCapacityUnits: 1
+      SSESpecification:
+        SSEEnabled: true
+
+  EventMediaTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: snapfind-media
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 2
+        WriteCapacityUnits: 2
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: event_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: event-index
+          KeySchema:
+            - AttributeName: event_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+          ProvisionedThroughput:
+            ReadCapacityUnits: 1
+            WriteCapacityUnits: 1
+      SSESpecification:
+        SSEEnabled: true
+
 Outputs:
   ApiUrl:
     Description: >-
@@ -392,6 +568,10 @@ Outputs:
     Value: !Ref GalleriesTable
   MediaTableName:
     Value: !Ref MediaTable
+  EventsTableName:
+    Value: !Ref EventsTable
+  EventMediaTableName:
+    Value: !Ref EventMediaTable
   BucketName:
     Description: Existing media bucket referenced by this stack.
     Value: !Ref BucketName
@@ -410,4 +590,6 @@ Outputs:
       first and merge if anything else is there (README shows how).
     Value: !Sub >-
       aws s3api put-bucket-notification-configuration --bucket ${BucketName}
-      --notification-configuration '{"LambdaFunctionConfigurations":[{"Id":"moments-derivatives","LambdaFunctionArn":"${DerivativeFunction.Arn}","Events":["s3:ObjectCreated:*"],"Filter":{"Key":{"FilterRules":[{"Name":"prefix","Value":"originals/"}]}}}]}'
+      --notification-configuration '{"LambdaFunctionConfigurations":[{"Id":"moments-derivatives","LambdaFunctionArn":"${DerivativeFunction.Arn}","Events":["s3:ObjectCreated:*"],"Filter":{"Key":{"FilterRules":[{"Name":"prefix","Value":"originals/"}]}}},{"Id":"snapfind-events-derivatives","LambdaFunctionArn":"${DerivativeFunction.Arn}","Events":["s3:ObjectCreated:*"],"Filter":{"Key":{"FilterRules":[{"Name":"prefix","Value":"snapfind/events/"}]}}}]}'
+      (the snapfind/events/ prefix also fires for previews/full writes;
+      the handler ignores non-originals keys)

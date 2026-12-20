@@ -1,0 +1,166 @@
+import { useEffect, useState } from "react";
+import Head from "next/head";
+import Link from "next/link";
+import { useRouter } from "next/router";
+import Navbar from "../components/Navbar";
+import AdminEvents from "../components/AdminEvents";
+import { getToken, clearAuth, fetchMe } from "../lib/api";
+
+// DKNOTT Events studio — its own admin page, separate from the
+// Moments gallery studio at /admin. Guarded by the Events session
+// only: a Moments login does not open this page, and logging out
+// here leaves any Moments session untouched. Demo preview with
+// ?demo=1 shows sample events with no login (nothing is sent).
+const serif = { fontFamily: "'Instrument Serif', Georgia, 'Times New Roman', serif" };
+
+export default function EventsAdminPage() {
+  const router = useRouter();
+  const [me, setMe] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [notAdmin, setNotAdmin] = useState(false);
+  const [demoAdmin, setDemoAdmin] = useState(false);
+
+  useEffect(() => {
+    if (!router.isReady) return;
+    if (router.query.demo === "1") {
+      setDemoAdmin(true);
+      setMe({ name: "DKNOTT", email: "demo preview", role: "admin", product: "events" });
+      setAuthChecked(true);
+      return;
+    }
+    const t = getToken("events");
+    if (!t) {
+      router.replace("/events-login");
+      return;
+    }
+    fetchMe("events")
+      .then((data) => {
+        const user = data.user;
+        if (user.product && user.product !== "events") {
+          // A Moments account's session is not an Events session.
+          clearAuth("events");
+          router.replace("/events-login");
+          return;
+        }
+        if (user.role !== "admin") {
+          setNotAdmin(true);
+        } else {
+          setMe(user);
+        }
+        setAuthChecked(true);
+      })
+      .catch(() => {
+        clearAuth("events");
+        router.replace("/events-login");
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router.isReady]);
+
+  const handleLogout = () => {
+    clearAuth("events");
+    router.push("/events");
+  };
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-ivory text-warmgrey">
+        Loading…
+      </div>
+    );
+  }
+
+  if (notAdmin) {
+    return (
+      <div className="min-h-screen bg-ivory text-ink">
+        <Navbar product="events" />
+        <div className="mx-auto max-w-xl px-5 pb-24 pt-44 text-center sm:px-8 lg:pt-40">
+          <h1 style={serif} className="text-4xl font-normal">
+            Admins only
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-warmgrey">
+            The DKNOTT Events studio is for photographer accounts. Guests
+            can find their photos with one selfie instead.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3.5">
+            <Link href="/event" className="btn-primary">
+              Find my photos
+            </Link>
+            <button type="button" onClick={handleLogout} className="btn-secondary">
+              Logout
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <Head>
+        <title>Events Studio — DKNOTT Events</title>
+      </Head>
+      <div className="min-h-screen bg-ivory text-ink">
+        <Navbar product="events" />
+
+        <main className="mx-auto max-w-site px-5 pb-16 pt-[212px] sm:px-8 lg:pt-28">
+          {/* ------- Events studio header (own logout) ------- */}
+          <div className="flex flex-wrap items-end justify-between gap-5">
+            <div className="min-w-0">
+              <p className="eyebrow eyebrow-grey">
+                DKNOTT Events · Photographer studio
+              </p>
+              <h1
+                style={serif}
+                className="mt-2 text-[40px] font-normal leading-[1.08] sm:text-[48px]"
+              >
+                {(() => {
+                  const h = new Date().getHours();
+                  const greet =
+                    h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+                  return (
+                    <>
+                      {greet},{" "}
+                      <em className="text-wine">{me?.name?.split(" ")[0] || "DKNOTT"}.</em>
+                    </>
+                  );
+                })()}
+              </h1>
+              <p className="mt-2 text-[15px] text-warmgrey">
+                Create events, upload photos and share the guest QR — guests
+                find only their own photos.
+                {demoAdmin && (
+                  <span className="ml-2.5 rounded-full bg-peach px-2.5 py-0.5 align-middle text-[11px] font-bold uppercase tracking-[0.14em] text-wine">
+                    Demo preview
+                  </span>
+                )}
+              </p>
+              {me?.email && (
+                <p className="mt-1 truncate text-[13px] text-warmgrey">
+                  {me.name} · {me.email}
+                </p>
+              )}
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById("event-name");
+                  el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  el?.focus();
+                }}
+                className="btn-primary"
+              >
+                + New event
+              </button>
+              <button type="button" onClick={handleLogout} className="btn-secondary">
+                Logout
+              </button>
+            </div>
+          </div>
+
+          <AdminEvents demoMode={demoAdmin} />
+        </main>
+      </div>
+    </>
+  );
+}

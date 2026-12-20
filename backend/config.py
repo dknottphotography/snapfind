@@ -28,7 +28,18 @@ class Config:
 
     GALLERY_TOKEN_TTL_HOURS = int(os.environ.get("GALLERY_TOKEN_TTL_HOURS", "24"))
 
-    # Owner admin, auto-created if missing (check-by-email).
+    # SnapFind Events (guest selfie search). Threshold 90 = Phase 0
+    # PASS value (62 photos / 114 faces / 0 wrong-person matches).
+    EVENTS_FACE_THRESHOLD = float(os.environ.get("EVENTS_FACE_THRESHOLD", "90"))
+    EVENTS_SEARCH_CAP_DEFAULT = int(
+        os.environ.get("EVENTS_SEARCH_CAP_DEFAULT", "2000"))
+    EVENTS_RETENTION_DAYS_DEFAULT = int(
+        os.environ.get("EVENTS_RETENTION_DAYS_DEFAULT", "60"))
+    EVENT_TOKEN_TTL_HOURS = int(os.environ.get(
+        "EVENT_TOKEN_TTL_HOURS", str(GALLERY_TOKEN_TTL_HOURS)))
+
+    # Owner admin, auto-created if missing (check-by-email). Seeded as
+    # separate Moments and Events admin records from these same values.
     ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@example.com")
     ADMIN_NAME = os.environ.get("ADMIN_NAME", "Admin")
     ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")

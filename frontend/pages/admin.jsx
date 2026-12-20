@@ -25,7 +25,8 @@ import {
   updateUser,
 } from "../lib/api";
 
-// Photographer Studio — wine & ivory editorial system: ivory ground,
+// Moments Photographer Studio (couple galleries only; DKNOTT Events
+// has its own studio at /events-admin) — wine & ivory editorial system: ivory ground,
 // white hairline panels, Instrument Serif headings, wine pill actions.
 const serif = { fontFamily: "'Instrument Serif', Georgia, 'Times New Roman', serif" };
 const INK = "#FAF7F2";
@@ -183,6 +184,7 @@ export default function AdminPage() {
   const [error, setError] = useState("");
 
   const [tab, setTab] = useState("gallery"); // gallery | users
+  const [demoAdmin, setDemoAdmin] = useState(false);
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(false);
 
@@ -232,26 +234,52 @@ export default function AdminPage() {
 
   // ---- auth guard ----
   useEffect(() => {
-    const t = getToken();
+    if (!router.isReady) return;
+    // Old combined-studio links (?tab=events) now go to the separate
+    // DKNOTT Events studio, keeping the demo flag if present.
+    if (router.query.tab === "events") {
+      router.replace(
+        router.query.demo === "1" ? "/events-admin?demo=1" : "/events-admin"
+      );
+      return;
+    }
+    // Demo preview (?demo=1): sample Moments studio with no login,
+    // for local screenshots. Nothing is sent anywhere.
+    if (router.query.demo === "1") {
+      setDemoAdmin(true);
+      setError("");
+      setMe({ name: "DKNOTT", email: "demo preview", role: "admin", product: "moments" });
+      setAuthChecked(true);
+      return;
+    }
+    // Guarded by the Moments session only — an Events login does not
+    // open the gallery studio, and vice versa.
+    const t = getToken("moments");
     if (!t) {
       router.replace("/login");
       return;
     }
-    fetchMe()
+    fetchMe("moments")
       .then((data) => {
-        if (data.user.role !== "admin") {
+        const user = data.user;
+        if (user.product && user.product !== "moments") {
+          clearAuth("moments");
+          router.replace("/login");
+          return;
+        }
+        if (user.role !== "admin") {
           setNotAdmin(true);
         } else {
-          setMe(data.user);
+          setMe(user);
         }
         setAuthChecked(true);
       })
       .catch(() => {
-        clearAuth();
+        clearAuth("moments");
         router.replace("/login");
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [router.isReady]);
 
   const selectedGallery =
     galleries.find((g) => g.id === selectedGalleryId) || null;
@@ -308,6 +336,7 @@ export default function AdminPage() {
 
   // ---- couple's galleries ----
   const loadGalleries = async () => {
+    if (demoAdmin || router.query.demo === "1") return [];
     try {
       const data = await listGalleries();
       const list = data.galleries || [];
@@ -762,8 +791,8 @@ export default function AdminPage() {
   if (notAdmin) {
     return (
       <div className="min-h-screen bg-ivory text-ink">
-        <Navbar />
-        <div className="mx-auto max-w-xl px-4 pb-24 pt-40 text-center">
+        <Navbar product="moments" />
+        <div className="mx-auto max-w-xl px-5 pb-24 pt-44 text-center sm:px-8 lg:pt-40">
           <h1 style={serif} className="text-4xl font-normal">Admins only</h1>
           <p className="mt-3 text-sm leading-relaxed" style={{ color: MUTED }}>
             This studio panel is for photographer accounts. The couple&apos;s
@@ -784,12 +813,12 @@ export default function AdminPage() {
   return (
     <>
       <Head>
-        <title>Photographer Studio — Moments</title>
+        <title>Moments Studio — Moments by DKNOTT Photography</title>
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
-        <Navbar />
+        <Navbar product="moments" />
 
-        <div className="mx-auto grid max-w-site gap-8 px-5 pb-16 pt-24 sm:px-8 lg:grid-cols-[232px_minmax(0,1fr)] lg:gap-10">
+        <div className="mx-auto grid max-w-site gap-8 px-5 pb-16 pt-[212px] sm:px-8 lg:grid-cols-[232px_minmax(0,1fr)] lg:gap-10 lg:pt-28">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
           <aside className="lg:sticky lg:top-24 lg:self-start">
             <nav aria-label="Studio" className="flex flex-wrap gap-2 lg:flex-col lg:flex-nowrap lg:gap-1">
@@ -880,7 +909,7 @@ export default function AdminPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    clearAuth();
+                    clearAuth("moments");
                     router.push("/");
                   }}
                   className="flex min-h-[44px] items-center rounded-full border border-hairline bg-white px-4 py-2 text-sm font-medium text-ink transition hover:border-[#CFC2B2] lg:w-full lg:border-0 lg:bg-transparent lg:px-3.5"
@@ -917,6 +946,11 @@ export default function AdminPage() {
                 </h1>
                 <p className="mt-2 text-[15px] text-warmgrey">
                   Create private galleries, set PINs and share links with your couples.
+                  {demoAdmin && (
+                    <span className="ml-2.5 rounded-full bg-peach px-2.5 py-0.5 align-middle text-[11px] font-bold uppercase tracking-[0.14em] text-wine">
+                      Demo preview
+                    </span>
+                  )}
                 </p>
               </div>
               <button
@@ -954,7 +988,7 @@ export default function AdminPage() {
               </div>
             )}
 
-          {error && (
+          {error && !demoAdmin && (
             <div className="mt-4 rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-sm font-medium text-[#B32626]">
               {error}
             </div>

@@ -1,15 +1,22 @@
 """Moments data layer — DynamoDB (pure AWS, 2026-12-18).
 
-Replaces SQLAlchemy/Neon Postgres. Three provisioned tables (always-free
+Replaces SQLAlchemy/Neon Postgres. Provisioned tables (always-free
 friendly capacity, see template.yaml):
 
     moments-users      PK id, GSI email-index (email)
     moments-galleries  PK id, GSI slug-index (slug), admin-index (admin_id)
     moments-media      PK id, GSI gallery-index (gallery_id)
+    snapfind-events    PK id, GSI slug-index (slug), admin-index (admin_id)
+    snapfind-media     PK id, GSI event-index (event_id)
+
+User accounts are per product (User.product: moments | events; legacy
+records without the attribute are moments), so one email can hold a
+separate Moments login and Events login in moments-users.
 
 Table names are env-overridable (USERS_TABLE / GALLERIES_TABLE /
-MEDIA_TABLE). IDs are uuid strings. Records are plain dataclasses with
-attribute access so route code reads like the old ORM code.
+MEDIA_TABLE / EVENTS_TABLE / EVENT_MEDIA_TABLE). IDs are uuid strings.
+Records are plain dataclasses with attribute access so route code reads
+like the old ORM code.
 
 Local development / tests: set MOMENTS_DB=memory for an in-memory store
 with the identical interface, or inject one via set_store_for_tests().
@@ -32,6 +39,34 @@ def _new_id() -> str:
     return uuid.uuid4().hex
 
 
+# Moments (couple galleries) and Events (guest selfie search) share one
+# backend/domain but have separate admin logins: an account belongs to
+# exactly one product, and the same email may hold one account per
+# product. Legacy user records have no product attribute = moments.
+PRODUCTS = ("moments", "events")
+DEFAULT_PRODUCT = "moments"
+
+
+def normalize_product(value):
+    """'moments' | 'events' for a valid product value, else None."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip().lower()
+    return value if value in PRODUCTS else None
+
+
+def user_product(user) -> str:
+    """A user record's product; legacy/missing/invalid = moments."""
+    return normalize_product(getattr(user, "product", None)) or DEFAULT_PRODUCT
+
+
+def _checked_product(product) -> str:
+    normalized = normalize_product(product)
+    if normalized is None:
+        raise ValueError(f"product must be one of {PRODUCTS}, got {product!r}")
+    return normalized
+
+
 # ------------------------------------------------------------------- records
 @dataclass
 class User:
@@ -40,6 +75,7 @@ class User:
     phone: str = None
     password_hash: str = ""
     role: str = "guest"  # admin | guest
+    product: str = DEFAULT_PRODUCT  # moments | events (legacy = moments)
     is_active: bool = True
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
@@ -59,6 +95,7 @@ class User:
             "email": self.email,
             "phone": self.phone,
             "role": self.role,
+            "product": user_product(self),
             "is_active": bool(self.is_active),
             "created_at": self.created_at,
         }
@@ -110,7 +147,81 @@ class GalleryMedia:
     created_at: str = field(default_factory=_now_iso)
 
 
-_RECORD_TYPES = {"users": User, "galleries": CoupleGallery, "media": GalleryMedia}
+@dataclass
+class Event:
+    """SnapFind guest event (QR -> selfie -> only-my-photos).
+
+    Guest access is QR/link-only by default; pin_enabled is an opt-in
+    switch (default off). search_count/search_cap bound Rekognition
+    spend per event. expires_at = created_at + retention_days; the
+    expiry job deletes S3 objects, rows and the Rekognition collection.
+    """
+    name: str = ""
+    slug: str = ""
+    admin_id: str = ""
+    event_date: str = None
+    pin_enabled: bool = False
+    pin_hash: str = None
+    search_cap: int = 2000
+    search_count: int = 0
+    retention_days: int = 60
+    expires_at: str = None
+    status: str = "active"  # active (expiry deletes the row outright)
+    id: str = field(default_factory=_new_id)
+    created_at: str = field(default_factory=_now_iso)
+
+    def set_pin(self, pin: str) -> None:
+        self.pin_hash = generate_password_hash(pin)
+        self.pin_enabled = True
+
+    def clear_pin(self) -> None:
+        self.pin_hash = None
+        self.pin_enabled = False
+
+    def check_pin(self, pin: str) -> bool:
+        if not self.pin_hash or not pin:
+            return False
+        return check_password_hash(self.pin_hash, pin)
+
+    @property
+    def has_pin(self) -> bool:
+        return bool(self.pin_hash)
+
+    @property
+    def pin_required(self) -> bool:
+        return bool(self.pin_enabled and self.pin_hash)
+
+    @property
+    def collection_id(self) -> str:
+        return f"snapfind-{self.slug}"
+
+
+@dataclass
+class EventMedia:
+    event_id: str = ""
+    filename: str = ""
+    media_type: str = "photo"  # events are photos only (Rekognition)
+    storage_provider: str = "s3"
+    s3_key: str = None
+    s3_preview_key: str = None
+    s3_full_key: str = None
+    # processing (presigned) -> uploaded (original in S3) -> ready
+    # (watermarked derivatives done; see index_status for faces)
+    status: str = "processing"
+    # pending -> indexed | no_faces | failed
+    index_status: str = "pending"
+    face_count: int = 0
+    face_ids: list = field(default_factory=list)
+    index_error: str = None
+    wm_variant: str = None
+    id: str = field(default_factory=_new_id)
+    created_at: str = field(default_factory=_now_iso)
+
+
+_RECORD_TYPES = {
+    "users": User, "galleries": CoupleGallery, "media": GalleryMedia,
+    "events": Event, "event_media": EventMedia,
+}
 
 
 def _to_item(record) -> dict:
@@ -131,7 +242,10 @@ def _from_item(kind: str, item: dict):
     kwargs = {}
     for k, v in item.items():
         if isinstance(v, Decimal):
-            v = float(v)
+            # DynamoDB numbers come back as Decimal; restore the
+            # dataclass field's type (int counters vs float wm_size).
+            ftype = cls.__dataclass_fields__.get(k)
+            v = int(v) if ftype is not None and ftype.type is int else float(v)
         kwargs[k] = v
     # Ignore unknown attributes (forward compatibility).
     allowed = set(cls.__dataclass_fields__)
@@ -145,7 +259,8 @@ class MemoryStore:
     kind = "memory"
 
     def __init__(self):
-        self._data = {"users": {}, "galleries": {}, "media": {}}
+        self._data = {"users": {}, "galleries": {}, "media": {},
+                      "events": {}, "event_media": {}}
 
     # generic
     def _put(self, kind, record):
@@ -164,11 +279,17 @@ class MemoryStore:
     # users
     def put_user(self, u): return self._put("users", u)
     def get_user(self, uid): return self._get("users", uid)
-    def get_user_by_email(self, email):
-        rows = self._find("users", "email", email)
+    def get_user_by_email(self, email, product=DEFAULT_PRODUCT):
+        product = _checked_product(product)
+        rows = [r for r in self._find("users", "email", email)
+                if user_product(r) == product]
         return rows[0] if rows else None
-    def list_users(self):
-        return sorted(self._data["users"].values(), key=lambda r: r.created_at)
+    def list_users(self, product=None):
+        rows = list(self._data["users"].values())
+        if product is not None:
+            product = _checked_product(product)
+            rows = [r for r in rows if user_product(r) == product]
+        return sorted(rows, key=lambda r: r.created_at)
 
     # galleries
     def put_gallery(self, g): return self._put("galleries", g)
@@ -188,6 +309,35 @@ class MemoryStore:
         rows = self._find("media", "gallery_id", gallery_id)
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def delete_media(self, mid): self._delete("media", mid)
+
+    # events
+    def put_event(self, e): return self._put("events", e)
+    def get_event(self, eid): return self._get("events", eid)
+    def get_event_by_slug(self, slug):
+        rows = self._find("events", "slug", slug)
+        return rows[0] if rows else None
+    def list_events_by_admin(self, admin_id):
+        rows = self._find("events", "admin_id", admin_id)
+        return sorted(rows, key=lambda r: r.created_at, reverse=True)
+    def list_all_events(self):
+        return sorted(self._data["events"].values(),
+                      key=lambda r: r.created_at)
+    def delete_event(self, eid): self._delete("events", eid)
+    def increment_event_search_count(self, eid, cap):
+        """Atomically consume one search; new count, or None at cap."""
+        event = self._get("events", eid)
+        if event is None or (event.search_count or 0) >= cap:
+            return None
+        event.search_count = (event.search_count or 0) + 1
+        return event.search_count
+
+    # event media
+    def put_event_media(self, m): return self._put("event_media", m)
+    def get_event_media(self, mid): return self._get("event_media", mid)
+    def list_event_media_by_event(self, event_id):
+        rows = self._find("event_media", "event_id", event_id)
+        return sorted(rows, key=lambda r: r.created_at, reverse=True)
+    def delete_event_media(self, mid): self._delete("event_media", mid)
 
 
 class DynamoStore:
@@ -235,12 +385,20 @@ class DynamoStore:
     # users
     def put_user(self, u): return self._put("users", u)
     def get_user(self, uid): return self._get("users", uid)
-    def get_user_by_email(self, email):
-        rows = self._query("users", "email-index", "email", email)
+    def get_user_by_email(self, email, product=DEFAULT_PRODUCT):
+        # email-index returns every product's account for this email
+        # (at most one per product); filter to the requested product.
+        # Legacy items have no product attribute = moments.
+        product = _checked_product(product)
+        rows = [r for r in self._query("users", "email-index", "email", email)
+                if user_product(r) == product]
         return rows[0] if rows else None
-    def list_users(self):
+    def list_users(self, product=None):
         resp = self._table("users").scan()
         rows = [_from_item("users", i) for i in resp.get("Items", [])]
+        if product is not None:
+            product = _checked_product(product)
+            rows = [r for r in rows if user_product(r) == product]
         return sorted(rows, key=lambda r: r.created_at)
 
     # galleries
@@ -262,12 +420,61 @@ class DynamoStore:
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def delete_media(self, mid): self._delete("media", mid)
 
+    # events
+    def put_event(self, e): return self._put("events", e)
+    def get_event(self, eid): return self._get("events", eid)
+    def get_event_by_slug(self, slug):
+        rows = self._query("events", "slug-index", "slug", slug)
+        return rows[0] if rows else None
+    def list_events_by_admin(self, admin_id):
+        rows = self._query("events", "admin-index", "admin_id", admin_id)
+        return sorted(rows, key=lambda r: r.created_at, reverse=True)
+    def list_all_events(self):
+        resp = self._table("events").scan()
+        rows = [_from_item("events", i) for i in resp.get("Items", [])]
+        return sorted(rows, key=lambda r: r.created_at)
+    def delete_event(self, eid): self._delete("events", eid)
+    def increment_event_search_count(self, eid, cap):
+        """Atomically consume one search; new count, or None at cap.
+
+        Conditional ADD so concurrent guest searches cannot overshoot
+        the cap (each search is a paid Rekognition call).
+        """
+        try:
+            resp = self._table("events").update_item(
+                Key={"id": eid},
+                UpdateExpression="ADD search_count :one",
+                ConditionExpression=(
+                    "attribute_exists(id) AND "
+                    "(attribute_not_exists(search_count) OR search_count < :cap)"
+                ),
+                ExpressionAttributeValues={":one": 1, ":cap": int(cap)},
+                ReturnValues="UPDATED_NEW",
+            )
+        except Exception as exc:
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+            if code == "ConditionalCheckFailedException" or \
+                    exc.__class__.__name__ == "ConditionalCheckFailedException":
+                return None
+            raise
+        return int(resp["Attributes"]["search_count"])
+
+    # event media
+    def put_event_media(self, m): return self._put("event_media", m)
+    def get_event_media(self, mid): return self._get("event_media", mid)
+    def list_event_media_by_event(self, event_id):
+        rows = self._query("event_media", "event-index", "event_id", event_id)
+        return sorted(rows, key=lambda r: r.created_at, reverse=True)
+    def delete_event_media(self, mid): self._delete("event_media", mid)
+
 
 def table_names() -> dict:
     return {
         "users": os.environ.get("USERS_TABLE", "moments-users"),
         "galleries": os.environ.get("GALLERIES_TABLE", "moments-galleries"),
         "media": os.environ.get("MEDIA_TABLE", "moments-media"),
+        "events": os.environ.get("EVENTS_TABLE", "snapfind-events"),
+        "event_media": os.environ.get("EVENT_MEDIA_TABLE", "snapfind-media"),
     }
 
 

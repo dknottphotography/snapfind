@@ -44,6 +44,8 @@ const PHOTOS = {
   pinGrid2: U("v1789970943/5aba0073-ade2-4b46-98d4-b5d85deec02c.jpg", 500, "3:2"),
   pinGrid3: U("v1790154907/3.jpg.jpg", 500, "3:2"),
   pinPhone: U("v1790154897/DKN_3.jpg.jpg", 800, "3:2"),
+  // Events section — a couple not used anywhere else on this page.
+  eventsGuest: U("v1788939964/DKN_2865.jpg", 1000, "4:3"),
 };
 
 function Eyebrow({ children, center = false, light = false }) {
@@ -524,23 +526,23 @@ export default function Home() {
   return (
     <>
       <Head>
-        <title>Moments — Private galleries for couples</title>
+        <title>Moments by DKNOTT Photography — Private galleries for couples</title>
         <meta
           name="description"
-          content="Moments by DKNOTT Photography: private PIN-protected photo galleries for couples. The photographer creates a gallery, sets a 4-digit PIN and shares the link or QR — the couple opens it and downloads their photos. No app, no account."
+          content="Moments by DKNOTT Photography: private PIN-protected photo galleries for couples. No app, no account for the couple — open the link, enter the PIN, download your photos."
         />
       </Head>
 
       <div className="min-h-screen bg-ivory text-ink">
-        <Navbar />
+        <Navbar product="moments" />
 
         {/* ---------------- HERO ---------------- */}
-        <section className="relative overflow-hidden px-5 pb-20 pt-36 sm:px-8 sm:pt-44">
+        <section className="relative overflow-hidden px-5 pb-20 pt-52 sm:px-8 lg:pt-44">
           <div aria-hidden="true" className="glow-peach -left-40 top-10 h-[420px] w-[420px]" />
           <div aria-hidden="true" className="glow-lavender -right-40 top-24 h-[420px] w-[420px]" />
           <div className="relative mx-auto max-w-site text-center">
             <p className="mx-auto w-fit rounded-full border border-hairline bg-white px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-wine">
-              Private galleries · By DKNOTT Photography
+              Moments by DKNOTT Photography · Private galleries
             </p>
             <h1 className="mx-auto mt-7 max-w-[820px] font-serif text-[46px] leading-[1.06] sm:text-[72px]">
               Every couple keeps their photos{" "}
@@ -561,7 +563,7 @@ export default function Home() {
               </Link>
             </div>
             <p className="mt-6 text-[13px] font-medium text-warmgrey">
-              Built by DKNOTT Photography for weddings, receptions and celebrations.
+              Moments by DKNOTT Photography, for weddings, receptions and celebrations.
             </p>
             <ProductFrame />
           </div>
@@ -611,6 +613,58 @@ export default function Home() {
                   </span>
                 </Link>
               ))}
+            </div>
+          </div>
+        </section>
+
+
+        {/* ---- DKNOTT EVENTS: separate product, one entry section ---- */}
+        <section id="events" className="scroll-mt-24 px-5 pb-[100px] sm:px-8">
+          <div className="mx-auto grid max-w-site items-center gap-10 lg:grid-cols-2 lg:gap-20">
+            <div>
+              <Eyebrow>DKNOTT Events · Guest photo finder</Eyebrow>
+              <h2 className="mt-4 font-serif text-[40px] leading-[1.1] sm:text-[52px]">
+                Every guest finds <em className="text-wine">their</em> photos.
+              </h2>
+              <p className="mt-4 max-w-[480px] text-[16px] leading-relaxed text-warmgrey">
+                DKNOTT Events is our separate guest photo finder — not part
+                of your couple gallery. Every guest finds only the photos
+                they appear in: scan the QR code at the venue, take one
+                selfie, and your photos are ready to download. No app, no
+                signup. Use the Moments | Events switch at the top any time.
+              </p>
+              <ul className="mt-6 space-y-3">
+                <Check>QR code at the venue, or a join link on WhatsApp</Check>
+                <Check>One selfie finds only your photos, group shots included</Check>
+                <Check>Your selfie is never stored; guests see only their own photos</Check>
+              </ul>
+              <div className="mt-8 flex flex-wrap gap-3.5">
+                <Link href="/events" className="btn-primary">
+                  Explore DKNOTT Events
+                </Link>
+                <Link href="/event" className="btn-secondary">
+                  Find my photos
+                </Link>
+              </div>
+            </div>
+            <div className="card overflow-hidden shadow-soft">
+              <img
+                src={PHOTOS.eventsGuest}
+                alt="Wedding celebration photograph by DKNOTT Photography"
+                className="aspect-[4/3] w-full object-cover"
+                loading="lazy"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-3 p-6">
+                <div>
+                  <p className="font-serif text-[24px] leading-tight">Photos of you</p>
+                  <p className="text-[13px] text-warmgrey">
+                    Matched from one selfie at the event
+                  </p>
+                </div>
+                <span className="rounded-full bg-sage px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-ink">
+                  Private
+                </span>
+              </div>
             </div>
           </div>
         </section>
@@ -1012,7 +1066,7 @@ export default function Home() {
                   <img src="/dknott-logo.svg" alt="DKNOTT Photography" className="h-16 w-auto object-contain" />
                 </p>
                 <p className="mt-4 max-w-[300px] text-[14px] leading-relaxed text-warmgrey">
-                  Private PIN galleries for couples, by DKNOTT Photography.
+                  Moments: private PIN galleries for couples, by DKNOTT Photography.
                   Your photos stay yours.
                 </p>
               </div>
@@ -1029,6 +1083,7 @@ export default function Home() {
                   head: "Solutions",
                   links: [
                     ["/#solutions", "Private couple galleries"],
+                    ["/events", "DKNOTT Events"],
                     ["/#gallery-themes", "Gallery themes"],
                     ["/#how-it-works", "How it works"],
                     ["/#faq", "FAQ"],
