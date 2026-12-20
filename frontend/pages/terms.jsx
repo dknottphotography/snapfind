@@ -8,8 +8,8 @@ const SECTIONS = [
     body: "Moments, by DKNOTT Photography, lets a photographer create a private gallery for a couple, organise photos and videos into ceremony folders, protect the gallery with a 4-digit PIN, and share it by private link, QR code or WhatsApp. The couple opens the gallery with the PIN — no account or app is needed.",
   },
   {
-    title: "DKNOTT Events",
-    body: "DKNOTT Events lets a photographer create an event, upload its photos, and share a guest QR code or join link. Guests take one selfie to find only the photos they appear in; the selfie is used for that search only and is never stored. Event photos and face-matching data are deleted when the photographer deletes the event or its retention period ends (60 days by default), after which guests can no longer search. Guests may download their matched photos for personal use; downloads are watermarked copies, not clean originals.",
+    title: "Dknott Events",
+    body: "Dknott Events lets a photographer create an event, upload its photos, and share a guest QR code or join link. Guests take one selfie to find only the photos they appear in; the selfie is used for that search only and is never stored. Event photos and face-matching data are deleted when the photographer deletes the event or its retention period ends (60 days by default), after which guests can no longer search. Guests may download their matched photos for personal use; downloads are watermarked copies, not clean originals.",
   },
   {
     title: "Acceptable use",

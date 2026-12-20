@@ -10,7 +10,7 @@ import {
   IconQr,
 } from "../components/icons";
 
-// DKNOTT Events landing — guest photo finder by DKNOTT Photography,
+// Dknott Events landing — guest photo finder by DKNOTT Photography,
 // a separate product from Moments couple galleries, in the
 // same wine / ivory editorial system as Moments. Adapted from the
 // Events design prototype: DKNOTT logo only, no other branding, no
@@ -130,7 +130,7 @@ const STEPS = [
 const FAQS = [
   {
     q: "Do guests need to install an app or sign up?",
-    a: "No. DKNOTT Events runs in the browser guests already have. They scan the QR code, take a selfie, and their photos appear — no app, no account.",
+    a: "No. Dknott Events runs in the browser guests already have. They scan the QR code, take a selfie, and their photos appear — no app, no account.",
   },
   {
     q: "Is the selfie stored?",
@@ -186,10 +186,10 @@ export default function EventsPage() {
   return (
     <>
       <Head>
-        <title>DKNOTT Events by DKNOTT Photography — Every guest finds their photos</title>
+        <title>Dknott Events by DKNOTT Photography — Every guest finds their photos</title>
         <meta
           name="description"
-          content="DKNOTT Events by DKNOTT Photography. Guests scan a QR code, check in with one selfie, and get only the photos they appear in — no app, no signup. The selfie is never stored."
+          content="Dknott Events by DKNOTT Photography. Guests scan a QR code, check in with one selfie, and get only the photos they appear in — no app, no signup. The selfie is never stored."
         />
       </Head>
 
@@ -202,7 +202,7 @@ export default function EventsPage() {
           <div aria-hidden="true" className="glow-lavender -right-40 top-24 h-[420px] w-[420px]" />
           <div className="relative mx-auto max-w-[760px] text-center">
             <p className="mx-auto w-fit rounded-full border border-hairline bg-white px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-wine">
-              DKNOTT Events by DKNOTT Photography · Guest photo finder
+              Dknott Events by DKNOTT Photography · Guest photo finder
             </p>
             <h1 className="mt-7 font-serif text-[46px] leading-[1.06] sm:text-[72px]">
               Every guest finds <em className="text-wine">their</em> photos.
@@ -238,7 +238,7 @@ export default function EventsPage() {
               <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-peach ring-1 ring-hairline" />
               <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-sage ring-1 ring-hairline" />
               <span className="ml-3 hidden text-xs font-medium text-warmgrey sm:block">
-                Photographer studio · DKNOTT Events
+                Photographer studio · Dknott Events
               </span>
               <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-sage px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-ink">
                 <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />
@@ -670,7 +670,7 @@ export default function EventsPage() {
                     <th className="px-6 py-4 font-bold">Drive / ZIP link</th>
                     <th className="px-6 py-4 font-bold">WhatsApp group dump</th>
                     <th className="bg-sage px-6 py-4 font-bold text-[#2E4A34]">
-                      DKNOTT Events
+                      Dknott Events
                     </th>
                   </tr>
                 </thead>
@@ -781,7 +781,7 @@ export default function EventsPage() {
           <div aria-hidden="true" className="glow-peach -left-40 bottom-0 h-[420px] w-[420px]" />
           <div aria-hidden="true" className="glow-lavender -right-40 bottom-10 h-[420px] w-[420px]" />
           <div className="relative mx-auto max-w-[760px] text-center">
-            <Eyebrow center>DKNOTT Events</Eyebrow>
+            <Eyebrow center>Dknott Events</Eyebrow>
             <h2 className="mt-5 font-serif text-[44px] leading-[1.08] sm:text-[64px]">
               Your moments are waiting. <em className="text-wine">Go find them.</em>
             </h2>
@@ -814,7 +814,7 @@ export default function EventsPage() {
                   className="h-16 w-auto object-contain"
                 />
                 <p className="mt-4 max-w-[300px] text-[14px] leading-relaxed text-warmgrey">
-                  DKNOTT Events by DKNOTT Photography: every guest finds
+                  Dknott Events by DKNOTT Photography: every guest finds
                   only their photos. Your selfie is never stored.
                 </p>
               </div>
@@ -863,7 +863,7 @@ export default function EventsPage() {
               ))}
             </div>
             <div className="mt-14 flex flex-col items-center justify-between gap-3 border-t border-hairline pt-7 text-[13px] text-warmgrey sm:flex-row">
-              <p>© {new Date().getFullYear()} DKNOTT Photography · DKNOTT Events</p>
+              <p>© {new Date().getFullYear()} DKNOTT Photography · Dknott Events</p>
               <p>Only your photos. Your selfie is never stored.</p>
             </div>
           </div>

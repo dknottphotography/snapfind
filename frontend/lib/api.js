@@ -1,4 +1,4 @@
-// Central API client for the Moments / DKNOTT Events backend (AWS Lambda + API Gateway,
+// Central API client for the Moments / Dknott Events backend (AWS Lambda + API Gateway,
 // DynamoDB for records, private S3 bucket for gallery media).
 // Backend base URL: NEXT_PUBLIC_API_URL (production: the SAM stack's
 // ApiUrl output, e.g. https://<api-id>.execute-api.ap-southeast-2.amazonaws.com;
@@ -15,7 +15,7 @@ export function resolveUrl(u) {
 
 // ---------- auth storage (separate session per product) ----------
 //
-// Moments (couple galleries) and DKNOTT Events are separate products
+// Moments (couple galleries) and Dknott Events are separate products
 // on the same domain with separate photographer logins, so each keeps
 // its own session in localStorage:
 //   moments -> "moments:token" / "moments:user"

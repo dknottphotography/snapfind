@@ -262,7 +262,7 @@ export default function EventPage() {
     <>
       <Head>
         <title>
-          {event ? `${event.name} — Find my photos` : "Find my photos"} · DKNOTT Events
+          {event ? `${event.name} — Find my photos` : "Find my photos"} · Dknott Events
         </title>
         <meta
           name="description"
@@ -271,12 +271,12 @@ export default function EventPage() {
       </Head>
 
       <div className="min-h-screen bg-ivory text-ink">
-        {/* slim guest header — DKNOTT Events branding */}
+        {/* slim guest header — Dknott Events branding */}
         <header className="sticky inset-x-0 top-0 z-40 border-b border-hairline bg-[rgba(250,247,242,0.9)] backdrop-blur-md">
           <div className="mx-auto flex h-[68px] max-w-site items-center justify-between gap-3 px-5 sm:px-8">
             <Link
               href="/events"
-              aria-label="DKNOTT Events by DKNOTT Photography — home"
+              aria-label="Dknott Events by DKNOTT Photography — home"
               className="flex min-w-0 items-center gap-2.5"
             >
               <img
@@ -286,7 +286,7 @@ export default function EventPage() {
               />
               <span className="min-w-0 leading-none">
                 <span className="block truncate font-serif text-[21px] leading-[1.05] text-ink">
-                  DKNOTT Events
+                  Dknott Events
                 </span>
                 <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-[0.16em] text-warmgrey">
                   by DKNOTT Photography
@@ -315,7 +315,7 @@ export default function EventPage() {
 
           {(phase === "code" || phase === "invalid") && (
             <div className="card mx-auto mt-6 max-w-[520px] p-7 text-center shadow-soft sm:p-9">
-              <p className="eyebrow">DKNOTT Events · Guest photo finder</p>
+              <p className="eyebrow">Dknott Events · Guest photo finder</p>
               <h1 className="mt-3 font-serif text-[38px] leading-[1.12]">
                 {phase === "invalid" ? (
                   loadError ? (

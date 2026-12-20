@@ -6,7 +6,7 @@ import StudioHeader from "../components/StudioHeader";
 import AdminEvents from "../components/AdminEvents";
 import { getToken, clearAuth, fetchMe } from "../lib/api";
 
-// DKNOTT Events studio — its own admin page, separate from the
+// Dknott Events studio — its own admin page, separate from the
 // Moments gallery studio at /admin. Guarded by the Events session
 // only: a Moments login does not open this page, and logging out
 // here leaves any Moments session untouched. Demo preview with
@@ -72,13 +72,13 @@ export default function EventsAdminPage() {
   if (notAdmin) {
     return (
       <div className="min-h-screen bg-ivory text-ink">
-        <StudioHeader studioName="DKNOTT Events Studio" homeHref="/events" onLogout={handleLogout} />
+        <StudioHeader studioName="Dknott Events Studio" homeHref="/events" onLogout={handleLogout} />
         <div className="mx-auto max-w-xl px-5 pb-24 pt-32 text-center sm:px-8">
           <h1 style={serif} className="text-4xl font-normal">
             Admins only
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-warmgrey">
-            The DKNOTT Events studio is for photographer accounts. Guests
+            The Dknott Events studio is for photographer accounts. Guests
             can find their photos with one selfie instead.
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3.5">
@@ -97,17 +97,17 @@ export default function EventsAdminPage() {
   return (
     <>
       <Head>
-        <title>Events Studio — DKNOTT Events</title>
+        <title>Events Studio — Dknott Events</title>
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
-        <StudioHeader studioName="DKNOTT Events Studio" homeHref="/events" onLogout={handleLogout} />
+        <StudioHeader studioName="Dknott Events Studio" homeHref="/events" onLogout={handleLogout} />
 
         <main className="mx-auto w-full max-w-[1600px] px-5 pb-16 pt-24 sm:px-8">
           {/* ------- Events studio header (own logout) ------- */}
           <div className="flex flex-wrap items-end justify-between gap-5">
             <div className="min-w-0">
               <p className="eyebrow eyebrow-grey">
-                DKNOTT Events · Photographer studio
+                Dknott Events · Photographer studio
               </p>
               <h1
                 style={serif}

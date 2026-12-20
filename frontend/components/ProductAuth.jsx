@@ -13,11 +13,11 @@ import {
 import ProductToggle from "./ProductToggle";
 
 // Shared photographer login / signup design, one product at a time.
-// Moments (/login, /signup) and DKNOTT Events (/events-login,
+// Moments (/login, /signup) and Dknott Events (/events-login,
 // /events-signup) look the same but are separate accounts with
 // separate sessions: each form signs in with its own product, saves
 // only that product's session, and lands in that product's studio
-// (/admin for Moments, /events-admin for DKNOTT Events).
+// (/admin for Moments, /events-admin for Dknott Events).
 const CONFIG = {
   moments: {
     brand: "Moments",
@@ -27,7 +27,7 @@ const CONFIG = {
     studio: "/admin",
     guestHome: "/couple-gallery",
     otherLogin: "/events-login",
-    otherBrand: "DKNOTT Events",
+    otherBrand: "Dknott Events",
     loginTitle: "Log in to Moments",
     signupTitle: "Sign up for Moments",
     loginCopy: "Log in to your Moments photographer studio.",
@@ -60,7 +60,7 @@ const CONFIG = {
       "Create a gallery from the couple's name, set a 4-digit PIN, and share the link or QR — the couple opens it, enters the PIN, and downloads their photos.",
   },
   events: {
-    brand: "DKNOTT Events",
+    brand: "Dknott Events",
     home: "/events",
     login: "/events-login",
     signup: "/events-signup",
@@ -68,13 +68,13 @@ const CONFIG = {
     guestHome: "/event",
     otherLogin: "/login",
     otherBrand: "Moments",
-    loginTitle: "Log in to DKNOTT Events",
-    signupTitle: "Sign up for DKNOTT Events",
-    loginCopy: "Log in to your DKNOTT Events photographer studio.",
+    loginTitle: "Log in to Dknott Events",
+    signupTitle: "Sign up for Dknott Events",
+    loginCopy: "Log in to your Dknott Events photographer studio.",
     signupCopy:
-      "One DKNOTT Events account for your studio — create events and let every guest find only their photos.",
-    footer: "DKNOTT Events by DKNOTT Photography · For photographers & guests",
-    panelEyebrow: "DKNOTT Events · For photographers & guests",
+      "One Dknott Events account for your studio — create events and let every guest find only their photos.",
+    footer: "Dknott Events by DKNOTT Photography · For photographers & guests",
+    panelEyebrow: "Dknott Events · For photographers & guests",
     loginPhoto:
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1790328883/RSR_3555_1.jpg",
     loginPhotoMobile:
