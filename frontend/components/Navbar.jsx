@@ -175,22 +175,24 @@ export default function Navbar({ product = "moments" }) {
       {/* Mobile / tablet full-screen ivory menu (header stays on top,
           so the product toggle remains visible and usable). */}
       {menuOpen && (
-        <div className="fixed inset-0 z-30 flex flex-col overflow-y-auto bg-ivory px-6 pb-10 pt-[150px] lg:pt-28 2xl:hidden">
+        <div className="fixed inset-0 z-30 flex flex-col overflow-y-auto bg-ivory px-6 pb-8 pt-[152px] lg:pt-24 2xl:hidden">
           {/* Centred 420px column so menu buttons stay a sane size on
-              tablet/desktop instead of stretching the full screen. */}
-          <div className="mx-auto flex w-full max-w-[420px] flex-1 flex-col">
-            <div className="flex flex-col items-center gap-1 text-center">
+              tablet/desktop instead of stretching the full screen.
+              Compact: buttons sit directly below the links — no
+              mt-auto pinning them to the bottom of the screen. */}
+          <div className="mx-auto flex w-full max-w-[420px] flex-col">
+            <div className="flex flex-col items-center gap-0.5 text-center">
               {cfg.links.map((l) => (
                 <Link
                   key={l.href}
                   href={l.href}
-                  className="flex min-h-[52px] items-center justify-center px-4 font-serif text-[32px] leading-tight text-ink transition hover:text-wine sm:text-4xl"
+                  className="flex min-h-[48px] items-center justify-center px-4 font-serif text-3xl leading-tight text-ink transition hover:text-wine sm:min-h-[52px] sm:text-4xl"
                 >
                   {l.label}
                 </Link>
               ))}
             </div>
-            <div className="mt-auto flex flex-col gap-3 pt-10">
+            <div className="mt-8 flex flex-col gap-3">
               {!user ? (
                 <>
                   <Link
