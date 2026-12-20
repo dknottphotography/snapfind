@@ -13,23 +13,12 @@ import {
   IconX,
 } from "../components/icons";
 import { getEventPublic, searchEventPhotos, resolveUrl } from "../lib/api";
-import {
-  DEMO_EVENT,
-  DEMO_MATCHES,
-  DEMO_PIN,
-  isApiUnreachable,
-  isDemoRequest,
-} from "../lib/events-demo";
 
 // Guest event flow: QR landing -> selfie -> only-my-photos.
 // Strict gating: no photo URLs are shown before a successful selfie
 // search; an invalid event code or wrong PIN shows an error and
 // nothing else. No guest signup, no account.
-// Demo preview: ?slug=demo or ?demo=1 (add &pin=1 to preview the PIN
-// gate, &step=results to jump to sample results). If the Events API
-// is unreachable the same demo data is used, always with a visible
-// "Demo preview" badge so sample photos are never mistaken for real
-// guest photos.
+// Real events only: unreachable API shows error with retry.
 
 const MAX_SELFIE_EDGE = 1024;
 
@@ -69,7 +58,8 @@ export default function EventPage() {
   const router = useRouter();
   const [phase, setPhase] = useState("loading"); // loading | code | invalid | ready | searching | results
   const [event, setEvent] = useState(null);
-  const [demoMode, setDemoMode] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [codeInput, setCodeInput] = useState("");
   const [pin, setPin] = useState("");
   const [consent, setConsent] = useState(false);
@@ -102,66 +92,24 @@ export default function EventPage() {
     if (!router.isReady) return;
     const slug =
       typeof router.query.slug === "string" ? router.query.slug.trim() : "";
-    const demo = isDemoRequest(router.query);
-
-    if (!slug && !demo) {
-      setPhase("code");
-      return;
-    }
-
+    if (!slug) { setPhase("code"); return; }
+    if (slug.toLowerCase() === "demo") { setEvent(null); setPhase("invalid"); return; }
     let cancelled = false;
-    setPhase("loading");
-    setError("");
-    setPhotos([]);
-    setViewerIndex(null);
-
-    const showDemo = () => {
-      if (cancelled) return;
-      setDemoMode(true);
-      setEvent({
-        ...DEMO_EVENT,
-        pin_required: router.query.pin === "1",
-      });
-      if (router.query.step === "results") {
-        setPhotos(DEMO_MATCHES);
-        setPhase("results");
-      } else {
-        setPhase("ready");
-      }
-    };
-
-    if (demo) {
-      showDemo();
-      return () => {
-        cancelled = true;
-      };
-    }
-
+    setPhase("loading"); setError(""); setLoadError(false); setPhotos([]); setViewerIndex(null);
     getEventPublic(slug)
       .then(({ event: ev }) => {
         if (cancelled) return;
-        if (!ev || !ev.slug) {
-          setPhase("invalid");
-          return;
-        }
-        setDemoMode(false);
-        setEvent(ev);
-        setPhase("ready");
+        if (!ev || !ev.slug) { setPhase("invalid"); return; }
+        setEvent(ev); setPhase("ready");
       })
       .catch((err) => {
         if (cancelled) return;
-        if (isApiUnreachable(err)) {
-          // Backend not reachable yet: demo preview, clearly badged.
-          showDemo();
-        } else {
-          setPhase("invalid");
-        }
+        if (err?.status !== 404) setLoadError(true);
+        setPhase("invalid");
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router.isReady, router.query.slug, router.query.demo]);
+  }, [router.isReady, router.query.slug, reloadKey]);
 
   // ---- selfie search ----
   const runSearch = async (file) => {
@@ -175,26 +123,10 @@ export default function EventPage() {
     try {
       const selfie = await resizeSelfie(file);
       lastSelfieRef.current = selfie;
-      if (demoMode) {
-        if (event.pin_required && pin.trim() !== DEMO_PIN) {
-          throw Object.assign(new Error("Wrong PIN — check with your photographer and try again."), { status: 403 });
-        }
-        // DEMO ONLY: sample matches after a short scanning pause.
-        await new Promise((r) => setTimeout(r, 1100));
-        setPhotos(DEMO_MATCHES);
-      } else {
-        const data = await searchEventPhotos(event.slug, selfie, pin.trim() || undefined);
-        setPhotos(data.photos);
-      }
+      const data = await searchEventPhotos(event.slug, selfie, pin.trim() || undefined);
+      setPhotos(data.photos);
       setPhase("results");
     } catch (err) {
-      if (!demoMode && isApiUnreachable(err)) {
-        // API went away mid-flow: fall back to the badged demo preview.
-        setDemoMode(true);
-        setPhotos(DEMO_MATCHES);
-        setPhase("results");
-        return;
-      }
       setPhotos([]);
       setPhase("ready");
       setError(
@@ -204,6 +136,8 @@ export default function EventPage() {
             ? "This event has reached its photo-search limit. Please ask your photographer for help."
             : err.status === 410
               ? "This event has ended and its photos have been removed. Please ask your photographer."
+              : !err.status || err.status >= 500
+              ? "Could not reach the photo service. Check your connection and try again."
               : err.message || "Something went wrong. Please try again."
       );
     }
@@ -360,11 +294,6 @@ export default function EventPage() {
               </span>
             </Link>
             <div className="flex shrink-0 items-center gap-2.5">
-              {demoMode && (
-                <span className="rounded-full bg-peach px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-wine">
-                  Demo preview
-                </span>
-              )}
               <Link
                 href="/events"
                 className="hidden min-h-[44px] items-center text-[15px] font-medium text-ink transition hover:text-wine sm:inline-flex"
@@ -389,9 +318,11 @@ export default function EventPage() {
               <p className="eyebrow">DKNOTT Events · Guest photo finder</p>
               <h1 className="mt-3 font-serif text-[38px] leading-[1.12]">
                 {phase === "invalid" ? (
-                  <>
-                    Event <em className="text-wine">not found</em>
-                  </>
+                  loadError ? (
+                    <>Something <em className="text-wine">went wrong</em></>
+                  ) : (
+                    <>Event <em className="text-wine">not found</em></>
+                  )
                 ) : (
                   <>
                     Find your <em className="text-wine">photos</em>
@@ -399,8 +330,10 @@ export default function EventPage() {
                 )}
               </h1>
               <p className="mx-auto mt-3 max-w-[400px] text-[15px] leading-relaxed text-warmgrey">
-                {phase === "invalid"
-                  ? "This invite link looks invalid or expired. Check the event code, or ask your photographer for a fresh QR code."
+                {phase === "invalid" && loadError
+                  ? "Could not reach the photo service. Check your connection and try again."
+                  : phase === "invalid"
+                    ? "This invite link looks invalid or expired. Check the event code, or ask your photographer for a fresh QR code."
                   : "Scan the QR code at the venue, or type the event code from your invite. One selfie then finds only your photos — no app, no signup."}
               </p>
               <form
@@ -428,6 +361,11 @@ export default function EventPage() {
                   Open event <IconArrowRight size={16} />
                 </button>
               </form>
+              {loadError && (
+                <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="btn-secondary mt-4">
+                  <IconRefresh size={16} /> Try again
+                </button>
+              )}
               <p className="mt-6 text-[13px] text-warmgrey">
                 <Link href="/events" className="font-semibold text-wine hover:underline">
                   How guest photo finding works
