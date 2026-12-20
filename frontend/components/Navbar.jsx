@@ -78,11 +78,11 @@ export default function Navbar({ product = "moments" }) {
   return (
     <>
       <nav className="fixed inset-x-0 top-0 z-40 border-b border-hairline bg-[rgba(250,247,242,0.92)] backdrop-blur-md">
-        <div className="mx-auto flex max-w-site flex-wrap items-center gap-x-3 gap-y-2.5 px-4 py-3 sm:px-8 lg:h-[76px] lg:flex-nowrap lg:gap-x-5 lg:py-0">
+        <div className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center gap-x-3 gap-y-2.5 px-4 py-3 sm:px-6 lg:h-[76px] lg:flex-nowrap lg:gap-x-4 lg:px-6 lg:py-0 2xl:gap-x-5 2xl:px-8">
           {/* brand: logo + product name, by DKNOTT Photography */}
           <Link
             href={cfg.home}
-            className="order-1 flex min-w-0 items-center gap-2.5"
+            className="order-1 flex shrink-0 items-center gap-2.5"
             aria-label={`${cfg.brand} by DKNOTT Photography — home`}
           >
             <img
@@ -90,11 +90,11 @@ export default function Navbar({ product = "moments" }) {
               alt=""
               className="h-11 w-auto shrink-0 object-contain lg:h-12"
             />
-            <span className="min-w-0 leading-none">
-              <span className="block truncate font-serif text-[21px] leading-[1.05] text-ink lg:text-[23px]">
+            <span className="shrink-0 leading-none">
+              <span className="block whitespace-nowrap font-serif text-[21px] leading-[1.05] text-ink lg:text-[23px]">
                 {cfg.brand}
               </span>
-              <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-[0.16em] text-warmgrey lg:text-[10px]">
+              <span className="mt-0.5 block whitespace-nowrap text-[9px] font-bold uppercase tracking-[0.16em] text-warmgrey lg:text-[10px]">
                 by DKNOTT Photography
               </span>
             </span>
@@ -104,7 +104,7 @@ export default function Navbar({ product = "moments" }) {
           <div className="order-2 ml-auto flex shrink-0 items-center gap-2 lg:order-5 lg:ml-0 lg:gap-4">
             {user ? (
               <>
-                <span className="hidden max-w-[120px] truncate text-sm text-warmgrey xl:block">
+                <span className="hidden max-w-[120px] truncate text-sm text-warmgrey 2xl:block">
                   {user.name}
                 </span>
                 {isAdmin && (
@@ -112,8 +112,8 @@ export default function Navbar({ product = "moments" }) {
                     href={cfg.studio}
                     className="inline-flex min-h-[44px] items-center whitespace-nowrap text-[15px] font-semibold text-wine transition hover:text-wine-deep"
                   >
-                    <span className="lg:hidden">Studio</span>
-                    <span className="hidden lg:inline">{cfg.studioLabel}</span>
+                    <span className="2xl:hidden">Studio</span>
+                    <span className="hidden 2xl:inline">{cfg.studioLabel}</span>
                   </Link>
                 )}
                 <button
@@ -138,7 +138,7 @@ export default function Navbar({ product = "moments" }) {
               aria-label={menuOpen ? "Close menu" : "Open menu"}
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((v) => !v)}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-hairline bg-white text-ink xl:hidden"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-hairline bg-white text-ink 2xl:hidden"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
                 {menuOpen ? (
@@ -151,10 +151,10 @@ export default function Navbar({ product = "moments" }) {
           </div>
 
           {/* product toggle (second row on mobile, centre on desktop) */}
-          <ProductToggle product={product} className="order-3 lg:order-2 lg:mx-auto" />
+          <ProductToggle product={product} className="order-3 shrink-0 lg:order-2 lg:mx-auto" />
 
           {/* section links, wide screens only */}
-          <div className="order-4 hidden items-center gap-7 whitespace-nowrap text-[15px] font-medium text-ink xl:flex">
+          <div className="order-4 hidden shrink-0 items-center gap-6 whitespace-nowrap text-[15px] font-medium text-ink 2xl:flex">
             {cfg.links.map((l) => (
               <Link key={l.href} href={l.href} className="transition hover:text-wine">
                 {l.label}
@@ -175,7 +175,7 @@ export default function Navbar({ product = "moments" }) {
       {/* Mobile / tablet full-screen ivory menu (header stays on top,
           so the product toggle remains visible and usable). */}
       {menuOpen && (
-        <div className="fixed inset-0 z-30 flex flex-col overflow-y-auto bg-ivory px-6 pb-10 pt-[150px] lg:pt-28 xl:hidden">
+        <div className="fixed inset-0 z-30 flex flex-col overflow-y-auto bg-ivory px-6 pb-10 pt-[150px] lg:pt-28 2xl:hidden">
           <div className="flex flex-col items-center gap-2 text-center">
             {cfg.links.map((l) => (
               <Link
