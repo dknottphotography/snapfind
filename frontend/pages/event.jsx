@@ -579,18 +579,6 @@ export default function EventPage() {
                         >
                           <IconCamera size={18} /> Take selfie &amp; find my photos
                         </button>
-                        <label className="btn-secondary w-full cursor-pointer">
-                          Choose a photo instead
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => {
-                              handleSelfieFile(e.target.files?.[0]);
-                              e.target.value = "";
-                            }}
-                            className="sr-only"
-                          />
-                        </label>
                       </div>
                     )}
 
@@ -776,20 +764,7 @@ export default function EventPage() {
                   >
                     {cameraError}
                   </p>
-                  <label className="btn-primary mt-4 w-full cursor-pointer">
-                    Choose a photo instead
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        closeCamera();
-                        if (f) runSearch(f);
-                        e.target.value = "";
-                      }}
-                      className="sr-only"
-                    />
-                  </label>
+                  <p className="mt-4 text-center text-sm text-warmgrey">For security, only a live camera selfie is accepted. Please allow camera access and try again.</p>
                 </div>
               ) : (
                 <>
