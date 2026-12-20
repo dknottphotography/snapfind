@@ -471,11 +471,11 @@ export default function CoupleGallery() {
         {/* ---- no link yet: split-screen entry ---- */}
         {!slug && !infoLoading && (
           <div className="flex min-h-[100dvh] flex-col bg-ivory text-ink lg:flex-row">
-            <div className="relative flex h-64 shrink-0 flex-col justify-end overflow-hidden lg:h-auto lg:flex-1">
+            <div className="relative flex aspect-[4/3] shrink-0 flex-col justify-end overflow-hidden lg:aspect-auto lg:h-auto lg:flex-1">
               <img
                 src={ENTRY_PHOTO}
                 alt="Couple in traditional wedding attire"
-                className="absolute inset-0 h-full w-full object-cover object-[center_28%]"
+                className="absolute inset-0 h-full w-full object-cover object-[center_10%] lg:object-[center_28%]"
               />
               <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.38)]" />
               <div className="relative px-6 pb-10 sm:px-10 lg:pb-14">
