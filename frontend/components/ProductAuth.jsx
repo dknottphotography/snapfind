@@ -76,9 +76,9 @@ const CONFIG = {
     footer: "Dknott Events by DKNOTT Photography · For photographers & guests",
     panelEyebrow: "Dknott Events · For photographers & guests",
     loginPhoto:
-      "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1790328883/RSR_3555_1.jpg",
+      "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1788940083/DKN_6954.jpg",
     loginPhotoMobile:
-      "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_face,ar_4:3,w_1200,q_auto,f_auto/v1790328883/RSR_3555_1.jpg",
+      "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_face,ar_4:3,w_1200,q_auto,f_auto/v1788940083/DKN_6954.jpg",
     signupPhoto:
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1790154903/1.jpg.jpg",
     signupPhotoMobile:
