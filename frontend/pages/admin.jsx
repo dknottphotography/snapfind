@@ -255,8 +255,8 @@ export default function AdminPage() {
         media_type: "photo",
         folder: "General",
         status: "ready",
-        display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_1:1,w_600,q_auto,f_auto/v1/demo-${i + 1}.jpg`,
-        url: `https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_1:1,w_600,q_auto,f_auto/v1/demo-${i + 1}.jpg`,
+        display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_900,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
+        url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
       }));
       setGalleries([
         { id: "demo-gallery", name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, has_passcode: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", cover_media_id: "demo-media-1" },
@@ -265,6 +265,9 @@ export default function AdminPage() {
       setSelectedGalleryId("demo-gallery");
       setGalleryMedia(demoMedia);
       setAuthChecked(true);
+      if (router.query.wm === "1") {
+        setTimeout(() => { setWmEditingId("demo-media-1"); setWmSize(15); setWmPosition("right"); }, 400);
+      }
       return;
     }
     // Guarded by the Moments session only — an Events login does not
@@ -348,6 +351,13 @@ export default function AdminPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [viewerIndex, visibleGalleryMedia.length]);
+
+  useEffect(() => {
+    if (!wmEditingId) return;
+    const onKey = (e) => { if (e.key === "Escape") { setWmEditingId(null); setWmNote(""); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [wmEditingId]);
 
   // ---- couple's galleries ----
   const loadGalleries = async () => {
@@ -1455,99 +1465,52 @@ export default function AdminPage() {
 
                     {wmEditingId && (() => {
                       const editing = galleryMedia.find((p) => p.id === wmEditingId);
+                      const previewSrc = editing?.url || editing?.display_url || editing?.preview_url;
+                      const closeWm = () => { setWmEditingId(null); setWmNote(""); };
                       return (
-                        <div className="sticky top-24 z-20 mt-4 rounded-[20px] border border-hairline p-5 shadow-float" style={{ backgroundColor: "#FFFFFF" }}>
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <p className="text-sm font-semibold" style={{ color: PAPER }}>
-                              Logo settings{editing ? ` — ${editing.filename}` : ""}
-                            </p>
-                            <p className="text-sm font-bold" style={{ color: TEAL_BRIGHT }}>{wmSize}%</p>
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-3 sm:p-6" onClick={closeWm} role="dialog" aria-modal="true" aria-label="Logo settings">
+                          <div className="relative max-h-[94vh] w-full max-w-4xl overflow-y-auto rounded-[24px] bg-ivory shadow-float" onClick={(e) => e.stopPropagation()}>
+                            <button type="button" onClick={closeWm} aria-label="Close logo settings" className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white text-2xl leading-none text-ink shadow-float">×</button>
+                            <div className="grid md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+                              {/* LEFT: live preview */}
+                              <div className="flex items-center justify-center bg-ink p-4 sm:p-6">
+                                {previewSrc ? (
+                                  <div className="relative inline-block max-w-full">
+                                    <img src={previewSrc} alt={editing?.filename || "Photo preview"} className="block max-h-[62vh] w-auto max-w-full rounded-[12px] object-contain md:max-h-[78vh]" />
+                                    <img src="/dknott-logo.svg" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] transition-all duration-150" style={{ width: `${wmSize}%`, [wmPosition === "right" ? "right" : "left"]: "3%", filter: "invert(1) drop-shadow(0 1px 6px rgba(0,0,0,0.65))" }} />
+                                  </div>
+                                ) : <p className="py-16 text-sm text-ivory">Preview unavailable</p>}
+                              </div>
+                              {/* RIGHT: controls */}
+                              <div className="p-6 sm:p-8">
+                                <p className="eyebrow">Logo settings</p>
+                                <h2 className="mt-2 break-all font-serif text-[26px] leading-tight">{editing?.filename || "Photo"}</h2>
+                                <p className="mt-2 text-sm leading-relaxed text-warmgrey">Drag the slider — the logo on the photo updates live. Standard is 9%.</p>
+                                <div className="mt-6 flex items-end justify-between">
+                                  <span className="text-sm font-semibold">Logo size</span>
+                                  <span className="font-serif text-[44px] leading-none text-wine">{wmSize}%</span>
+                                </div>
+                                <input type="range" min={5} max={25} step={1} value={wmSize} onChange={(e) => setWmSize(Number(e.target.value))} className="mt-3 w-full" style={{ accentColor: TEAL }} aria-label="Logo size percent" />
+                                <div className="relative mt-1 flex justify-between text-xs text-warmgrey"><span>5% — subtle</span><span className="absolute left-[20%] top-4 -translate-x-1/2 whitespace-nowrap font-bold text-wine">▲ 9% standard</span><span>25% — bold</span></div>
+                                <p className="mt-9 text-sm font-semibold">Logo placement</p>
+                                <div className="mt-2 grid grid-cols-2 gap-2">
+                                  {[["left", "Bottom Left"], ["right", "Bottom Right"]].map(([value, label]) => (
+                                    <button key={value} type="button" onClick={() => setWmPosition(value)} className="min-h-[48px] rounded-full px-4 py-2 text-sm font-semibold" style={wmPosition === value ? { backgroundColor: TEAL, color: "#ffffff" } : { backgroundColor: "#F3E4E7", color: PAPER, boxShadow: "inset 0 0 0 1px #E7DFD6" }}>{label}</button>
+                                  ))}
+                                </div>
+                                <div className="mt-8 flex flex-col gap-2.5">
+                                  <button onClick={() => handleApplyWatermark("one")} disabled={wmSaving} className={`${btnTealCls} w-full px-4 py-3`} style={{ backgroundColor: TEAL, color: "#ffffff" }}>{wmSaving ? "Saving…" : "Apply to this photo"}</button>
+                                  <button onClick={() => handleApplyWatermark("all")} disabled={wmSaving} className={`${btnOutlineCls} w-full px-4 py-3`} style={{ color: PAPER }}>Apply to all photos</button>
+                                  <div className="grid grid-cols-2 gap-2.5">
+                                    <button onClick={handleResetWatermark} disabled={wmSaving} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Reset to standard</button>
+                                    <button onClick={closeWm} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Close</button>
+                                  </div>
+                                </div>
+                                {wmNote && <p className="mt-4 text-[13px] font-medium" style={{ color: "#1F9D63" }}>{wmNote}</p>}
+                                <p className="mt-4 text-xs leading-relaxed text-warmgrey">Preview shows the new size and position live. Applying re-renders the delivered photo with this logo.</p>
+                              </div>
+                            </div>
                           </div>
-                          <p className="mt-1 text-xs" style={{ color: MUTED }}>
-                            Standard is 9%. Drag to resize the DKNOTT logo on the delivered photos.
-                          </p>
-                          <input
-                            type="range"
-                            min={5}
-                            max={25}
-                            step={1}
-                            value={wmSize}
-                            onChange={(e) => setWmSize(Number(e.target.value))}
-                            className="mt-3 w-full"
-                            style={{ accentColor: TEAL }}
-                            aria-label="Logo size percent"
-                          />
-                          <div className="mt-1 flex justify-between text-xs" style={{ color: MUTED }}>
-                            <span>5% — subtle</span>
-                            <span>25% — bold</span>
-                          </div>
-                          <p className="mt-4 text-xs font-semibold" style={{ color: PAPER }}>
-                            Logo placement
-                          </p>
-                          <div className="mt-2 flex gap-2">
-                            {[
-                              ["left", "Bottom Left"],
-                              ["right", "Bottom Right"],
-                            ].map(([value, label]) => (
-                              <button
-                                key={value}
-                                type="button"
-                                onClick={() => setWmPosition(value)}
-                                className="min-h-[44px] rounded-full px-5 py-2 text-sm font-semibold"
-                                style={
-                                  wmPosition === value
-                                    ? { backgroundColor: TEAL, color: "#ffffff" }
-                                    : {
-                                        backgroundColor: "#F3E4E7",
-                                        color: PAPER,
-                                        boxShadow:
-                                          "inset 0 0 0 1px #E7DFD6",
-                                      }
-                                }
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                          <div className="mt-4 flex flex-wrap gap-2.5">
-                            <button
-                              onClick={() => handleApplyWatermark("one")}
-                              disabled={wmSaving}
-                              className={`${btnTealCls} px-4 py-2`}
-                              style={{ backgroundColor: TEAL, color: "#ffffff" }}
-                            >
-                              {wmSaving ? "Saving…" : "Apply to this photo"}
-                            </button>
-                            <button
-                              onClick={() => handleApplyWatermark("all")}
-                              disabled={wmSaving}
-                              className={`${btnOutlineCls} px-4 py-2`}
-                              style={{ color: PAPER }}
-                            >
-                              Apply to all photos
-                            </button>
-                            <button
-                              onClick={handleResetWatermark}
-                              disabled={wmSaving}
-                              className={`${btnOutlineCls} px-4 py-2`}
-                              style={{ color: PAPER }}
-                            >
-                              Reset to standard
-                            </button>
-                            <button
-                              onClick={() => {
-                                setWmEditingId(null);
-                                setWmNote("");
-                              }}
-                              className={`${btnOutlineCls} px-4 py-2`}
-                              style={{ color: PAPER }}
-                            >
-                              Close
-                            </button>
-                          </div>
-                          {wmNote && (
-                            <p className="mt-3 text-[13px]" style={{ color: "#1F9D63" }}>{wmNote}</p>
-                          )}
                         </div>
                       );
                     })()}
