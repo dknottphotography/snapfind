@@ -5,7 +5,7 @@ import Navbar from "../components/Navbar";
 const SECTIONS = [
   {
     title: "What Moments is",
-    body: "Moments is a private photo and video gallery service by DKNOTT Photography. A photographer creates a gallery for a couple, uploads their photos and videos, protects the gallery with a 4-digit PIN, and shares a private link or QR code with the couple.",
+    body: "Moments is a private photo and video gallery service by Dknott Photography. A photographer creates a gallery for a couple, uploads their photos and videos, protects the gallery with a 4-digit PIN, and shares a private link or QR code with the couple.",
   },
   {
     title: "PIN-private galleries",
@@ -13,7 +13,7 @@ const SECTIONS = [
   },
   {
     title: "Your photos stay yours",
-    body: "Photos and videos in a gallery belong to the photographer and the couple. DKNOTT Photography does not sell gallery photos, use them for advertising, or share them with third parties. Photos are delivered with the studio's logo watermark as set by the photographer.",
+    body: "Photos and videos in a gallery belong to the photographer and the couple. Dknott Photography does not sell gallery photos, use them for advertising, or share them with third parties. Photos are delivered with the studio's logo watermark as set by the photographer.",
   },
   {
     title: "Dknott Events and guest selfies",
@@ -37,7 +37,7 @@ const SECTIONS = [
   },
   {
     title: "Contact",
-    body: "Questions about privacy or your gallery: contact DKNOTT Photography on Instagram (@dknottphotography) or YouTube (@dknottphotography), or ask the photographer who shared your gallery.",
+    body: "Questions about privacy or your gallery: contact Dknott Photography on Instagram (@dknottphotography) or YouTube (@dknottphotography), or ask the photographer who shared your gallery.",
   },
 ];
 
@@ -48,7 +48,7 @@ export default function PrivacyPage() {
         <title>Privacy Policy — Moments</title>
         <meta
           name="description"
-          content="How Moments by DKNOTT Photography handles PIN-private galleries, photos, WhatsApp sharing and downloads."
+          content="How Moments by Dknott Photography handles PIN-private galleries, photos, WhatsApp sharing and downloads."
         />
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
@@ -59,7 +59,7 @@ export default function PrivacyPage() {
             Privacy <em className="text-wine">Policy</em>
           </h1>
           <p className="mt-4 text-[16px] leading-relaxed text-warmgrey">
-            Moments private galleries and Dknott Events, by DKNOTT Photography.
+            Moments private galleries and Dknott Events, by Dknott Photography.
             Last updated 20 December 2026.
           </p>
           <div className="mt-12 space-y-10">

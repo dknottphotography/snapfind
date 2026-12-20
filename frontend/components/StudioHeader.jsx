@@ -2,7 +2,7 @@ import Link from "next/link";
 
 // Clean studio header for logged-in admin pages (/admin,
 // /events-admin). No public navbar links, no product toggle —
-// just DKNOTT logo, studio name and this product's own Logout.
+// just Dknott logo, studio name and this product's own Logout.
 export default function StudioHeader({ studioName, homeHref, onLogout }) {
   return (
     <header className="fixed inset-x-0 top-0 z-40 border-b border-hairline bg-[rgba(250,247,242,0.94)] backdrop-blur-md">
@@ -12,7 +12,7 @@ export default function StudioHeader({ studioName, homeHref, onLogout }) {
           <span className="min-w-0 leading-none">
             <span className="block truncate font-serif text-[20px] leading-[1.05] text-ink">{studioName}</span>
             <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-[0.16em] text-warmgrey">
-              by DKNOTT Photography
+              by Dknott Photography
             </span>
           </span>
         </Link>

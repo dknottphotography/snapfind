@@ -6,9 +6,9 @@ import ProductToggle from "./ProductToggle";
 
 // Fixed translucent ivory nav with a hairline bottom border; page
 // content scrolls beneath it. One header, two separate products:
-//   product="moments" -> Moments by DKNOTT Photography, CTA
+//   product="moments" -> Moments by Dknott Photography, CTA
 //     "Open my gallery", photographer login at /login, studio /admin.
-//   product="events"  -> Dknott Events by DKNOTT Photography, CTA
+//   product="events"  -> Dknott Events by Dknott Photography, CTA
 //     "Find my photos", photographer login at /events-login,
 //     studio /events-admin.
 // The Moments|Events pill toggle switches products on the same
@@ -79,11 +79,11 @@ export default function Navbar({ product = "moments" }) {
     <>
       <nav className="fixed inset-x-0 top-0 z-40 border-b border-hairline bg-[rgba(250,247,242,0.92)] backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center gap-x-3 gap-y-2.5 px-4 py-3 sm:px-6 lg:h-[76px] lg:flex-nowrap lg:gap-x-4 lg:px-6 lg:py-0 2xl:gap-x-5 2xl:px-8">
-          {/* brand: logo + product name, by DKNOTT Photography */}
+          {/* brand: logo + product name, by Dknott Photography */}
           <Link
             href={cfg.home}
             className="order-1 flex shrink-0 items-center gap-2.5"
-            aria-label={`${cfg.brand} by DKNOTT Photography — home`}
+            aria-label={`${cfg.brand} by Dknott Photography — home`}
           >
             <img
               src="/dknott-logo.svg"
@@ -95,7 +95,7 @@ export default function Navbar({ product = "moments" }) {
                 {cfg.brand}
               </span>
               <span className="mt-0.5 block whitespace-nowrap text-[9px] font-bold uppercase tracking-[0.16em] text-warmgrey lg:text-[10px]">
-                by DKNOTT Photography
+                by Dknott Photography
               </span>
             </span>
           </Link>

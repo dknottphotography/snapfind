@@ -33,7 +33,7 @@ const CONFIG = {
     loginCopy: "Log in to your Moments photographer studio.",
     signupCopy:
       "One Moments account for your studio — create private galleries for every couple you shoot.",
-    footer: "Moments by DKNOTT Photography · For photographers & couples",
+    footer: "Moments by Dknott Photography · For photographers & couples",
     panelEyebrow: "Moments · For photographers & couples",
     loginPhoto:
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1789970665/img1.jpg",
@@ -73,7 +73,7 @@ const CONFIG = {
     loginCopy: "Log in to your Dknott Events photographer studio.",
     signupCopy:
       "One Dknott Events account for your studio — create events and let every guest find only their photos.",
-    footer: "Dknott Events by DKNOTT Photography · For photographers & guests",
+    footer: "Dknott Events by Dknott Photography · For photographers & guests",
     panelEyebrow: "Dknott Events · For photographers & guests",
     loginPhoto:
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1788940083/DKN_6954.jpg",
@@ -83,7 +83,7 @@ const CONFIG = {
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1790154903/1.jpg.jpg",
     signupPhotoMobile:
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_face,ar_4:3,w_1200,q_auto,f_auto/v1790154903/1.jpg.jpg",
-    photoAlt: "Wedding celebration photograph by DKNOTT Photography",
+    photoAlt: "Wedding celebration photograph by Dknott Photography",
     loginHero: [
       "Every guest finds their photos.",
       "One selfie is the key — never stored.",
@@ -157,7 +157,7 @@ function AuthShell({ product, cfg, mode, children }) {
             <Link
               href={cfg.home}
               className="flex min-w-0 items-center gap-2.5"
-              aria-label={`${cfg.brand} by DKNOTT Photography — home`}
+              aria-label={`${cfg.brand} by Dknott Photography — home`}
             >
               <img
                 src="/dknott-logo.svg"
@@ -169,7 +169,7 @@ function AuthShell({ product, cfg, mode, children }) {
                   {cfg.brand}
                 </span>
                 <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-[0.16em] text-warmgrey">
-                  by DKNOTT Photography
+                  by Dknott Photography
                 </span>
               </span>
             </Link>

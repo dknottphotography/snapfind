@@ -10,12 +10,12 @@ import {
   IconQr,
 } from "../components/icons";
 
-// Dknott Events landing — guest photo finder by DKNOTT Photography,
+// Dknott Events landing — guest photo finder by Dknott Photography,
 // a separate product from Moments couple galleries, in the
 // same wine / ivory editorial system as Moments. Adapted from the
-// Events design prototype: DKNOTT logo only, no other branding, no
+// Events design prototype: Dknott logo only, no other branding, no
 // pricing / testimonials / invented metrics.
-// Real DKNOTT Photography photos (dknottphotography.in Cloudinary).
+// Real Dknott Photography photos (dknottphotography.in Cloudinary).
 // One photo per couple on this page, mockup grids included.
 // ar matches the slot's CSS aspect ratio (cards 4:3, wide slots 3:2,
 // grid thumbs 1:1 — no panoramic strips); g_auto keeps faces in frame.
@@ -62,7 +62,7 @@ const SOLUTIONS = [
   },
   {
     img: PHOTOS.solStudio,
-    alt: "Couple in a dramatic gown portrait by DKNOTT Photography",
+    alt: "Couple in a dramatic gown portrait by Dknott Photography",
     title: "Photographer studio",
     copy: "Create an event, upload the photos, and share one QR code at the venue.",
     href: "/events-login",
@@ -186,10 +186,10 @@ export default function EventsPage() {
   return (
     <>
       <Head>
-        <title>Dknott Events by DKNOTT Photography — Every guest finds their photos</title>
+        <title>Dknott Events by Dknott Photography — Every guest finds their photos</title>
         <meta
           name="description"
-          content="Dknott Events by DKNOTT Photography. Guests scan a QR code, check in with one selfie, and get only the photos they appear in — no app, no signup. The selfie is never stored."
+          content="Dknott Events by Dknott Photography. Guests scan a QR code, check in with one selfie, and get only the photos they appear in — no app, no signup. The selfie is never stored."
         />
       </Head>
 
@@ -202,7 +202,7 @@ export default function EventsPage() {
           <div aria-hidden="true" className="glow-lavender -right-40 top-24 h-[420px] w-[420px]" />
           <div className="relative mx-auto max-w-[760px] text-center">
             <p className="mx-auto w-fit rounded-full border border-hairline bg-white px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-wine">
-              Dknott Events by DKNOTT Photography · Guest photo finder
+              Dknott Events by Dknott Photography · Guest photo finder
             </p>
             <h1 className="mt-7 font-serif text-[46px] leading-[1.06] sm:text-[72px]">
               Every guest finds <em className="text-wine">their</em> photos.
@@ -249,7 +249,7 @@ export default function EventsPage() {
               <div className="p-5 sm:p-7">
                 <p className="eyebrow eyebrow-grey">Photographer studio</p>
                 <p className="mt-2 font-serif text-[34px] leading-tight">
-                  Good evening, <em className="text-wine">DKNOTT.</em>
+                  Good evening, <em className="text-wine">Dknott.</em>
                 </p>
                 <img
                   src={PHOTOS.heroCeremony}
@@ -446,7 +446,7 @@ export default function EventsPage() {
                 <div className="card w-full max-w-[340px] p-7 text-center shadow-soft">
                   <img
                     src="/dknott-logo.svg"
-                    alt="DKNOTT Photography"
+                    alt="Dknott Photography"
                     className="mx-auto h-12 w-auto object-contain"
                   />
                   <p className="mt-3 font-serif text-[28px] leading-tight">
@@ -460,7 +460,7 @@ export default function EventsPage() {
                   />
                   <p className="mt-4 font-serif text-[20px]">Ananya &amp; Rohan — Reception</p>
                   <p className="mt-1 text-[12px] font-semibold uppercase tracking-[0.16em] text-warmgrey">
-                    by DKNOTT Photography
+                    by Dknott Photography
                   </p>
                 </div>
               </div>
@@ -556,7 +556,7 @@ export default function EventsPage() {
               <div className="flex justify-center">
                 <div className="w-[280px] rounded-[36px] border-[6px] border-ink bg-[#E9E2D8] p-3 shadow-soft">
                   <div aria-hidden="true" className="mx-auto mb-3 h-1.5 w-14 rounded-full bg-[rgba(23,18,20,0.18)]" />
-                  <p className="px-1 text-[12px] font-bold text-ink">DKNOTT Photography</p>
+                  <p className="px-1 text-[12px] font-bold text-ink">Dknott Photography</p>
                   <div className="mt-3 rounded-[14px] rounded-tl-[4px] bg-white p-3 shadow-sm">
                     <img
                       src={PHOTOS.whatsappCouple}
@@ -810,11 +810,11 @@ export default function EventsPage() {
               <div>
                 <img
                   src="/dknott-logo.svg"
-                  alt="DKNOTT Photography"
+                  alt="Dknott Photography"
                   className="h-16 w-auto object-contain"
                 />
                 <p className="mt-4 max-w-[300px] text-[14px] leading-relaxed text-warmgrey">
-                  Dknott Events by DKNOTT Photography: every guest finds
+                  Dknott Events by Dknott Photography: every guest finds
                   only their photos. Your selfie is never stored.
                 </p>
               </div>
@@ -884,7 +884,7 @@ export default function EventsPage() {
               ))}
             </div>
             <div className="mt-14 flex flex-col items-center justify-between gap-3 border-t border-hairline pt-7 text-[13px] text-warmgrey sm:flex-row">
-              <p>© {new Date().getFullYear()} DKNOTT Photography · Dknott Events</p>
+              <p>© {new Date().getFullYear()} Dknott Photography · Dknott Events</p>
               <p>Only your photos. Your selfie is never stored.</p>
             </div>
           </div>

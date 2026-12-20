@@ -5,7 +5,7 @@ import Navbar from "../components/Navbar";
 const SECTIONS = [
   {
     title: "The service",
-    body: "Moments, by DKNOTT Photography, lets a photographer create a private gallery for a couple, organise photos and videos into ceremony folders, protect the gallery with a 4-digit PIN, and share it by private link, QR code or WhatsApp. The couple opens the gallery with the PIN — no account or app is needed.",
+    body: "Moments, by Dknott Photography, lets a photographer create a private gallery for a couple, organise photos and videos into ceremony folders, protect the gallery with a 4-digit PIN, and share it by private link, QR code or WhatsApp. The couple opens the gallery with the PIN — no account or app is needed.",
   },
   {
     title: "Dknott Events",
@@ -29,7 +29,7 @@ const SECTIONS = [
   },
   {
     title: "Ownership",
-    body: "Photographs and videos remain the property of the photographer and the couple, as agreed between them. Moments and DKNOTT Photography claim no ownership of gallery content.",
+    body: "Photographs and videos remain the property of the photographer and the couple, as agreed between them. Moments and Dknott Photography claim no ownership of gallery content.",
   },
   {
     title: "Changes",
@@ -37,7 +37,7 @@ const SECTIONS = [
   },
   {
     title: "Contact",
-    body: "Questions about these terms or your gallery: contact DKNOTT Photography on Instagram (@dknottphotography) or YouTube (@dknottphotography), or ask the photographer who shared your gallery.",
+    body: "Questions about these terms or your gallery: contact Dknott Photography on Instagram (@dknottphotography) or YouTube (@dknottphotography), or ask the photographer who shared your gallery.",
   },
 ];
 
@@ -48,7 +48,7 @@ export default function TermsPage() {
         <title>Terms of Service — Moments</title>
         <meta
           name="description"
-          content="Terms for Moments private galleries by DKNOTT Photography: PIN sharing, downloads, gallery availability and acceptable use."
+          content="Terms for Moments private galleries by Dknott Photography: PIN sharing, downloads, gallery availability and acceptable use."
         />
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
@@ -59,7 +59,7 @@ export default function TermsPage() {
             Terms of <em className="text-wine">Service</em>
           </h1>
           <p className="mt-4 text-[16px] leading-relaxed text-warmgrey">
-            Moments private galleries, by DKNOTT Photography. Last updated
+            Moments private galleries, by Dknott Photography. Last updated
             19 December 2026.
           </p>
           <div className="mt-12 space-y-10">

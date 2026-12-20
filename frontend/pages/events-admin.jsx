@@ -24,7 +24,7 @@ export default function EventsAdminPage() {
     if (!router.isReady) return;
     if (router.query.demo === "1") {
       setDemoAdmin(true);
-      setMe({ name: "DKNOTT", email: "demo preview", role: "admin", product: "events" });
+      setMe({ name: "Dknott", email: "demo preview", role: "admin", product: "events" });
       setAuthChecked(true);
       return;
     }
@@ -120,7 +120,7 @@ export default function EventsAdminPage() {
                   return (
                     <>
                       {greet},{" "}
-                      <em className="text-wine">{me?.name?.split(" ")[0] || "DKNOTT"}.</em>
+                      <em className="text-wine">{me?.name?.split(" ")[0] || "Dknott"}.</em>
                     </>
                   );
                 })()}

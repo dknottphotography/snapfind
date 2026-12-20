@@ -37,7 +37,7 @@ const GREEN = "#1F9D63";
 const PAPER = "#171214";
 const MUTED = "#6F6A64";
 
-// DKNOTT social links shared in the WhatsApp gallery message.
+// Dknott social links shared in the WhatsApp gallery message.
 const INSTAGRAM_URL =
   "https://www.instagram.com/dknottphotography?knvt=MTkyaGh2aXlic3hu";
 const YOUTUBE_URL = "https://m.youtube.com/@dknottphotography";
@@ -225,7 +225,7 @@ export default function AdminPage() {
   const [renameInput, setRenameInput] = useState("");
   const [renameSaving, setRenameSaving] = useState(false);
   const [renameNote, setRenameNote] = useState("");
-  // Logo size: resize the DKNOTT watermark on one photo or a whole
+  // Logo size: resize the Dknott watermark on one photo or a whole
   // gallery (slider = logo width as % of the photo width, 5-25;
   // standard is 9%). Videos carry no watermark.
   const [wmEditingId, setWmEditingId] = useState(null);
@@ -263,7 +263,7 @@ export default function AdminPage() {
     if (router.query.demo === "1") {
       setDemoAdmin(true);
       setError("");
-      setMe({ name: "DKNOTT", email: "demo preview", role: "admin", product: "moments" });
+      setMe({ name: "Dknott", email: "demo preview", role: "admin", product: "moments" });
       const demoMedia = Array.from({ length: 16 }, (_, i) => ({
         id: `demo-media-${i + 1}`,
         filename: `demo-photo-${i + 1}.jpg`,
@@ -545,7 +545,7 @@ export default function AdminPage() {
   };
 
   // WhatsApp share message: gallery link + the PIN remembered for this
-  // gallery on this browser (if any) + DKNOTT's Instagram and YouTube.
+  // gallery on this browser (if any) + Dknott's Instagram and YouTube.
   const whatsappShareText = (gallery) => {
     const lines = [
       `Hi! Your private photo gallery is ready: ${gallery.gallery_url}`,
@@ -855,7 +855,7 @@ export default function AdminPage() {
   return (
     <>
       <Head>
-        <title>Moments Studio — Moments by DKNOTT Photography</title>
+        <title>Moments Studio — Moments by Dknott Photography</title>
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
         <StudioHeader studioName="Moments Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
@@ -972,7 +972,7 @@ export default function AdminPage() {
                     return (
                       <>
                         {greet},{" "}
-                        <em className="text-wine">{me?.name?.split(" ")[0] || "DKNOTT"}.</em>
+                        <em className="text-wine">{me?.name?.split(" ")[0] || "Dknott"}.</em>
                       </>
                     );
                   })()}
@@ -1708,7 +1708,7 @@ export default function AdminPage() {
                                     <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-base" style={{ backgroundColor: "rgba(82,19,36,0.08)", color: TEAL }}>⤢</span>
                                     <span>
                                       <span className="block text-sm font-bold" style={{ color: PAPER }}>Logo size &amp; position</span>
-                                      <span className="block text-xs" style={{ color: MUTED }}>DKNOTT watermark on this photo</span>
+                                      <span className="block text-xs" style={{ color: MUTED }}>Dknott watermark on this photo</span>
                                     </span>
                                   </button>
                                 )}

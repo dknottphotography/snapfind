@@ -7,7 +7,7 @@
 // badge whenever this data is on screen; nothing here is presented as
 // a real event, real guest or real statistic.
 //
-// Photos are real DKNOTT Photography photos (dknottphotography.in
+// Photos are real Dknott Photography photos (dknottphotography.in
 // Cloudinary, cloud ddcwf9ji), one photo per couple, with the
 // Cloudinary ar_ crop matching each slot's CSS aspect ratio.
 
@@ -40,11 +40,11 @@ export const DEMO_EVENT = {
 // Sample "photos of you" for the demo search result. Grid slots are
 // square (ar_1:1); the fullscreen viewer uses the ar_3:2 full_url.
 const DEMO_MATCH_PATHS = [
-  ["v1788939964/DKN_2865.jpg", "Wedding celebration photograph by DKNOTT Photography"],
-  ["v1790350983/_ANV9169_1.jpg", "Couple portrait by DKNOTT Photography"],
-  ["v1788940203/RAM00727.jpg", "Event photograph by DKNOTT Photography"],
-  ["v1790147838/DKN_13.jpg_1.jpg", "Couple photograph by DKNOTT Photography"],
-  ["v1788939945/DSC_5153.jpg", "Celebration photograph by DKNOTT Photography"],
+  ["v1788939964/DKN_2865.jpg", "Wedding celebration photograph by Dknott Photography"],
+  ["v1790350983/_ANV9169_1.jpg", "Couple portrait by Dknott Photography"],
+  ["v1788940203/RAM00727.jpg", "Event photograph by Dknott Photography"],
+  ["v1790147838/DKN_13.jpg_1.jpg", "Couple photograph by Dknott Photography"],
+  ["v1788939945/DSC_5153.jpg", "Celebration photograph by Dknott Photography"],
   ["v1788939889/DKN_6119.jpg", "Couple in red traditional wedding attire"],
   ["v1788939947/DSC_5088.jpg", "Couple on a marigold-decorated swing"],
   ["v1788940205/RAM00733.jpg", "Wedding ceremony celebration"],

@@ -401,7 +401,7 @@ export default function AdminEvents({ demoMode = false }) {
     <div className="mt-8">
       <div className="flex flex-wrap items-center gap-3">
         <h2 style={serif} className="text-[32px] font-normal leading-tight">
-          DKNOTT <em className="text-wine">Events</em>
+          Dknott <em className="text-wine">Events</em>
         </h2>
         {demo && (
           <span className="rounded-full bg-peach px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-wine">
@@ -718,7 +718,7 @@ export default function AdminEvents({ demoMode = false }) {
                   <div className="border-t border-hairline bg-ivory p-6 text-center sm:border-l sm:border-t-0">
                     <img
                       src="/dknott-logo.svg"
-                      alt="DKNOTT Photography"
+                      alt="Dknott Photography"
                       className="mx-auto h-11 w-auto object-contain"
                     />
                     <p className="mt-2.5 font-serif text-[20px] leading-tight">

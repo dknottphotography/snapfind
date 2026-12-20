@@ -482,7 +482,7 @@ export default function CoupleGallery() {
               <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.38)]" />
               <div className="relative px-6 pb-10 sm:px-10 lg:pb-14">
                 <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[rgba(250,247,242,0.85)]">
-                  DKNOTT Photography
+                  Dknott Photography
                 </p>
                 <h2 style={serif} className="mt-3 max-w-md text-[34px] leading-[1.15] text-ivory lg:text-[42px]">
                   {HERO_LINES[heroLine]}
@@ -603,7 +603,7 @@ export default function CoupleGallery() {
                 {eventInfo.name}
               </h1>
               <p className="mt-3 text-[13px] font-semibold uppercase tracking-[0.18em] text-[rgba(250,247,242,0.85)]">
-                by DKNOTT Photography
+                by Dknott Photography
               </p>
               <button
                 onClick={() => setView("pin")}
@@ -677,7 +677,7 @@ export default function CoupleGallery() {
                   {eventInfo.name}
                 </h1>
                 <p className="mt-2 text-sm text-warmgrey">
-                  by DKNOTT Photography · Private gallery
+                  by Dknott Photography · Private gallery
                 </p>
 
                 <p className="mt-9 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey">
@@ -731,7 +731,7 @@ export default function CoupleGallery() {
           <div className="mx-auto flex min-h-[100dvh] w-full max-w-[1100px] flex-col px-5 pb-16 sm:px-8">
             <header className="flex items-center justify-between gap-4 py-6">
               <p style={serif} className="truncate text-[22px]" >
-                <span style={{ color: theme.accent }}>DKNOTT Photography</span>
+                <span style={{ color: theme.accent }}>Dknott Photography</span>
               </p>
               <div className="flex shrink-0 items-center gap-3">
                 <p
@@ -771,7 +771,7 @@ export default function CoupleGallery() {
               className="mt-8 text-center text-[11px] font-bold uppercase tracking-[0.22em]"
               style={{ color: theme.muted }}
             >
-              Gallery by DKNOTT Photography
+              Gallery by Dknott Photography
             </p>
             <h1
               style={serif}
@@ -898,7 +898,7 @@ export default function CoupleGallery() {
               style={{ borderColor: theme.line }}
             >
               <p style={serif} className="text-[22px]">
-                <span style={{ color: theme.accent }}>DKNOTT Photography</span>
+                <span style={{ color: theme.accent }}>Dknott Photography</span>
               </p>
               <p className="mt-3 flex flex-wrap items-center justify-center gap-x-6 gap-y-1 text-sm font-semibold">
                 <a
