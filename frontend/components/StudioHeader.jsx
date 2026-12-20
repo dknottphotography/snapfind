@@ -6,7 +6,7 @@ import Link from "next/link";
 export default function StudioHeader({ studioName, homeHref, onLogout }) {
   return (
     <header className="fixed inset-x-0 top-0 z-40 border-b border-hairline bg-[rgba(250,247,242,0.94)] backdrop-blur-md">
-      <div className="mx-auto flex h-[68px] max-w-site items-center gap-3 px-4 sm:px-8">
+      <div className="mx-auto flex h-[68px] w-full max-w-[1600px] items-center gap-3 px-4 sm:px-8">
         <Link href={homeHref} className="flex min-w-0 items-center gap-2.5" aria-label={`${studioName} — home`}>
           <img src="/dknott-logo.svg" alt="" className="h-10 w-auto shrink-0 object-contain" />
           <span className="min-w-0 leading-none">

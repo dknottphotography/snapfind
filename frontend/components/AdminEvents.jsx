@@ -450,9 +450,9 @@ export default function AdminEvents({ demoMode = false }) {
         </div>
       )}
 
-      <div className="mt-8 grid items-start gap-8 xl:grid-cols-[300px_minmax(0,1fr)]">
+      <div className="mt-8 grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
         {/* ------- left: create + list ------- */}
-        <div>
+        <div className="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
           <form
             id="new-event-form"
             onSubmit={handleCreate}
@@ -817,7 +817,7 @@ export default function AdminEvents({ demoMode = false }) {
                   </p>
                 )}
                 {media.length > 0 && (
-                  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
                     {media.map((item) => (
                       <figure key={item.id} className="overflow-hidden rounded-[14px] border border-hairline bg-white">
                         <div className="relative aspect-square w-full bg-blush">
