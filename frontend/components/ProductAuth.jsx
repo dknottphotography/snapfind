@@ -28,8 +28,8 @@ const CONFIG = {
     guestHome: "/couple-gallery",
     otherLogin: "/events-login",
     otherBrand: "Dknott Events",
-    loginTitle: "Dknottai — Log in to Moments",
-    signupTitle: "Dknottai — Sign up for Moments",
+    loginTitle: "Dknottai",
+    signupTitle: "Dknottai",
     loginCopy: "Log in to your Moments photographer studio.",
     signupCopy:
       "One Moments account for your studio — create private galleries for every couple you shoot.",
@@ -68,8 +68,8 @@ const CONFIG = {
     guestHome: "/event",
     otherLogin: "/login",
     otherBrand: "Moments",
-    loginTitle: "Dknottai — Log in to Dknott Events",
-    signupTitle: "Dknottai — Sign up for Dknott Events",
+    loginTitle: "Dknottai",
+    signupTitle: "Dknottai",
     loginCopy: "Log in to your Dknott Events photographer studio.",
     signupCopy:
       "One Dknott Events account for your studio — create events and let every guest find only their photos.",

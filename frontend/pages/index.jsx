@@ -526,7 +526,7 @@ export default function Home() {
   return (
     <>
       <Head>
-        <title>Dknottai — Moments, private galleries for couples</title>
+        <title>Dknottai</title>
         <meta
           name="description"
           content="Moments by Dknott Photography: private PIN-protected photo galleries for couples. No app, no account for the couple — open the link, enter the PIN, download your photos."

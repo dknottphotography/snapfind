@@ -435,9 +435,7 @@ export default function CoupleGallery() {
   return (
     <>
       <Head>
-        <title>
-          {eventInfo ? `Dknottai — ${eventInfo.name}, Private Gallery` : "Dknottai — Private Gallery"}
-        </title>
+        <title>Dknottai</title>
         <meta name="robots" content="noindex, nofollow" />
         <meta name="theme-color" content={theme.ground} />
         <link rel="icon" type="image/svg+xml" href="/gallery-favicon.svg?v=2" />

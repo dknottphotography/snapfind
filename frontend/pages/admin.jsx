@@ -855,7 +855,7 @@ export default function AdminPage() {
   return (
     <>
       <Head>
-        <title>Dknottai — Moments Studio</title>
+        <title>Dknottai</title>
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
         <StudioHeader studioName="Moments Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
