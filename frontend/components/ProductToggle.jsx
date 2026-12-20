@@ -3,13 +3,19 @@ import Link from "next/link";
 // Moments | Events switcher, modelled on the AI Studio pill toggle:
 // a bordered pill container with the active product filled in wine.
 // Moments (couple galleries) lives at /, Dknott Events at /events —
-// same domain, separate products, separate logins.
+// same domain, separate products, separate logins. On auth pages the
+// caller passes login/signup hrefs so shifting product there goes
+// straight to the other product's login/signup, not its home page.
 const PRODUCTS = [
   { key: "moments", label: "Moments", href: "/" },
   { key: "events", label: "Events", href: "/events" },
 ];
 
-export default function ProductToggle({ product = "moments", className = "" }) {
+export default function ProductToggle({
+  product = "moments",
+  className = "",
+  hrefs = {},
+}) {
   const active = product === "events" ? "events" : "moments";
   return (
     <div
@@ -22,7 +28,7 @@ export default function ProductToggle({ product = "moments", className = "" }) {
         return (
           <Link
             key={p.key}
-            href={p.href}
+            href={hrefs[p.key] || p.href}
             aria-current={isActive ? "page" : undefined}
             className={`inline-flex min-h-[40px] items-center justify-center rounded-full px-4 text-sm font-semibold transition sm:px-5 ${
               isActive
