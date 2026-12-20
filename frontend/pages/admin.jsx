@@ -1473,10 +1473,10 @@ export default function AdminPage() {
                             <button type="button" onClick={closeWm} aria-label="Close logo settings" className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white text-2xl leading-none text-ink shadow-float">×</button>
                             <div className="grid md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
                               {/* LEFT: live preview */}
-                              <div className="flex items-center justify-center bg-ink p-4 sm:p-6">
+                              <div className="flex items-center justify-center bg-[#FAF7F2]">
                                 {previewSrc ? (
                                   <div className="relative inline-block max-w-full">
-                                    <img src={previewSrc} alt={editing?.filename || "Photo preview"} className="block max-h-[62vh] w-auto max-w-full rounded-[12px] object-contain md:max-h-[78vh]" />
+                                    <img src={previewSrc} alt={editing?.filename || "Photo preview"} className="block max-h-[62vh] w-full object-contain md:max-h-[88vh]" />
                                     <img src="/dknott-logo.svg" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] transition-all duration-150" style={{ width: `${wmSize}%`, [wmPosition === "right" ? "right" : "left"]: "3%", filter: "invert(1) drop-shadow(0 1px 6px rgba(0,0,0,0.65))" }} />
                                   </div>
                                 ) : <p className="py-16 text-sm text-ivory">Preview unavailable</p>}
