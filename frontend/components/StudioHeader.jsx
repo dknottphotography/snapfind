@@ -1,0 +1,29 @@
+import Link from "next/link";
+
+// Clean studio header for logged-in admin pages (/admin,
+// /events-admin). No public navbar links, no product toggle —
+// just DKNOTT logo, studio name and this product's own Logout.
+export default function StudioHeader({ studioName, homeHref, onLogout }) {
+  return (
+    <header className="fixed inset-x-0 top-0 z-40 border-b border-hairline bg-[rgba(250,247,242,0.94)] backdrop-blur-md">
+      <div className="mx-auto flex h-[68px] max-w-site items-center gap-3 px-4 sm:px-8">
+        <Link href={homeHref} className="flex min-w-0 items-center gap-2.5" aria-label={`${studioName} — home`}>
+          <img src="/dknott-logo.svg" alt="" className="h-10 w-auto shrink-0 object-contain" />
+          <span className="min-w-0 leading-none">
+            <span className="block truncate font-serif text-[20px] leading-[1.05] text-ink">{studioName}</span>
+            <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-[0.16em] text-warmgrey">
+              by DKNOTT Photography
+            </span>
+          </span>
+        </Link>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="ml-auto inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-hairline bg-white px-4 py-2 text-sm font-semibold text-ink transition hover:border-[#CFC2B2]"
+        >
+          Logout
+        </button>
+      </div>
+    </header>
+  );
+}

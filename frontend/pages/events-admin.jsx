@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import Navbar from "../components/Navbar";
+import StudioHeader from "../components/StudioHeader";
 import AdminEvents from "../components/AdminEvents";
 import { getToken, clearAuth, fetchMe } from "../lib/api";
 
@@ -72,8 +72,8 @@ export default function EventsAdminPage() {
   if (notAdmin) {
     return (
       <div className="min-h-screen bg-ivory text-ink">
-        <Navbar product="events" />
-        <div className="mx-auto max-w-xl px-5 pb-24 pt-44 text-center sm:px-8 lg:pt-40">
+        <StudioHeader studioName="DKNOTT Events Studio" homeHref="/events" onLogout={handleLogout} />
+        <div className="mx-auto max-w-xl px-5 pb-24 pt-32 text-center sm:px-8">
           <h1 style={serif} className="text-4xl font-normal">
             Admins only
           </h1>
@@ -100,9 +100,9 @@ export default function EventsAdminPage() {
         <title>Events Studio — DKNOTT Events</title>
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
-        <Navbar product="events" />
+        <StudioHeader studioName="DKNOTT Events Studio" homeHref="/events" onLogout={handleLogout} />
 
-        <main className="mx-auto max-w-site px-5 pb-16 pt-[212px] sm:px-8 lg:pt-28">
+        <main className="mx-auto max-w-site px-5 pb-16 pt-24 sm:px-8">
           {/* ------- Events studio header (own logout) ------- */}
           <div className="flex flex-wrap items-end justify-between gap-5">
             <div className="min-w-0">
@@ -151,9 +151,6 @@ export default function EventsAdminPage() {
                 className="btn-primary"
               >
                 + New event
-              </button>
-              <button type="button" onClick={handleLogout} className="btn-secondary">
-                Logout
               </button>
             </div>
           </div>

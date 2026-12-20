@@ -106,3 +106,25 @@ export function isApiUnreachable(err) {
   if (!API_URL && err.status === 404) return true;
   return false;
 }
+
+// Demo uploaded-photos grid for the Events studio (?demo=1).
+export const DEMO_ADMIN_MEDIA = {
+  demo: DEMO_MATCHES.map((m, i) => ({
+    id: `demo-media-${i + 1}`,
+    url: m.url,
+    full_url: m.full_url,
+    filename: m.filename,
+    status: "ready",
+    index_status: i === 7 ? "no_faces" : "indexed",
+    face_count: [2, 2, 5, 2, 3, 2, 2, 0][i],
+  })),
+  "demo-sangeet": DEMO_MATCHES.slice(0, 4).map((m, i) => ({
+    id: `demo-sangeet-media-${i + 1}`,
+    url: m.url,
+    full_url: m.full_url,
+    filename: `sangeet-${i + 1}.jpg`,
+    status: "ready",
+    index_status: "indexed",
+    face_count: 3,
+  })),
+};
