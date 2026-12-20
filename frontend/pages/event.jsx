@@ -261,9 +261,7 @@ export default function EventPage() {
   return (
     <>
       <Head>
-        <title>
-          {event ? `Dknottai — ${event.name}, Find my photos` : "Dknottai — Find my photos"}
-        </title>
+        <title>Dknottai</title>
         <meta
           name="description"
           content="Find only your event photos with one selfie. No app, no signup — your selfie is never stored."
