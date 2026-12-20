@@ -194,6 +194,15 @@ function AuthShell({ product, cfg, mode, children }) {
             <Link href="/terms" className="underline-offset-2 hover:underline">
               Terms
             </Link>
+            {" · "}
+            <a
+              href="https://www.dknottphotography.in"
+              target="_blank"
+              rel="noreferrer"
+              className="underline-offset-2 hover:underline"
+            >
+              dknottphotography.in
+            </a>
           </p>
         </div>
 
