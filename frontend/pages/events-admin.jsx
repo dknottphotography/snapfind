@@ -102,7 +102,7 @@ export default function EventsAdminPage() {
       <div className="min-h-screen bg-ivory text-ink">
         <StudioHeader studioName="DKNOTT Events Studio" homeHref="/events" onLogout={handleLogout} />
 
-        <main className="mx-auto max-w-site px-5 pb-16 pt-24 sm:px-8">
+        <main className="mx-auto w-full max-w-[1600px] px-5 pb-16 pt-24 sm:px-8">
           {/* ------- Events studio header (own logout) ------- */}
           <div className="flex flex-wrap items-end justify-between gap-5">
             <div className="min-w-0">

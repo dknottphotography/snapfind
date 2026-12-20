@@ -249,6 +249,21 @@ export default function AdminPage() {
       setDemoAdmin(true);
       setError("");
       setMe({ name: "DKNOTT", email: "demo preview", role: "admin", product: "moments" });
+      const demoMedia = Array.from({ length: 16 }, (_, i) => ({
+        id: `demo-media-${i + 1}`,
+        filename: `demo-photo-${i + 1}.jpg`,
+        media_type: "photo",
+        folder: "General",
+        status: "ready",
+        display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_1:1,w_600,q_auto,f_auto/v1/demo-${i + 1}.jpg`,
+        url: `https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_1:1,w_600,q_auto,f_auto/v1/demo-${i + 1}.jpg`,
+      }));
+      setGalleries([
+        { id: "demo-gallery", name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, has_passcode: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", cover_media_id: "demo-media-1" },
+        { id: "demo-gallery-2", name: "Kavya & Goutham", slug: "kavya-goutham", media_count: 42, has_passcode: true, gallery_url: "/couple-gallery?gallery=kavya-goutham" },
+      ]);
+      setSelectedGalleryId("demo-gallery");
+      setGalleryMedia(demoMedia);
       setAuthChecked(true);
       return;
     }
@@ -361,6 +376,7 @@ export default function AdminPage() {
   }, [tab]);
 
   const refreshGallery = async (galleryId) => {
+    if (demoAdmin || router.query.demo === "1") return;
     setGalleryLoading(true);
     try {
       const data = await listGalleryMedia(galleryId);
@@ -818,7 +834,7 @@ export default function AdminPage() {
       <div className="min-h-screen bg-ivory text-ink">
         <StudioHeader studioName="Moments Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
 
-        <div className="mx-auto grid max-w-site gap-8 px-5 pb-16 pt-24 sm:px-8 lg:grid-cols-[232px_minmax(0,1fr)] lg:gap-10 ">
+        <div className="mx-auto grid w-full max-w-[1600px] gap-8 px-5 pb-16 pt-24 sm:px-8 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-6 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
           <aside className="lg:sticky lg:top-24 lg:self-start">
             <nav aria-label="Studio" className="flex flex-wrap gap-2 lg:flex-col lg:flex-nowrap lg:gap-1">
@@ -986,9 +1002,9 @@ export default function AdminPage() {
           )}
 
           {tab === "gallery" && (
-          <div className="mt-8 grid items-start gap-8 xl:grid-cols-[230px_minmax(0,1fr)]">
+          <div className="mt-8 grid items-start gap-6 xl:grid-cols-[230px_minmax(0,1fr)]">
             {/* ------- LEFT RAIL: gallery list + create ------- */}
-            <div>
+            <div className="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
               <p className="eyebrow eyebrow-grey">Your galleries</p>
               <div className="mt-3 space-y-1">
                 {galleries.length === 0 && (
@@ -1542,7 +1558,7 @@ export default function AdminPage() {
                         Nothing here yet — drop the couple&apos;s photos and videos above.
                       </p>
                     ) : (
-                      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
