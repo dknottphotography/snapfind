@@ -39,7 +39,7 @@ Parameters:
       Changing it later signs everyone out.
   FrontendUrl:
     Type: String
-    Default: https://moments.dknottphotography.in
+    Default: https://dknottai.dknottphotography.in
     Description: >-
       Public frontend origin (no trailing slash). Used for API CORS,
       gallery share links and OG tags. If the domain changes, update
