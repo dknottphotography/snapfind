@@ -1,0 +1,46 @@
+# SnapFind Events Phase 0 — temporary Rekognition accuracy test.
+# Runs in this repo only because the AWS IAM key lives in this repo's secrets.
+# Delete this workflow + tools/snapfind-phase0/ after Phase 0 completes.
+name: SnapFind Phase 0 accuracy test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [snapfind-phase0]
+    paths:
+      - "tools/snapfind-phase0/**"
+      - ".github/workflows/snapfind-phase0.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  phase0:
+    name: Rekognition accuracy test (throwaway collection)
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ap-southeast-2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install boto3
+        run: pip install boto3
+      - name: Configure AWS credentials (IAM user key)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ap-southeast-2
+      - name: Run Phase 0 test
+        run: python tools/snapfind-phase0/phase0_accuracy_test.py
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapfind-phase0-report
+          path: |
+            phase0-report.md
+            phase0-report.json
+          retention-days: 14
