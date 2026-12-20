@@ -246,8 +246,11 @@ def gallery_payload(gallery) -> dict:
     }
 
 
-def gallery_media_payload(item) -> dict:
-    """Presigned-URL payload. Clean photo originals are never exposed.
+def gallery_media_payload(item, admin=False) -> dict:
+    """Presigned-URL payload. Clean photo originals are never exposed
+    to guests; admin=True (admin endpoints only) adds clean_url, the
+    presigned original, so the logo editor can preview one logo on the
+    clean photo instead of overlaying the watermarked delivered photo.
 
     While status is processing/uploaded (derivatives pending), photo
     URLs are empty rather than pointing at the clean original; the
@@ -271,7 +274,7 @@ def gallery_media_payload(item) -> dict:
             download_url = gallery_s3.presigned_url(
                 item.s3_key, download_filename=item.filename or "video.mp4"
             ) or url
-    return {
+    payload = {
         "id": item.id,
         "gallery_id": item.gallery_id,
         "filename": item.filename,
@@ -286,6 +289,9 @@ def gallery_media_payload(item) -> dict:
         "folder": _effective_folder(item.folder, media_type),
         "created_at": item.created_at,
     }
+    if admin and media_type == "photo":
+        payload["clean_url"] = gallery_s3.presigned_url(item.s3_key) or ""
+    return payload
 
 
 def make_gallery_slug(name: str) -> str:
@@ -709,7 +715,7 @@ def complete_gallery_media(gallery_id):
         store().put_media(item)
         saved.append(item)
     return jsonify({
-        "media": [gallery_media_payload(p) for p in saved],
+        "media": [gallery_media_payload(p, admin=True) for p in saved],
         "gallery_media_count": _gallery_media_count(gallery),
         "errors": errors,
     }), (201 if saved else 400)
@@ -770,7 +776,7 @@ def upload_gallery_media(gallery_id):
         store().put_media(item)
         saved.append(item)
     return jsonify({
-        "media": [gallery_media_payload(p) for p in saved],
+        "media": [gallery_media_payload(p, admin=True) for p in saved],
         "gallery_media_count": _gallery_media_count(gallery),
         "errors": errors,
     }), (201 if saved else 400)
@@ -784,7 +790,7 @@ def list_gallery_media(gallery_id):
         return jsonify({"error": "Not your gallery."}), 403
     items = _gallery_media(gallery)
     return jsonify({
-        "media": [gallery_media_payload(p) for p in items],
+        "media": [gallery_media_payload(p, admin=True) for p in items],
         "gallery_url": _gallery_url(gallery),
         "has_passcode": gallery.has_passcode,
         "cover_media_id": gallery.cover_media_id,
@@ -859,7 +865,7 @@ def set_media_watermark(media_id):
         item.wm_variant = variant
     item.status = "ready"
     store().put_media(item)
-    return jsonify({"media": gallery_media_payload(item)})
+    return jsonify({"media": gallery_media_payload(item, admin=True)})
 
 
 @app.put("/api/admin/galleries/<gallery_id>/watermark")
@@ -891,7 +897,7 @@ def set_gallery_watermark(gallery_id):
         store().put_media(item)
         updated += 1
     payload = {
-        "media": [gallery_media_payload(p) for p in items],
+        "media": [gallery_media_payload(p, admin=True) for p in items],
         "updated": updated,
         "errors": errors,
     }

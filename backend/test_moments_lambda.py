@@ -263,6 +263,43 @@ class ApiFlowTest(unittest.TestCase):
             self.assertNotIn(k, self.s3.objects)
         self.assertIsNone(self.store.get_gallery(g["id"]).cover_media_id)
 
+    def test_clean_url_admin_only_never_guest(self):
+        """Logo editor previews on clean original (admin only);
+        guests/OG only ever get watermarked derivatives."""
+        g = self._gallery()
+        data = {"files": (io.BytesIO(make_photo_bytes()), "photo.jpg")}
+        resp = self.client.post(f"/api/admin/galleries/{g['id']}/media",
+                                data=data, headers=self.h,
+                                content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 201, resp.get_json())
+        m = resp.get_json()["media"][0]
+        # Admin upload + list + watermark responses carry clean_url.
+        self.assertIn("originals/", m["clean_url"])
+        resp = self.client.get(f"/api/admin/galleries/{g['id']}/media",
+                               headers=self.h)
+        admin_m = resp.get_json()["media"][0]
+        self.assertIn("originals/", admin_m["clean_url"])
+        self.assertNotIn("originals/", admin_m["url"])
+        resp = self.client.put(f"/api/admin/gallery-media/{m['id']}/watermark",
+                               json={"size": 12}, headers=self.h)
+        self.assertIn("originals/", resp.get_json()["media"]["clean_url"])
+        # Guest (PIN unlock) payload: no clean_url key, no originals.
+        self.client.put(f"/api/admin/galleries/{g['id']}/passcode",
+                        json={"passcode": "1234"}, headers=self.h)
+        tok = self.client.post(f"/api/gallery/{g['slug']}/unlock",
+                               json={"passcode": "1234"}).get_json()["token"]
+        resp = self.client.get(f"/api/gallery/{g['slug']}/media",
+                               headers={"Authorization": f"Bearer {tok}"})
+        self.assertEqual(resp.status_code, 200, resp.get_json())
+        guest_m = resp.get_json()["media"][0]
+        self.assertNotIn("clean_url", guest_m)
+        self.assertNotIn("originals/", str(guest_m))
+        # OG cover: watermarked preview only.
+        og = self.client.get(
+            f"/api/og/gallery?gallery={g['slug']}").get_data(as_text=True)
+        self.assertNotIn("originals/", og)
+        self.assertNotIn("clean_url", og)
+
     def test_admin_auth_and_user_management(self):
         resp = self.client.get("/api/admin/galleries")
         self.assertEqual(resp.status_code, 401)

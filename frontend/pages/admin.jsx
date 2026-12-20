@@ -257,6 +257,7 @@ export default function AdminPage() {
         status: "ready",
         display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_900,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
+        clean_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
       }));
       setGalleries([
         { id: "demo-gallery", name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, has_passcode: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", cover_media_id: "demo-media-1" },
@@ -1465,7 +1466,7 @@ export default function AdminPage() {
 
                     {wmEditingId && (() => {
                       const editing = galleryMedia.find((p) => p.id === wmEditingId);
-                      const previewSrc = editing?.url || editing?.display_url || editing?.preview_url;
+                      const previewSrc = editing?.clean_url || editing?.url || editing?.display_url || editing?.preview_url;
                       const closeWm = () => { setWmEditingId(null); setWmNote(""); };
                       return (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-3 sm:p-6" onClick={closeWm} role="dialog" aria-modal="true" aria-label="Logo settings">
@@ -1507,7 +1508,7 @@ export default function AdminPage() {
                                   </div>
                                 </div>
                                 {wmNote && <p className="mt-4 text-[13px] font-medium" style={{ color: "#1F9D63" }}>{wmNote}</p>}
-                                <p className="mt-4 text-xs leading-relaxed text-warmgrey">Preview shows the new size and position live. Applying re-renders the delivered photo with this logo.</p>
+                                <p className="mt-4 text-xs leading-relaxed text-warmgrey">Preview is on the clean photo with one logo, updating live. Applying re-renders the delivered photo with this logo.</p>
                               </div>
                             </div>
                           </div>
