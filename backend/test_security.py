@@ -364,7 +364,7 @@ class SecurityTest(unittest.TestCase):
     # L1/L2 -------------------------------------------------------------
     def test_health_status_only_and_cors_restricted(self):
         self.assertEqual(self.client.get("/api/health").get_json(),
-                         {"status": "ok"})
+                         {"status": "ok", "gallery_storage": "s3", "database": "dynamodb"})
         resp = self.client.get(
             "/api/health", headers={"Origin": "https://evil.example.com"})
         self.assertNotEqual(
