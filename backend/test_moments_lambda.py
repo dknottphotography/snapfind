@@ -293,16 +293,16 @@ class ApiFlowTest(unittest.TestCase):
         guest_m = resp.get_json()["media"][0]
         self.assertNotIn("clean_url", guest_m)
         self.assertNotIn("originals/", str(guest_m))
-        # Public info + OG: no couple photo before PIN (generic brand
-        # image only), never originals/clean_url.
+        # Client request: DP/cover preview displays on PIN page +
+        # WhatsApp OG, but never originals/clean_url.
         public = self.client.get(f"/api/gallery/{g['slug']}").get_json()
-        self.assertIsNone(public["gallery"]["cover_url"])
+        self.assertTrue(public["gallery"]["cover_url"])
+        self.assertNotIn("originals/", public["gallery"]["cover_url"])
         og = self.client.get(
             f"/api/og/gallery?gallery={g['slug']}").get_data(as_text=True)
         self.assertNotIn("originals/", og)
-        self.assertNotIn("previews/", og)
         self.assertNotIn("clean_url", og)
-        self.assertIn("dknott-logo-round.svg", og)
+        self.assertIn("og:image", og)
 
     def test_video_display_url_never_video_url(self):
         """No poster derivative -> display_url empty (frontend shows a
