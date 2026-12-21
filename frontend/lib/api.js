@@ -264,7 +264,7 @@ export const galleryQrUrl = (slug) =>
   `${API_URL}/api/gallery/${encodeURIComponent(slug)}/qr.png`;
 
 /**
- * Upload gallery photos/videos directly to S3, 5 files in parallel
+ * Upload gallery photos/videos directly to S3, 10 files in parallel
  * with aggregate progress. Flow per batch of files:
  *   1. POST .../media/presign  -> one presigned S3 PUT URL per file
  *   2. PUT each file straight to S3 (XHR, so progress + cancel work;
@@ -281,7 +281,7 @@ export const galleryQrUrl = (slug) =>
  * caller should keep its previous count).
  */
 const UPLOAD_BATCH_SIZE = 20;
-const UPLOAD_CONCURRENCY = 5;
+const UPLOAD_CONCURRENCY = 10;
 
 function uploadErrorText(err, fallbackName) {
   if (!err) return fallbackName ? `${fallbackName}: upload failed` : "Upload failed";
@@ -595,7 +595,7 @@ export const getEventStats = (eventId) =>
   api(`/api/admin/events/${encodeURIComponent(eventId)}/stats`);
 
 /**
- * Upload event photos directly to S3, 5 files in parallel — the same
+ * Upload event photos directly to S3, 10 files in parallel — the same
  * presigned pattern as gallery uploads. Per batch of 20 files:
  *   1. POST /api/admin/events/:id/media/presign -> presigned PUT/file
  *   2. PUT each file straight to S3 (progress via onProgress)

@@ -17,7 +17,7 @@ import { qrPngDataUrl, qrSvg } from "../lib/qrcode";
 
 // Dknott Events studio (/events-admin, separate from Moments):
 // create events,
-// upload photos (5-parallel presigned, same pattern as galleries),
+// upload photos (10-parallel presigned, same pattern as galleries),
 // share the guest QR / join link, see stats, delete events.
 // Demo preview: with ?demo=1 on /events-admin, or when the Events API is
 // unreachable, sample events are shown with a "Demo preview" badge
@@ -752,7 +752,7 @@ export default function AdminEvents({ demoMode = false }) {
                   Upload event photos
                 </h3>
                 <p className="mt-1.5 text-sm leading-relaxed text-warmgrey">
-                  JPEG or PNG, five files at a time. Faces are indexed as
+                  JPEG or PNG, ten files at a time. Faces are indexed as
                   photos arrive, so guests can find themselves during the
                   event.
                 </p>
@@ -761,7 +761,7 @@ export default function AdminEvents({ demoMode = false }) {
                     onFiles={handleFiles}
                     accept="image/jpeg,image/png"
                     label="Drop event photos here or click to browse"
-                    hint="JPG or PNG · uploads 5 at a time"
+                    hint="JPG or PNG · uploads 10 at a time"
                   />
                 </div>
                 {uploading && progress && (
