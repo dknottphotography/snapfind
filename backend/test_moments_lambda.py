@@ -122,18 +122,17 @@ class ApiFlowTest(unittest.TestCase):
         return resp.get_json()["gallery"]
 
     def test_health(self):
+        # Public health is status-only (no infra details).
         data = self.client.get("/api/health").get_json()
-        self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["gallery_storage"], "s3")
-        self.assertEqual(data["database"], "memory")
-        self.assertEqual(data["s3_bucket"], "dknott-moments-media")
-        self.assertEqual(data["dynamodb_tables"]["media"], "moments-media")
+        self.assertEqual(data, {"status": "ok", "gallery_storage": "s3", "database": "dynamodb"})
 
     def test_gallery_slug_dedupe_and_pin_unlock(self):
         g1 = self._gallery()
         g2 = self._gallery()
-        self.assertEqual(g1["slug"], "reshma-prakash")
-        self.assertEqual(g2["slug"], "reshma-prakash-2")
+        # Unguessable slug: name + 6-char random suffix, unique per gallery.
+        self.assertRegex(g1["slug"], r"^reshma-prakash-[a-z0-9]{6}$")
+        self.assertRegex(g2["slug"], r"^reshma-prakash-[a-z0-9]{6}$")
+        self.assertNotEqual(g1["slug"], g2["slug"])
         self.assertIsInstance(g1["id"], str)
         resp = self.client.put(f"/api/admin/galleries/{g1['id']}/passcode",
                                json={"passcode": "1234"}, headers=self.h)
@@ -165,7 +164,7 @@ class ApiFlowTest(unittest.TestCase):
         photo_up, video_up = data["uploads"]
         self.assertIn("method=PUT", photo_up["upload_url"])
         self.assertTrue(photo_up["key"].startswith(
-            "originals/galleries/reshma-prakash/wedding/"))
+            f"originals/galleries/{g['slug']}/wedding/"))
         self.assertIn(photo_up["media_id"], photo_up["key"])
 
         # Simulate browser-direct PUTs landing in S3.
@@ -294,11 +293,16 @@ class ApiFlowTest(unittest.TestCase):
         guest_m = resp.get_json()["media"][0]
         self.assertNotIn("clean_url", guest_m)
         self.assertNotIn("originals/", str(guest_m))
-        # OG cover: watermarked preview only.
+        # Public info + OG: no couple photo before PIN (generic brand
+        # image only), never originals/clean_url.
+        public = self.client.get(f"/api/gallery/{g['slug']}").get_json()
+        self.assertIsNone(public["gallery"]["cover_url"])
         og = self.client.get(
             f"/api/og/gallery?gallery={g['slug']}").get_data(as_text=True)
         self.assertNotIn("originals/", og)
+        self.assertNotIn("previews/", og)
         self.assertNotIn("clean_url", og)
+        self.assertIn("dknott-logo-round.svg", og)
 
     def test_video_display_url_never_video_url(self):
         """No poster derivative -> display_url empty (frontend shows a
@@ -338,11 +342,17 @@ class ApiFlowTest(unittest.TestCase):
     def test_admin_auth_and_user_management(self):
         resp = self.client.get("/api/admin/galleries")
         self.assertEqual(resp.status_code, 401)
+        # Public signup is closed (invite-only).
         resp = self.client.post("/api/auth/signup", json={
             "name": "Guest One", "email": "guest@test.local",
-            "phone": "+919999999999", "password": "guest-pass"})
-        self.assertEqual(resp.status_code, 201, resp.get_json())
-        guest = resp.get_json()["user"]
+            "phone": "+919999999999", "password": "guest-pass-123"})
+        self.assertEqual(resp.status_code, 403, resp.get_json())
+        from store import User
+        guest_user = User(name="Guest One", email="guest@test.local",
+                          role="guest", product="moments")
+        guest_user.set_password("guest-pass-123")
+        self.store.put_user(guest_user)
+        guest = guest_user.to_dict()
         resp = self.client.patch(f"/api/admin/users/{guest['id']}",
                                  json={"role": "admin"}, headers=self.h)
         self.assertEqual(resp.get_json()["user"]["role"], "admin")

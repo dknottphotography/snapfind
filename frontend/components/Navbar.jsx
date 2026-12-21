@@ -201,12 +201,6 @@ export default function Navbar({ product = "moments" }) {
                   >
                     Photographer login
                   </Link>
-                  <Link
-                    href={cfg.signup}
-                    className="btn-secondary h-[52px] w-full !min-h-[52px] !py-0 text-[15px]"
-                  >
-                    Create account
-                  </Link>
                 </>
               ) : (
                 <>

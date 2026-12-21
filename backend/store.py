@@ -22,7 +22,9 @@ Local development / tests: set MOMENTS_DB=memory for an in-memory store
 with the identical interface, or inject one via set_store_for_tests().
 In Lambda the execution role supplies credentials — no keys in env.
 """
+import hashlib
 import os
+import time
 import uuid
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
@@ -77,6 +79,9 @@ class User:
     role: str = "guest"  # admin | guest
     product: str = DEFAULT_PRODUCT  # moments | events (legacy = moments)
     is_active: bool = True
+    # Bumped on password/role/active changes to revoke issued JWTs.
+    # Legacy records without the attribute default to 0.
+    token_version: int = 0
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
 
@@ -261,6 +266,7 @@ class MemoryStore:
     def __init__(self):
         self._data = {"users": {}, "galleries": {}, "media": {},
                       "events": {}, "event_media": {}}
+        self._rate_limits = {}  # key -> {count, expires_at(epoch)}
 
     # generic
     def _put(self, kind, record):
@@ -338,6 +344,26 @@ class MemoryStore:
         rows = self._find("event_media", "event_id", event_id)
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def delete_event_media(self, mid): self._delete("event_media", mid)
+
+    # rate limiting (fixed window; DynamoDB TTL table in production)
+    def rate_limit_retry_after(self, key, limit):
+        row = self._rate_limits.get(key)
+        now = time.time()
+        if not row or row["expires_at"] <= now or row["count"] < limit:
+            return 0
+        return max(1, int(row["expires_at"] - now + 0.999))
+
+    def rate_limit_hit(self, key, window_seconds):
+        now = time.time()
+        row = self._rate_limits.get(key)
+        if not row or row["expires_at"] <= now:
+            row = {"count": 0, "expires_at": now + window_seconds}
+            self._rate_limits[key] = row
+        row["count"] += 1
+        return row["count"]
+
+    def rate_limit_clear(self, key):
+        self._rate_limits.pop(key, None)
 
 
 class DynamoStore:
@@ -467,6 +493,67 @@ class DynamoStore:
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def delete_event_media(self, mid): self._delete("event_media", mid)
 
+    # rate limiting: moments-rate-limits (PK id = sha256(key) so raw
+    # IPs/emails/slugs are never stored; expires_at is the TTL attr)
+    def _rate_table(self):
+        return self._table("rate_limits")
+
+    @staticmethod
+    def _rate_id(key):
+        return hashlib.sha256(str(key).encode()).hexdigest()
+
+    def rate_limit_retry_after(self, key, limit):
+        resp = self._rate_table().get_item(Key={"id": self._rate_id(key)})
+        item = resp.get("Item") or {}
+        now = time.time()
+        expires = float(item.get("expires_at") or 0)
+        if expires <= now or int(item.get("count") or 0) < limit:
+            return 0
+        return max(1, int(expires - now + 0.999))
+
+    def rate_limit_hit(self, key, window_seconds):
+        table = self._rate_table()
+        rid = self._rate_id(key)
+        now = int(time.time())
+        for _ in range(3):
+            try:
+                resp = table.update_item(
+                    Key={"id": rid},
+                    UpdateExpression="ADD #c :one",
+                    ConditionExpression=(
+                        "attribute_exists(id) AND expires_at > :now"),
+                    ExpressionAttributeNames={"#c": "count"},
+                    ExpressionAttributeValues={":one": 1, ":now": now},
+                    ReturnValues="UPDATED_NEW")
+                return int(resp["Attributes"]["count"])
+            except Exception as exc:
+                code = getattr(exc, "response", {}).get(
+                    "Error", {}).get("Code", "")
+                if code != "ConditionalCheckFailedException" and \
+                        exc.__class__.__name__ != \
+                        "ConditionalCheckFailedException":
+                    raise
+            try:
+                table.put_item(
+                    Item={"id": rid, "count": 1,
+                          "expires_at": now + int(window_seconds)},
+                    ConditionExpression=(
+                        "attribute_not_exists(id) OR expires_at <= :now"),
+                    ExpressionAttributeValues={":now": now})
+                return 1
+            except Exception as exc:
+                code = getattr(exc, "response", {}).get(
+                    "Error", {}).get("Code", "")
+                if code != "ConditionalCheckFailedException" and \
+                        exc.__class__.__name__ != \
+                        "ConditionalCheckFailedException":
+                    raise
+                # Lost a race to create/reset the window; retry ADD.
+        raise RuntimeError("rate limit update failed")
+
+    def rate_limit_clear(self, key):
+        self._rate_table().delete_item(Key={"id": self._rate_id(key)})
+
 
 def table_names() -> dict:
     return {
@@ -475,6 +562,8 @@ def table_names() -> dict:
         "media": os.environ.get("MEDIA_TABLE", "moments-media"),
         "events": os.environ.get("EVENTS_TABLE", "snapfind-events"),
         "event_media": os.environ.get("EVENT_MEDIA_TABLE", "snapfind-media"),
+        "rate_limits": os.environ.get(
+            "RATE_LIMIT_TABLE", "moments-rate-limits"),
     }
 
 

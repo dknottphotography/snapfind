@@ -23,8 +23,8 @@ original is stored but NEVER exposed in a URL. Videos are delivered as
 the original file, with an ffmpeg poster frame as the preview when
 ffmpeg is available.
 
-Delivery is via presigned GET URLs (default 24 h — matching the gallery
-PIN token lifetime). The bucket itself stays fully private
+Delivery is via presigned GET URLs (default 1 h; admin clean
+originals 15 min). The bucket itself stays fully private
 (Block Public Access on); nothing here makes an object public.
 
 Config (env only, secrets never logged):
@@ -83,7 +83,7 @@ LOGO_FILES = {
 }
 
 DEFAULT_REGION = "ap-southeast-2"
-PRESIGN_EXPIRY_SECONDS = 24 * 60 * 60  # 24 h, matches gallery PIN token
+PRESIGN_EXPIRY_SECONDS = 60 * 60  # 1 h guest/admin; clean_url uses 15 min
 PREVIEW_MAX = (900, 900)
 JPEG_QUALITY = 88
 WATERMARK_OPACITY = 0.85
@@ -187,8 +187,28 @@ def _safe_segment(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (value or "").lower()).strip("-")[:60]
 
 
+# Server-side upload allowlist: extension -> the ONLY Content-Type a
+# presigned PUT for that extension may carry (client-supplied types
+# are ignored, so text/html can never be stored under a .jpg name).
+# Matches IMAGE_EXTS/VIDEO_EXTS + event JPEG/PNG. HEIC is not listed:
+# Pillow here cannot decode it, so it was never a supported upload.
+UPLOAD_CONTENT_TYPES = {
+    "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+    "webp": "image/webp", "gif": "image/gif",
+    "mp4": "video/mp4", "mov": "video/quicktime",
+    "webm": "video/webm", "m4v": "video/x-m4v",
+}
+
+
+def content_type_for(filename: str):
+    """Allowlisted Content-Type for an upload filename, else None."""
+    ext = os.path.splitext(filename or "")[1].lstrip(".").lower()
+    return UPLOAD_CONTENT_TYPES.get(ext)
+
+
 def _content_type(filename: str, default="application/octet-stream") -> str:
-    return mimetypes.guess_type(filename)[0] or default
+    return content_type_for(filename) or \
+        mimetypes.guess_type(filename)[0] or default
 
 
 def _clamp_size(size) -> float:
@@ -582,25 +602,30 @@ def media_id_from_key(key: str):
     return head if re.fullmatch(r"[0-9a-f]{32}", head or "") else None
 
 
-def presigned_put_url(key: str, content_type: str, expires: int = 3600):
+def presigned_put_url(key: str, content_type: str, expires: int = 3600,
+                      content_length: int = None):
     """Presigned PUT URL for browser-direct upload to the private bucket.
 
-    The browser must send exactly this Content-Type header. Tagging is
-    applied by the derivative step / complete step, not the browser
-    (a Tagging header in the presign would force the browser to send it).
+    The browser must send exactly this Content-Type header, and when
+    content_length is given the signed Content-Length must match the
+    actual file size (the browser sets it from the File; it cannot be
+    spoofed larger), so an upload cannot exceed its declared size.
+    Tagging is applied by the derivative step / complete step, not the
+    browser (a Tagging header in the presign would force the browser
+    to send it).
     """
     if not key or not configured():
         return None
+    params = {
+        "Bucket": bucket_name(),
+        "Key": key,
+        "ContentType": content_type or "application/octet-stream",
+    }
+    if content_length:
+        params["ContentLength"] = int(content_length)
     try:
         return get_client().generate_presigned_url(
-            "put_object",
-            Params={
-                "Bucket": bucket_name(),
-                "Key": key,
-                "ContentType": content_type or "application/octet-stream",
-            },
-            ExpiresIn=int(expires),
-        )
+            "put_object", Params=params, ExpiresIn=int(expires))
     except Exception:
         return None
 

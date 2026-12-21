@@ -599,7 +599,7 @@ export default function Home() {
               {OCCASIONS.map((o) => (
                 <Link
                   key={o.title}
-                  href="/signup"
+                  href="/login"
                   className="group relative block w-[260px] shrink-0 overflow-hidden rounded-[18px] md:w-auto"
                 >
                   <img
@@ -1006,8 +1006,8 @@ export default function Home() {
               </table>
             </div>
             <div className="mt-10 text-center">
-              <Link href="/signup" className="btn-primary">
-                Create your studio account
+              <Link href="/login" className="btn-primary">
+                Photographer login
               </Link>
             </div>
           </div>
@@ -1103,8 +1103,8 @@ export default function Home() {
               <Link href="/couple-gallery" className="btn-primary">
                 Open my gallery
               </Link>
-              <Link href="/signup" className="btn-secondary">
-                Create account
+              <Link href="/login" className="btn-secondary">
+                Photographer login
               </Link>
             </div>
             <p className="mt-6 text-[13px] font-medium text-warmgrey">
@@ -1132,7 +1132,6 @@ export default function Home() {
                   links: [
                     ["/couple-gallery", "Open my gallery"],
                     ["/login", "Photographer login"],
-                    ["/signup", "Create account"],
                   ],
                 },
                 {

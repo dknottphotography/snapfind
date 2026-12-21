@@ -221,7 +221,7 @@ class EventsApiTest(unittest.TestCase):
     # tests ---------------------------------------------------------
     def test_create_event_defaults_and_qr(self):
         ev = self._event()
-        self.assertEqual(ev["slug"], "reshma-wedding")
+        self.assertRegex(ev["slug"], r"^reshma-wedding-[a-z0-9]{6}$")
         self.assertFalse(ev["pin_enabled"])
         self.assertFalse(ev["pin_required"])
         self.assertEqual(ev["search_cap"], 2000)
@@ -230,12 +230,13 @@ class EventsApiTest(unittest.TestCase):
         created = datetime.fromisoformat(ev["created_at"])
         expires = datetime.fromisoformat(ev["expires_at"])
         self.assertEqual(expires - created, timedelta(days=60))
-        self.assertTrue(ev["join_url"].endswith("/event?slug=reshma-wedding"))
+        self.assertTrue(ev["join_url"].endswith(f"/event?slug={ev['slug']}"))
         self.assertEqual(ev["stats"]["photos"], 0)
         self.assertEqual(ev["stats"]["searches_remaining"], 2000)
         # slug dedupe + list + detail + qr data/png
         ev2 = self._event()
-        self.assertEqual(ev2["slug"], "reshma-wedding-2")
+        self.assertRegex(ev2["slug"], r"^reshma-wedding-[a-z0-9]{6}$")
+        self.assertNotEqual(ev["slug"], ev2["slug"])
         resp = self.client.get("/api/admin/events", headers=self.h)
         self.assertEqual(len(resp.get_json()["events"]), 2)
         resp = self.client.get(f"/api/admin/events/{ev['id']}/qr",
@@ -261,11 +262,21 @@ class EventsApiTest(unittest.TestCase):
         ev = self._event()
         resp = self.client.delete(f"/api/admin/events/{ev['id']}")
         self.assertEqual(resp.status_code, 401)
-        # signed-up guest is not an admin
+        # public signup closed; an existing guest is not an admin
         resp = self.client.post("/api/auth/signup", json={
             "name": "Guest", "email": "g@test.local",
-            "phone": "+919999999999", "password": "guest-pass",
+            "phone": "+919999999999", "password": "guest-pass-123",
             "product": "events"})
+        self.assertEqual(resp.status_code, 403, resp.get_json())
+        from store import User
+        guest = User(name="Guest", email="g@test.local", role="guest",
+                     product="events")
+        guest.set_password("guest-pass-123")
+        self.store.put_user(guest)
+        resp = self.client.post("/api/auth/login", json={
+            "email": "g@test.local", "password": "guest-pass-123",
+            "product": "events"})
+        self.assertEqual(resp.status_code, 200, resp.get_json())
         guest_h = {"Authorization": f"Bearer {resp.get_json()['token']}"}
         resp = self.client.post("/api/admin/events", json={"name": "X"},
                                 headers=guest_h)
@@ -291,7 +302,7 @@ class EventsApiTest(unittest.TestCase):
         self.assertEqual(len(data["errors"]), 2)  # webp + video rejected
         up = data["uploads"][0]
         self.assertTrue(up["key"].startswith(
-            "snapfind/events/reshma-wedding/originals/"))
+            f"snapfind/events/{ev['slug']}/originals/"))
         self.assertIn(up["media_id"], up["key"])
         self.s3.objects[up["key"]] = (make_photo_bytes(), "image/jpeg")
 
@@ -307,7 +318,7 @@ class EventsApiTest(unittest.TestCase):
         from lambda_handler import derivative_handler
         event = {"Records": [{"s3": {"object": {"key": up["key"]}}},
                              {"s3": {"object": {"key":
-                                 "snapfind/events/reshma-wedding/previews/x.jpg"}}}]}
+                                 f"snapfind/events/{ev['slug']}/previews/x.jpg"}}}]}
         out = derivative_handler(event, None)
         self.assertEqual(out["results"][0]["status"], "ready")
         self.assertEqual(out["results"][0]["face_count"], 2)
@@ -320,12 +331,12 @@ class EventsApiTest(unittest.TestCase):
         self.assertEqual(len(item.face_ids), 2)
         self.assertIn(item.s3_preview_key, self.s3.objects)
         self.assertTrue(item.s3_preview_key.startswith(
-            "snapfind/events/reshma-wedding/previews/"))
+            f"snapfind/events/{ev['slug']}/previews/"))
         self.assertTrue(item.s3_full_key.startswith(
-            "snapfind/events/reshma-wedding/full/"))
+            f"snapfind/events/{ev['slug']}/full/"))
         self.assertIn(item.s3_full_key, self.s3.objects)
         call = self.rek.index_calls[0]
-        self.assertEqual(call["CollectionId"], "snapfind-reshma-wedding")
+        self.assertEqual(call["CollectionId"], f"snapfind-{ev['slug']}")
         self.assertEqual(call["ExternalImageId"], up["media_id"])
         self.assertEqual(call["QualityFilter"], "AUTO")
         self.assertEqual(call["Image"]["S3Object"]["Name"], up["key"])
@@ -387,7 +398,7 @@ class EventsApiTest(unittest.TestCase):
         self.assertEqual(data["searches_remaining"], 1)
         call = self.rek.search_calls[0]
         self.assertEqual(call["FaceMatchThreshold"], 90.0)
-        self.assertEqual(call["CollectionId"], "snapfind-reshma-wedding")
+        self.assertEqual(call["CollectionId"], f"snapfind-{ev['slug']}")
         # selfie bytes nowhere in S3 or the store
         for stored, _ in self.s3.objects.values():
             self.assertNotEqual(stored, selfie)
@@ -485,7 +496,7 @@ class EventsApiTest(unittest.TestCase):
         up, media = self._upload_photo(ev)
         orphan = f"snapfind/events/{ev['slug']}/originals/orphan.jpg"
         self.s3.objects[orphan] = (b"orphan", "image/jpeg")
-        self.assertIn("snapfind-reshma-wedding", self.rek.collections)
+        self.assertIn(f"snapfind-{ev['slug']}", self.rek.collections)
         resp = self.client.delete(f"/api/admin/events/{ev['id']}",
                                   headers=self.h)
         self.assertEqual(resp.status_code, 200, resp.get_json())
@@ -497,7 +508,7 @@ class EventsApiTest(unittest.TestCase):
         self.assertIsNone(self.store.get_event_media(up["media_id"]))
         self.assertEqual([k for k in self.s3.objects
                           if k.startswith("snapfind/events/")], [])
-        self.assertNotIn("snapfind-reshma-wedding", self.rek.collections)
+        self.assertNotIn(f"snapfind-{ev['slug']}", self.rek.collections)
         resp = self.client.get(f"/api/events/{ev['slug']}")
         self.assertEqual(resp.status_code, 404)
 
@@ -621,40 +632,44 @@ class ProductAuthSeparationTest(unittest.TestCase):
         self.assertTrue(users[0]["is_owner"])
 
     def test_same_email_both_products_separate_passwords(self):
-        moments = self._signup("moments", password="moments-pass")
-        self.assertEqual(moments.status_code, 201, moments.get_json())
-        events = self._signup("events", password="events-pass")
-        self.assertEqual(events.status_code, 201, events.get_json())
-        self.assertNotEqual(moments.get_json()["user"]["id"],
-                            events.get_json()["user"]["id"])
-        self.assertEqual(events.get_json()["user"]["product"], "events")
-        # duplicate within one product still conflicts
-        self.assertEqual(self._signup("moments").status_code, 409)
-        self.assertEqual(self._signup("events").status_code, 409)
-        # each password works only for its own product
+        # Public signup is closed for both products (invite-only)…
+        self.assertEqual(self._signup("moments").status_code, 403)
+        self.assertEqual(self._signup("events").status_code, 403)
+        # …but owner-created accounts: same email, one per product,
+        # separate passwords, each works only for its own product.
+        from store import User
+        ids = {}
+        for product, password in (("moments", "moments-pass-1"),
+                                  ("events", "events-pass-1")):
+            user = User(name="Both", email="both@test.local",
+                        role="guest", product=product)
+            user.set_password(password)
+            self.store.put_user(user)
+            ids[product] = user.id
+        self.assertNotEqual(ids["moments"], ids["events"])
         self.assertEqual(self._login(
             "moments", email="both@test.local",
-            password="moments-pass").status_code, 200)
+            password="moments-pass-1").status_code, 200)
         self.assertEqual(self._login(
             "moments", email="both@test.local",
-            password="events-pass").status_code, 401)
+            password="events-pass-1").status_code, 401)
         self.assertEqual(self._login(
             "events", email="both@test.local",
-            password="events-pass").status_code, 200)
+            password="events-pass-1").status_code, 200)
         self.assertEqual(self._login(
             "events", email="both@test.local",
-            password="moments-pass").status_code, 401)
+            password="moments-pass-1").status_code, 401)
         # no product = legacy moments login
         self.assertEqual(self._login(
             email="both@test.local",
-            password="moments-pass").status_code, 200)
+            password="moments-pass-1").status_code, 200)
         # store lookups are per product, default moments
         self.assertEqual(
             self.store.get_user_by_email("both@test.local").product,
             "moments")
         self.assertEqual(
             self.store.get_user_by_email("both@test.local", "events").id,
-            events.get_json()["user"]["id"])
+            ids["events"])
 
     def test_invalid_product_rejected(self):
         for product in ("bogus", 42, ["events"]):
