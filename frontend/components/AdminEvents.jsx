@@ -294,7 +294,7 @@ export default function AdminEvents({ demoMode = false }) {
         );
         if (data.errors.length) setError(data.errors.join(" "));
         setNote(
-          `${data.uploaded} photo(s) uploaded. Watermarked previews and face indexing run in the background — guests can search in a few moments.`
+          `${data.uploaded} photo(s) uploaded. Watermarked previews and face indexing run in the background — guests can search in a few minutes.`
         );
         await load();
         await loadMedia(selected.id);

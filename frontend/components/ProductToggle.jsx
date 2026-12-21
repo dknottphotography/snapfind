@@ -1,13 +1,13 @@
 import Link from "next/link";
 
-// Moments | Events switcher, modelled on the AI Studio pill toggle:
+// Dknottai | Events switcher, modelled on the AI Studio pill toggle:
 // a bordered pill container with the active product filled in wine.
 // Moments (couple galleries) lives at /, Dknott Events at /events —
 // same domain, separate products, separate logins. On auth pages the
 // caller passes login/signup hrefs so shifting product there goes
 // straight to the other product's login/signup, not its home page.
 const PRODUCTS = [
-  { key: "moments", label: "Moments", href: "/" },
+  { key: "moments", label: "Dknottai", href: "/" },
   { key: "events", label: "Events", href: "/events" },
 ];
 

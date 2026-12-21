@@ -30,7 +30,7 @@ const ENTRY_PHOTO =
 
 // Rotating headlines on the entry / PIN hero panels.
 const HERO_LINES = [
-  "Your moments, beautifully kept.",
+  "Your photos, beautifully kept.",
   "Every frame, yours to keep.",
   "A private gallery, made for two.",
 ];
@@ -516,7 +516,7 @@ export default function CoupleGallery() {
               </p>
               <ul className="mt-6 space-y-2.5 text-[15px] text-ink">
                 {[
-                  "Only your moments, organised by ceremony",
+                  "Only your photos, organised by ceremony",
                   "Download originals in one tap",
                   "Private by PIN. No account, no signup.",
                 ].map((t) => (
@@ -928,7 +928,7 @@ export default function CoupleGallery() {
                 </a>
               </p>
               <p className="text-[12px]" style={{ color: theme.muted }}>
-                Private gallery · Moments
+                Private gallery · Dknottai
               </p>
             </footer>
           </div>
