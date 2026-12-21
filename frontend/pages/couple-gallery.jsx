@@ -435,7 +435,7 @@ export default function CoupleGallery() {
   return (
     <>
       <Head>
-        <title>Dknottai</title>
+        <title>Dknott</title>
         <meta name="robots" content="noindex, nofollow" />
         <meta name="theme-color" content={theme.ground} />
         <link rel="icon" type="image/svg+xml" href="/gallery-favicon.svg?v=2" />
@@ -928,7 +928,7 @@ export default function CoupleGallery() {
                 </a>
               </p>
               <p className="text-[12px]" style={{ color: theme.muted }}>
-                Private gallery · Dknottai
+                Private gallery · Dknott
               </p>
             </footer>
           </div>

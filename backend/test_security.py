@@ -370,9 +370,9 @@ class SecurityTest(unittest.TestCase):
             resp.headers.get("Access-Control-Allow-Origin"),
             "https://evil.example.com")
         resp = self.client.get("/api/health", headers={
-            "Origin": "https://dknottai.dknottphotography.in"})
+            "Origin": "https://dknott.dknottphotography.in"})
         self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"),
-                         "https://dknottai.dknottphotography.in")
+                         "https://dknott.dknottphotography.in")
 
 
 if __name__ == "__main__":

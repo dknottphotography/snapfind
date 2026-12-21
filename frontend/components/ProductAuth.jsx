@@ -19,7 +19,7 @@ import ProductToggle from "./ProductToggle";
 // (/admin for Moments, /events-admin for Dknott Events).
 const CONFIG = {
   moments: {
-    brand: "Dknottai",
+    brand: "Dknott",
     home: "/",
     login: "/login",
     signup: "/signup",
@@ -27,13 +27,13 @@ const CONFIG = {
     guestHome: "/couple-gallery",
     otherLogin: "/events-login",
     otherBrand: "Dknott Events",
-    loginTitle: "Dknottai",
-    signupTitle: "Dknottai",
-    loginCopy: "Log in to your Dknottai photographer studio.",
+    loginTitle: "Dknott",
+    signupTitle: "Dknott",
+    loginCopy: "Log in to your Dknott photographer studio.",
     signupCopy:
-      "One Dknottai account for your studio — create private galleries for every couple you shoot.",
-    footer: "Dknottai by Dknott Photography · For photographers & couples",
-    panelEyebrow: "Dknottai · For photographers & couples",
+      "One Dknott account for your studio — create private galleries for every couple you shoot.",
+    footer: "Dknott by Dknott Photography · For photographers & couples",
+    panelEyebrow: "Dknott · For photographers & couples",
     loginPhoto:
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1789970665/img1.jpg",
     loginPhotoMobile:
@@ -66,9 +66,9 @@ const CONFIG = {
     studio: "/events-admin",
     guestHome: "/event",
     otherLogin: "/login",
-    otherBrand: "Dknottai",
-    loginTitle: "Dknottai",
-    signupTitle: "Dknottai",
+    otherBrand: "Dknott",
+    loginTitle: "Dknott",
+    signupTitle: "Dknott",
     loginCopy: "Log in to your Dknott Events photographer studio.",
     signupCopy:
       "One Dknott Events account for your studio — create events and let every guest find only their photos.",

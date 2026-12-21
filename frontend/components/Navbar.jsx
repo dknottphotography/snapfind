@@ -6,7 +6,7 @@ import ProductToggle from "./ProductToggle";
 
 // Fixed translucent ivory nav with a hairline bottom border; page
 // content scrolls beneath it. One header, two separate products:
-//   product="moments" -> Dknottai by Dknott Photography, CTA
+//   product="moments" -> Dknott by Dknott Photography, CTA
 //     "Open my gallery", photographer login at /login, studio /admin.
 //   product="events"  -> Dknott Events by Dknott Photography, CTA
 //     "Find my photos", photographer login at /events-login,
@@ -18,7 +18,7 @@ import ProductToggle from "./ProductToggle";
 // stays visible and everything fits a 390px screen.
 const PRODUCT = {
   moments: {
-    brand: "Dknottai",
+    brand: "Dknott",
     home: "/",
     login: "/login",
     signup: "/signup",
