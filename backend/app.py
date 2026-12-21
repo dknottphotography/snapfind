@@ -439,10 +439,9 @@ def gallery_public(slug):
         "name": gallery.name,
         "slug": gallery.slug,
         "media_count": _gallery_media_count(gallery),
-        # No cover photo before PIN unlock: the couple's photo must
-        # not be visible to anyone who merely has/guesses the link.
-        # Frontend falls back to a generic brand image.
-        "cover_url": None,
+        # Client request: cover/DP photo displays on PIN page and
+        # WhatsApp preview (watermarked preview only, never original).
+        "cover_url": _gallery_cover_url(gallery),
     }})
 
 
@@ -506,8 +505,8 @@ def gallery_og():
     gallery = store().get_gallery_by_slug(slug) if slug else None
     if gallery is None:
         abort(404)
-    # Generic brand image only — never the couple's cover photo.
-    cover_url = f"{_frontend_base()}/dknott-logo-round.svg"
+    # Client request: WhatsApp preview shows gallery DP/cover photo.
+    cover_url = _gallery_cover_url(gallery) or f"{_frontend_base()}/dknott-logo-round.svg"
     name = _html.escape(gallery.name or "Private Gallery", quote=True)
     url = _html.escape(_gallery_url(gallery), quote=True)
     image = _html.escape(cover_url, quote=True)

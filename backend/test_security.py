@@ -238,7 +238,7 @@ class SecurityTest(unittest.TestCase):
         self.assertEqual(self._login("old@test.local").status_code, 200)
 
     # M1 ----------------------------------------------------------------
-    def test_no_cover_before_pin(self):
+    def test_cover_dp_before_pin_client_request(self):
         g = self._gallery_with_pin()
         data = {"files": (io.BytesIO(make_photo_bytes()), "photo.jpg")}
         resp = self.client.post(f"/api/admin/galleries/{g['id']}/media",
@@ -246,12 +246,11 @@ class SecurityTest(unittest.TestCase):
                                 content_type="multipart/form-data")
         self.assertEqual(resp.status_code, 201, resp.get_json())
         public = self.client.get(f"/api/gallery/{g['slug']}").get_json()
-        self.assertIsNone(public["gallery"]["cover_url"])
+        self.assertTrue(public["gallery"]["cover_url"])
         og = self.client.get(
             f"/api/og/gallery?gallery={g['slug']}").get_data(as_text=True)
-        self.assertNotIn("previews/", og)
         self.assertNotIn("originals/", og)
-        self.assertIn("dknott-logo-round.svg", og)
+        self.assertIn("og:image", og)
 
     # M2/M3 -------------------------------------------------------------
     def test_presign_content_length_and_type_allowlist(self):
