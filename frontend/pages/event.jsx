@@ -261,7 +261,7 @@ export default function EventPage() {
   return (
     <>
       <Head>
-        <title>Dknottai</title>
+        <title>Dknott</title>
         <meta
           name="description"
           content="Find only your event photos with one selfie. No app, no signup — your selfie is never stored."

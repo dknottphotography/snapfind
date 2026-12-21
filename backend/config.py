@@ -15,7 +15,7 @@ class Config:
 
     # Frontend on Vercel; backend is API Gateway + Lambda.
     FRONTEND_URL = os.environ.get(
-        "FRONTEND_URL", "https://dknottai.dknottphotography.in").rstrip("/")
+        "FRONTEND_URL", "https://dknott.dknottphotography.in").rstrip("/")
     BACKEND_URL = os.environ.get("BACKEND_URL", "").rstrip("/")
 
     # Multipart route only (local/dev); direct-to-S3 has its own cap.

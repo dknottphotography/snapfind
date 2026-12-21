@@ -186,7 +186,7 @@ export default function EventsPage() {
   return (
     <>
       <Head>
-        <title>Dknottai</title>
+        <title>Dknott</title>
         <meta
           name="description"
           content="Dknott Events by Dknott Photography. Guests scan a QR code, check in with one selfie, and get only the photos they appear in — no app, no signup. The selfie is never stored."

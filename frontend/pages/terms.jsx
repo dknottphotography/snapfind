@@ -5,7 +5,7 @@ import Navbar from "../components/Navbar";
 const SECTIONS = [
   {
     title: "The service",
-    body: "Dknottai, by Dknott Photography, lets a photographer create a private gallery for a couple, organise photos and videos into ceremony folders, protect the gallery with a 4-digit PIN, and share it by private link, QR code or WhatsApp. The couple opens the gallery with the PIN — no account or app is needed.",
+    body: "Dknott, by Dknott Photography, lets a photographer create a private gallery for a couple, organise photos and videos into ceremony folders, protect the gallery with a 4-digit PIN, and share it by private link, QR code or WhatsApp. The couple opens the gallery with the PIN — no account or app is needed.",
   },
   {
     title: "Dknott Events",
@@ -13,7 +13,7 @@ const SECTIONS = [
   },
   {
     title: "Acceptable use",
-    body: "Use Dknottai only for galleries you have the right to share. Do not upload content that is unlawful, that infringes someone else's rights, or that you do not have permission to distribute. Do not try to open a gallery that is not yours, guess another couple's PIN, or interfere with the service. Accounts that misuse the service may be disabled by the studio.",
+    body: "Use Dknott only for galleries you have the right to share. Do not upload content that is unlawful, that infringes someone else's rights, or that you do not have permission to distribute. Do not try to open a gallery that is not yours, guess another couple's PIN, or interfere with the service. Accounts that misuse the service may be disabled by the studio.",
   },
   {
     title: "PINs and sharing",
@@ -29,11 +29,11 @@ const SECTIONS = [
   },
   {
     title: "Ownership",
-    body: "Photographs and videos remain the property of the photographer and the couple, as agreed between them. Dknottai and Dknott Photography claim no ownership of gallery content.",
+    body: "Photographs and videos remain the property of the photographer and the couple, as agreed between them. Dknott and Dknott Photography claim no ownership of gallery content.",
   },
   {
     title: "Changes",
-    body: "These terms may be updated as the service grows. The version published on this page is the one that applies. Continuing to use Dknottai after an update means you accept the updated terms.",
+    body: "These terms may be updated as the service grows. The version published on this page is the one that applies. Continuing to use Dknott after an update means you accept the updated terms.",
   },
   {
     title: "Contact",
@@ -45,10 +45,10 @@ export default function TermsPage() {
   return (
     <>
       <Head>
-        <title>Dknottai</title>
+        <title>Dknott</title>
         <meta
           name="description"
-          content="Terms for Dknottai private galleries by Dknott Photography: PIN sharing, downloads, gallery availability and acceptable use."
+          content="Terms for Dknott private galleries by Dknott Photography: PIN sharing, downloads, gallery availability and acceptable use."
         />
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
@@ -59,7 +59,7 @@ export default function TermsPage() {
             Terms of <em className="text-wine">Service</em>
           </h1>
           <p className="mt-4 text-[16px] leading-relaxed text-warmgrey">
-            Dknottai private galleries, by Dknott Photography. Last updated
+            Dknott private galleries, by Dknott Photography. Last updated
             19 December 2026.
           </p>
           <div className="mt-12 space-y-10">
@@ -72,7 +72,7 @@ export default function TermsPage() {
           </div>
           <div className="mt-16 flex flex-wrap gap-3.5 border-t border-hairline pt-10">
             <Link href="/privacy" className="btn-secondary">Privacy Policy</Link>
-            <Link href="/" className="btn-primary">Back to Dknottai</Link>
+            <Link href="/" className="btn-primary">Back to Dknott</Link>
           </div>
         </main>
       </div>

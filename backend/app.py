@@ -40,6 +40,7 @@ app = Flask(__name__)
 app.config.from_object(Config)
 # Defense in depth behind API Gateway's CORS: only our own origins.
 CORS(app, resources={r"/api/*": {"origins": [
+    "https://dknott.dknottphotography.in",
     "https://dknottai.dknottphotography.in",
     "http://localhost:3000",
 ]}})

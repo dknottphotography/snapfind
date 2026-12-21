@@ -39,7 +39,7 @@ Parameters:
       Changing it later signs everyone out.
   FrontendUrl:
     Type: String
-    Default: https://dknottai.dknottphotography.in
+    Default: https://dknott.dknottphotography.in
     Description: >-
       Public frontend origin (no trailing slash). Used for API CORS,
       gallery share links and OG tags. If the domain changes, update
@@ -101,6 +101,7 @@ Resources:
         ThrottlingRateLimit: 10
       CorsConfiguration:
         AllowOrigins:
+          - https://dknott.dknottphotography.in
           - https://dknottai.dknottphotography.in
           - http://localhost:3000
         AllowMethods:
@@ -141,7 +142,7 @@ Resources:
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
-          FRONTEND_URL: https://dknottai.dknottphotography.in
+          FRONTEND_URL: https://dknott.dknottphotography.in
           # Empty: backend derives its public URL from the request Host
           # (the execute-api host). Set this only if a custom API
           # domain is added later.
@@ -267,7 +268,7 @@ Resources:
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
-          FRONTEND_URL: https://dknottai.dknottphotography.in
+          FRONTEND_URL: https://dknott.dknottphotography.in
           BACKEND_URL: ""
           GALLERY_TOKEN_TTL_HOURS: !Ref GalleryTokenTtlHours
           # Deliberately NO admin password / JWT secret here: this

@@ -526,10 +526,10 @@ export default function Home() {
   return (
     <>
       <Head>
-        <title>Dknottai</title>
+        <title>Dknott</title>
         <meta
           name="description"
-          content="Dknottai by Dknott Photography: private PIN-protected photo galleries for couples. No app, no account for the couple — open the link, enter the PIN, download your photos."
+          content="Dknott by Dknott Photography: private PIN-protected photo galleries for couples. No app, no account for the couple — open the link, enter the PIN, download your photos."
         />
       </Head>
 
@@ -542,7 +542,7 @@ export default function Home() {
           <div aria-hidden="true" className="glow-lavender -right-40 top-24 h-[420px] w-[420px]" />
           <div className="relative mx-auto max-w-site text-center">
             <p className="mx-auto w-fit rounded-full border border-hairline bg-white px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-wine">
-              Dknottai by Dknott Photography · Private galleries
+              Dknott by Dknott Photography · Private galleries
             </p>
             <h1 className="mx-auto mt-7 max-w-[820px] font-serif text-[46px] leading-[1.06] sm:text-[72px]">
               Every couple keeps their photos{" "}
@@ -563,7 +563,7 @@ export default function Home() {
               </Link>
             </div>
             <p className="mt-6 text-[13px] font-medium text-warmgrey">
-              Dknottai by Dknott Photography, for weddings, receptions and celebrations.
+              Dknott by Dknott Photography, for weddings, receptions and celebrations.
             </p>
             <ProductFrame />
           </div>
@@ -631,7 +631,7 @@ export default function Home() {
                 of your couple gallery. Every guest finds only the photos
                 they appear in: scan the QR code at the venue, take one
                 selfie, and your photos are ready to download. No app, no
-                signup. Use the Dknottai | Events switch at the top any time.
+                signup. Use the Dknott | Events switch at the top any time.
               </p>
               <ul className="mt-6 space-y-3">
                 <Check>QR code at the venue, or a join link on WhatsApp</Check>
@@ -988,7 +988,7 @@ export default function Home() {
                     <th className="sticky left-0 bg-white px-6 py-4 font-bold"> </th>
                     <th className="px-6 py-4 font-bold">Google Drive / ZIP link</th>
                     <th className="px-6 py-4 font-bold">WhatsApp group dump</th>
-                    <th className="bg-sage px-6 py-4 font-bold text-[#2E4A34]">Dknottai</th>
+                    <th className="bg-sage px-6 py-4 font-bold text-[#2E4A34]">Dknott</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1122,7 +1122,7 @@ export default function Home() {
                   <img src="/dknott-logo-round.svg" alt="Dknott Photography" className="h-16 w-16 rounded-full border border-hairline object-cover" />
                 </p>
                 <p className="mt-4 max-w-[300px] text-[14px] leading-relaxed text-warmgrey">
-                  Dknottai: private PIN galleries for couples, by Dknott Photography.
+                  Dknott: private PIN galleries for couples, by Dknott Photography.
                   Your photos stay yours.
                 </p>
               </div>
@@ -1193,7 +1193,7 @@ export default function Home() {
               ))}
             </div>
             <div className="mt-14 flex flex-col items-center justify-between gap-3 border-t border-hairline pt-7 text-[13px] text-warmgrey sm:flex-row">
-              <p>© {new Date().getFullYear()} Dknott Photography · Dknottai</p>
+              <p>© {new Date().getFullYear()} Dknott Photography · Dknott</p>
               <p>Private galleries. Your photos stay yours.</p>
             </div>
           </div>
