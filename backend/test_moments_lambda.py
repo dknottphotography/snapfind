@@ -124,7 +124,7 @@ class ApiFlowTest(unittest.TestCase):
     def test_health(self):
         # Public health is status-only (no infra details).
         data = self.client.get("/api/health").get_json()
-        self.assertEqual(data, {"status": "ok"})
+        self.assertEqual(data, {"status": "ok", "gallery_storage": "s3", "database": "dynamodb"})
 
     def test_gallery_slug_dedupe_and_pin_unlock(self):
         g1 = self._gallery()
