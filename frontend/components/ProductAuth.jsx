@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import {
   login,
-  signup,
   saveAuth,
   clearAuth,
   getToken,
@@ -176,9 +175,7 @@ function AuthShell({ product, cfg, mode, children }) {
             <ProductToggle
               product={product}
               hrefs={
-                mode === "signup"
-                  ? { moments: "/signup", events: "/events-signup" }
-                  : { moments: "/login", events: "/events-login" }
+                { moments: "/login", events: "/events-login" }
               }
             />
           </div>
@@ -362,13 +359,7 @@ export function ProductLogin({ product = "moments" }) {
         </button>
 
         <p className="mt-6 text-center text-sm text-warmgrey">
-          New here?{" "}
-          <Link
-            href={cfg.signup}
-            className="font-semibold text-wine underline-offset-2 hover:underline"
-          >
-            Create a {cfg.brand} account
-          </Link>
+          Accounts are invite-only — contact Dknott Photography for access.
         </p>
         <p className="mt-3 text-center text-sm text-warmgrey">
           Looking for {cfg.otherBrand}?{" "}
@@ -385,166 +376,26 @@ export function ProductLogin({ product = "moments" }) {
 }
 
 export function ProductSignup({ product = "moments" }) {
+  // Public signup is closed (invite-only studio). The route stays so
+  // old links land on an explanation instead of a dead form; the
+  // backend also rejects signup with 403.
   const cfg = CONFIG[product] || CONFIG.moments;
-  const router = useExistingSession(product, cfg);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
-  const [fieldErrors, setFieldErrors] = useState({});
-  const [loading, setLoading] = useState(false);
-  const clearErr = (key) => setFieldErrors((f) => ({ ...f, [key]: "" }));
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    const errs = {};
-    if (!name.trim()) errs.name = "Please enter your name.";
-    if (!email.trim()) errs.email = "Please enter your email.";
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
-      errs.email = "That email does not look complete.";
-    if (!phone.trim()) errs.phone = "Please enter your phone number.";
-    if (!password) errs.password = "Please choose a password.";
-    else if (password.length < 6)
-      errs.password = "Password needs at least 6 characters.";
-    setFieldErrors(errs);
-    if (Object.keys(errs).length) return;
-    setError("");
-    setLoading(true);
-    try {
-      const data = await signup(
-        name.trim(),
-        email.trim(),
-        password,
-        phone.trim(),
-        product
-      );
-      if (data.user?.product && data.user.product !== product) {
-        setError(wrongProductMessage(cfg));
-        setLoading(false);
-        return;
-      }
-      saveAuth(data.token, data.user, product);
-      router.push(data.user.role === "admin" ? cfg.studio : cfg.guestHome);
-    } catch (err) {
-      setError(err.message);
-      setLoading(false);
-    }
-  };
-
   return (
     <AuthShell product={product} cfg={cfg} mode="signup">
-      <form
-        onSubmit={handleSubmit}
-        noValidate
-        className="mx-auto flex w-full max-w-[400px] flex-1 flex-col justify-center py-12"
-      >
+      <div className="mx-auto flex w-full max-w-[400px] flex-1 flex-col justify-center py-12">
         <p className="eyebrow">{cfg.brand} · Photographer studio</p>
         <h1 className="mt-3 font-serif text-[44px] leading-[1.05]">
-          Create your <em className="text-wine">account</em>
+          Invite <em className="text-wine">only</em>
         </h1>
-        <p className="mt-2.5 text-[15px] leading-relaxed text-warmgrey">
-          {cfg.signupCopy}
+        <p className="mt-4 text-[15px] leading-relaxed text-warmgrey">
+          {cfg.brand} accounts are created by invitation only. If you
+          shoot with Dknott Photography, ask the studio to set up your
+          login — then sign in below.
         </p>
-
-        {error && (
-          <div
-            role="alert"
-            className="mt-5 rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-sm font-medium text-[#B32626]"
-          >
-            {error}
-          </div>
-        )}
-
-        <label className="mt-8 block text-sm font-semibold text-ink">
-          Name
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              clearErr("name");
-            }}
-            className={inputCls(fieldErrors.name)}
-            placeholder="Your name"
-            autoComplete="name"
-          />
-        </label>
-        <FieldError>{fieldErrors.name}</FieldError>
-
-        <label className="mt-5 block text-sm font-semibold text-ink">
-          Email
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              clearErr("email");
-            }}
-            className={inputCls(fieldErrors.email)}
-            placeholder="you@example.com"
-            autoComplete="email"
-          />
-        </label>
-        <FieldError>{fieldErrors.email}</FieldError>
-
-        <label className="mt-5 block text-sm font-semibold text-ink">
-          Phone number
-          <input
-            type="tel"
-            value={phone}
-            onChange={(e) => {
-              setPhone(e.target.value);
-              clearErr("phone");
-            }}
-            className={inputCls(fieldErrors.phone)}
-            placeholder="+91 98765 43210"
-            autoComplete="tel"
-          />
-        </label>
-        <FieldError>{fieldErrors.phone}</FieldError>
-
-        <label className="mt-5 block text-sm font-semibold text-ink">
-          Password
-          <div className="relative">
-            <input
-              type={showPassword ? "text" : "password"}
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                clearErr("password");
-              }}
-              className={inputCls(fieldErrors.password) + " pr-16"}
-              placeholder="At least 6 characters"
-              autoComplete="new-password"
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword((v) => !v)}
-              className="absolute inset-y-0 right-0 min-h-[44px] px-4 text-sm font-semibold text-wine"
-              aria-label={showPassword ? "Hide password" : "Show password"}
-            >
-              {showPassword ? "Hide" : "Show"}
-            </button>
-          </div>
-        </label>
-        <FieldError>{fieldErrors.password}</FieldError>
-
-        <button type="submit" disabled={loading} className="btn-primary mt-8 w-full">
-          {loading ? "Creating account…" : `Create ${cfg.brand} account`}
-        </button>
-
+        <Link href={cfg.login} className="btn-primary mt-8 w-full text-center">
+          Log in to {cfg.brand}
+        </Link>
         <p className="mt-6 text-center text-sm text-warmgrey">
-          Already have one?{" "}
-          <Link
-            href={cfg.login}
-            className="font-semibold text-wine underline-offset-2 hover:underline"
-          >
-            Log in to {cfg.brand}
-          </Link>
-        </p>
-        <p className="mt-3 text-center text-sm text-warmgrey">
           Looking for {cfg.otherBrand}?{" "}
           <Link
             href={cfg.otherLogin}
@@ -553,7 +404,7 @@ export function ProductSignup({ product = "moments" }) {
             Log in there
           </Link>
         </p>
-      </form>
+      </div>
     </AuthShell>
   );
 }

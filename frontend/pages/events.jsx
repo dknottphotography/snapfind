@@ -831,7 +831,6 @@ export default function EventsPage() {
                   head: "Photographer",
                   links: [
                     ["/events-login", "Photographer login"],
-                    ["/events-signup", "Create account"],
                     ["/events-admin", "Events studio"],
                   ],
                 },

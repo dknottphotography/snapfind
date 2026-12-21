@@ -94,10 +94,14 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       Description: Moments API (Flask on Lambda)
+      # API-level throttle (per-account stage limits): bounds brute
+      # force / abuse bursts; app-level lockouts are in app.py.
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
       CorsConfiguration:
         AllowOrigins:
           - https://dknottai.dknottphotography.in
-          - https://moments.dknottphotography.in
           - http://localhost:3000
         AllowMethods:
           - GET
@@ -133,6 +137,7 @@ Resources:
           MEDIA_TABLE: !Ref MediaTable
           EVENTS_TABLE: !Ref EventsTable
           EVENT_MEDIA_TABLE: !Ref EventMediaTable
+          RATE_LIMIT_TABLE: !Ref RateLimitsTable
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
@@ -172,6 +177,7 @@ Resources:
                 - !Sub "${EventsTable.Arn}/index/*"
                 - !GetAtt EventMediaTable.Arn
                 - !Sub "${EventMediaTable.Arn}/index/*"
+                - !GetAtt RateLimitsTable.Arn
             - Sid: RekognitionCreateCollection
               # CreateCollection has no resource-level ARN in IAM.
               Effect: Allow
@@ -552,6 +558,31 @@ Resources:
       SSESpecification:
         SSEEnabled: true
 
+  # Fixed-window rate-limit/lockout counters (PIN, login, selfie
+  # search). On-demand billing: the provisioned tables above already
+  # use 24/25 of the always-free capacity, and this table's traffic
+  # is tiny (one small item per locked/limited key). Items expire via
+  # TTL on expires_at (epoch seconds); PK id is sha256(key), so no
+  # raw IPs/emails are stored.
+  RateLimitsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: moments-rate-limits
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+
 Outputs:
   ApiUrl:
     Description: >-
@@ -578,6 +609,8 @@ Outputs:
     Value: !Ref EventsTable
   EventMediaTableName:
     Value: !Ref EventMediaTable
+  RateLimitsTableName:
+    Value: !Ref RateLimitsTable
   BucketName:
     Description: Existing media bucket referenced by this stack.
     Value: !Ref BucketName

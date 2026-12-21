@@ -138,12 +138,7 @@ async function api(path, { method = "GET", body, formData, product } = {}) {
 
 // ---------- auth ----------
 
-export const signup = (name, email, password, phone, product = "moments") =>
-  api("/api/auth/signup", {
-    method: "POST",
-    product: normalizeProduct(product),
-    body: { name, email, password, phone, product: normalizeProduct(product) },
-  });
+// Public signup is closed (invite-only); no signup client call.
 
 export const login = (email, password, product = "moments") =>
   api("/api/auth/login", {
