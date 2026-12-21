@@ -24,7 +24,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://res.cloudinary.com https://*.s3.ap-southeast-2.amazonaws.com; media-src 'self' blob: https://*.s3.ap-southeast-2.amazonaws.com; connect-src 'self' https://*.execute-api.ap-southeast-2.amazonaws.com https://*.s3.ap-southeast-2.amazonaws.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://res.cloudinary.com https://*.s3.ap-southeast-2.amazonaws.com https://*.s3.amazonaws.com; media-src 'self' blob: https://*.s3.ap-southeast-2.amazonaws.com https://*.s3.amazonaws.com; connect-src 'self' https://*.execute-api.ap-southeast-2.amazonaws.com https://*.s3.ap-southeast-2.amazonaws.com https://*.s3.amazonaws.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
         },
         {
           "key": "X-Frame-Options",
