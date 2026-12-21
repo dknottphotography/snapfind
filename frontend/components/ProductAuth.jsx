@@ -20,7 +20,7 @@ import ProductToggle from "./ProductToggle";
 // (/admin for Moments, /events-admin for Dknott Events).
 const CONFIG = {
   moments: {
-    brand: "Moments",
+    brand: "Dknottai",
     home: "/",
     login: "/login",
     signup: "/signup",
@@ -30,11 +30,11 @@ const CONFIG = {
     otherBrand: "Dknott Events",
     loginTitle: "Dknottai",
     signupTitle: "Dknottai",
-    loginCopy: "Log in to your Moments photographer studio.",
+    loginCopy: "Log in to your Dknottai photographer studio.",
     signupCopy:
-      "One Moments account for your studio — create private galleries for every couple you shoot.",
-    footer: "Moments by Dknott Photography · For photographers & couples",
-    panelEyebrow: "Moments · For photographers & couples",
+      "One Dknottai account for your studio — create private galleries for every couple you shoot.",
+    footer: "Dknottai by Dknott Photography · For photographers & couples",
+    panelEyebrow: "Dknottai · For photographers & couples",
     loginPhoto:
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1789970665/img1.jpg",
     loginPhotoMobile:
@@ -67,7 +67,7 @@ const CONFIG = {
     studio: "/events-admin",
     guestHome: "/event",
     otherLogin: "/login",
-    otherBrand: "Moments",
+    otherBrand: "Dknottai",
     loginTitle: "Dknottai",
     signupTitle: "Dknottai",
     loginCopy: "Log in to your Dknott Events photographer studio.",
@@ -95,7 +95,7 @@ const CONFIG = {
       "No app, no signup for guests.",
     ],
     loginPanelCopy:
-      "Upload the event, share one QR code at the venue, and guests get back only the moments they appear in.",
+      "Upload the event, share one QR code at the venue, and guests get back only the photos they appear in.",
     signupPanelCopy:
       "Create an event, upload its photos, and share the guest QR or join link — each guest checks in with one selfie and downloads only their photos.",
   },

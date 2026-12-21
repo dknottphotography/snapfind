@@ -4,8 +4,8 @@ import Navbar from "../components/Navbar";
 
 const SECTIONS = [
   {
-    title: "What Moments is",
-    body: "Moments is a private photo and video gallery service by Dknott Photography. A photographer creates a gallery for a couple, uploads their photos and videos, protects the gallery with a 4-digit PIN, and shares a private link or QR code with the couple.",
+    title: "What Dknottai is",
+    body: "Dknottai is a private photo and video gallery service by Dknott Photography. A photographer creates a gallery for a couple, uploads their photos and videos, protects the gallery with a 4-digit PIN, and shares a private link or QR code with the couple.",
   },
   {
     title: "PIN-private galleries",
@@ -21,11 +21,11 @@ const SECTIONS = [
   },
   {
     title: "Sharing on WhatsApp",
-    body: "Galleries are usually shared by sending the private link and PIN through WhatsApp. That message is sent by the photographer from their own WhatsApp; Moments does not read your WhatsApp chats or contacts. Anyone who has both the link and the PIN can open the gallery, so treat the PIN like a house key.",
+    body: "Galleries are usually shared by sending the private link and PIN through WhatsApp. That message is sent by the photographer from their own WhatsApp; Dknottai does not read your WhatsApp chats or contacts. Anyone who has both the link and the PIN can open the gallery, so treat the PIN like a house key.",
   },
   {
     title: "Downloads and favourites",
-    body: "The couple can download photos in Original or Optimized quality from inside the gallery. Favourites marked in the gallery are stored only on that device's browser, not on our servers. The gallery colour theme chosen on the Moments website is also remembered only on that device.",
+    body: "The couple can download photos in Original or Optimized quality from inside the gallery. Favourites marked in the gallery are stored only on that device's browser, not on our servers. The gallery colour theme chosen on the Dknottai website is also remembered only on that device.",
   },
   {
     title: "Accounts",
@@ -48,7 +48,7 @@ export default function PrivacyPage() {
         <title>Dknottai</title>
         <meta
           name="description"
-          content="How Moments by Dknott Photography handles PIN-private galleries, photos, WhatsApp sharing and downloads."
+          content="How Dknottai by Dknott Photography handles PIN-private galleries, photos, WhatsApp sharing and downloads."
         />
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
@@ -59,7 +59,7 @@ export default function PrivacyPage() {
             Privacy <em className="text-wine">Policy</em>
           </h1>
           <p className="mt-4 text-[16px] leading-relaxed text-warmgrey">
-            Moments private galleries and Dknott Events, by Dknott Photography.
+            Dknottai private galleries and Dknott Events, by Dknott Photography.
             Last updated 20 December 2026.
           </p>
           <div className="mt-12 space-y-10">
@@ -72,7 +72,7 @@ export default function PrivacyPage() {
           </div>
           <div className="mt-16 flex flex-wrap gap-3.5 border-t border-hairline pt-10">
             <Link href="/terms" className="btn-secondary">Terms of Service</Link>
-            <Link href="/" className="btn-primary">Back to Moments</Link>
+            <Link href="/" className="btn-primary">Back to Dknottai</Link>
           </div>
         </main>
       </div>

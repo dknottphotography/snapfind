@@ -737,7 +737,7 @@ export default function AdminPage() {
           ? `Upload stopped — ${savedCount} of ${files.length} saved.`
           : errs.length
             ? `Saved ${savedCount} of ${files.length}. ${errs[0]}`
-            : `Uploaded ${savedCount} file${savedCount === 1 ? "" : "s"}${targetFolder ? ` in the ${targetFolder} folder` : ""}.${processingCount ? " Previews are being prepared — refresh in a moment to see them." : ""}`
+            : `Uploaded ${savedCount} file${savedCount === 1 ? "" : "s"}${targetFolder ? ` in the ${targetFolder} folder` : ""}.${processingCount ? " Previews are being prepared — refresh shortly to see them." : ""}`
       );
     } catch (err) {
       setError(err.message);
@@ -833,7 +833,7 @@ export default function AdminPage() {
   if (notAdmin) {
     return (
       <div className="min-h-screen bg-ivory text-ink">
-        <StudioHeader studioName="Moments Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
+        <StudioHeader studioName="Dknottai Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
         <div className="mx-auto max-w-xl px-5 pb-24 pt-32 text-center sm:px-8">
           <h1 style={serif} className="text-4xl font-normal">Admins only</h1>
           <p className="mt-3 text-sm leading-relaxed" style={{ color: MUTED }}>
@@ -858,7 +858,7 @@ export default function AdminPage() {
         <title>Dknottai</title>
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
-        <StudioHeader studioName="Moments Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
+        <StudioHeader studioName="Dknottai Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
 
         <div className="mx-auto grid w-full max-w-[1600px] gap-8 px-5 pb-16 pt-24 sm:px-8 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-6 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}

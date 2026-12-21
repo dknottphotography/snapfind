@@ -72,7 +72,7 @@ const SOLUTIONS = [
     img: PHOTOS.solPrivate,
     alt: "Couple laughing together at their celebration",
     title: "Sharing that stays private",
-    copy: "Nobody browses anyone else's moments. Each guest gets their own photos, ready to download.",
+    copy: "Nobody browses anyone else's photos. Each guest gets their own photos, ready to download.",
     href: "/events#how-it-works",
     cta: "See how it works",
   },
@@ -123,7 +123,7 @@ const STEPS = [
   {
     n: "04",
     title: "Gallery finds you",
-    copy: "Your face is matched across every photo, group shots included, and your moments are assembled for download.",
+    copy: "Your face is matched across every photo, group shots included, and your photos are assembled for download.",
   },
 ];
 
@@ -209,7 +209,7 @@ export default function EventsPage() {
             </h1>
             <p className="mx-auto mt-6 max-w-[560px] text-[17px] leading-relaxed text-warmgrey">
               The photographer uploads the event. Guests scan a QR code, take
-              one selfie, and get back only the moments they are in — group
+              one selfie, and get back only the photos they are in — group
               shots included, nothing to install.
             </p>
             <div className="mt-9 flex flex-wrap items-center justify-center gap-3.5">
@@ -391,7 +391,7 @@ export default function EventsPage() {
                   img: PHOTOS.updDeliver,
                   alt: "Couple embracing in a field at sunset",
                   title: "Deliver",
-                  copy: "Guests download only their own moments, straight to their phone.",
+                  copy: "Guests download only their own photos, straight to their phone.",
                   note: "Only-my-photos, ready to keep",
                 },
               ].map((c) => (
@@ -610,7 +610,7 @@ export default function EventsPage() {
               <div className="order-1 lg:order-2">
                 <Eyebrow>Instant downloads</Eyebrow>
                 <h2 className="mt-4 font-serif text-[38px] leading-[1.12] sm:text-[48px]">
-                  Keep the moments, <em className="text-wine">not the folder.</em>
+                  Keep the photos, <em className="text-wine">not the folder.</em>
                 </h2>
                 <p className="mt-4 max-w-[480px] text-[16px] leading-relaxed text-warmgrey">
                   Guests download a single favourite or every matched photo
@@ -783,7 +783,7 @@ export default function EventsPage() {
           <div className="relative mx-auto max-w-[760px] text-center">
             <Eyebrow center>Dknott Events</Eyebrow>
             <h2 className="mt-5 font-serif text-[44px] leading-[1.08] sm:text-[64px]">
-              Your moments are waiting. <em className="text-wine">Go find them.</em>
+              Your photos are waiting. <em className="text-wine">Go find them.</em>
             </h2>
             <p className="mx-auto mt-5 max-w-[560px] text-[16px] leading-relaxed text-warmgrey">
               Got an event QR or code from your photographer? Open it, take
