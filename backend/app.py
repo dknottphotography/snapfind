@@ -708,7 +708,7 @@ def rename_gallery(gallery_id):
 
 
 # ------------------------------------------------- admin: direct-to-S3 upload
-MAX_PRESIGN_FILES = 200
+MAX_PRESIGN_FILES = 1000
 MAX_FILE_MB = int(os.environ.get("MAX_UPLOAD_MB", "2048"))
 
 
