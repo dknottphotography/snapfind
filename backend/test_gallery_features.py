@@ -1,0 +1,297 @@
+"""ve.ai-inspired gallery features: PIN display, client/guest PIN,
+download controls, online/expiry, folder/bulk/reorder, visitor/CTA,
+collaborators, insights. Memory store + FakeS3, no AWS."""
+import os
+import sys
+import unittest
+
+os.environ.setdefault("MOMENTS_DB", "memory")
+os.environ.setdefault("S3_BUCKET", "dknott-moments-media")
+os.environ.setdefault("AWS_REGION", "ap-southeast-2")
+os.environ.setdefault("AWS_ACCESS_KEY_ID", "test-key")
+os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test-secret")
+os.environ.setdefault("ADMIN_EMAIL", "admin@test.local")
+os.environ.setdefault("ADMIN_PASSWORD", "admin-pass-123")
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import gallery_s3  # noqa: E402
+from store import GalleryMedia, MemoryStore, User, set_store_for_tests  # noqa: E402
+from test_moments_lambda import FakeS3  # noqa: E402
+
+
+class GalleryFeaturesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import app as app_module
+        cls.mod = app_module
+        cls.app = app_module.app
+
+    def setUp(self):
+        self.store = MemoryStore()
+        set_store_for_tests(self.store)
+        self.mod._admin_ensured = False
+        self.s3 = FakeS3()
+        gallery_s3.set_client_for_tests(self.s3)
+        self.client = self.app.test_client()
+        resp = self.client.post("/api/auth/login", json={
+            "email": "admin@test.local", "password": "admin-pass-123"})
+        self.h = {"Authorization": f"Bearer {resp.get_json()['token']}"}
+        g = self.client.post("/api/admin/galleries",
+                             json={"name": "Asha Ravi"}, headers=self.h)
+        self.g = g.get_json()["gallery"]
+        self.media = []
+        for i, folder in enumerate(["Haldi", "Haldi", "Wedding"]):
+            m = GalleryMedia(gallery_id=self.g["id"], filename=f"p{i}.jpg",
+                             status="ready", folder=folder,
+                             s3_key=f"originals/p{i}.jpg",
+                             s3_preview_key=f"previews/p{i}.jpg",
+                             s3_full_key=f"full/p{i}.jpg")
+            self.store.put_media(m)
+            self.s3.objects[m.s3_key] = (b"x", "image/jpeg")
+            self.media.append(m)
+
+    def tearDown(self):
+        gallery_s3.set_client_for_tests(None)
+
+    def _pins(self):
+        r = self.client.put(f"/api/admin/galleries/{self.g['id']}/passcode",
+                            json={"passcode": "4021", "guest_passcode": "2468"},
+                            headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        return r.get_json()
+
+    def _unlock(self, pin):
+        return self.client.post(f"/api/gallery/{self.g['slug']}/unlock",
+                                json={"passcode": pin})
+
+    def test_pin_display_admin_only_and_roles(self):
+        data = self._pins()
+        self.assertEqual(data["pin_display"], "4021")
+        self.assertEqual(data["guest_pin_display"], "2468")
+        listed = self.client.get("/api/admin/galleries", headers=self.h).get_json()
+        self.assertEqual(listed["galleries"][0]["pin_display"], "4021")
+        public = self.client.get(f"/api/gallery/{self.g['slug']}").get_json()
+        self.assertNotIn("4021", str(public))
+        self.assertNotIn("pin_display", str(public))
+        self.assertEqual(self._unlock("4021").get_json()["role"], "client")
+        self.assertEqual(self._unlock("2468").get_json()["role"], "guest")
+        same = self.client.put(f"/api/admin/galleries/{self.g['id']}/passcode",
+                               json={"guest_passcode": "4021"}, headers=self.h)
+        self.assertEqual(same.status_code, 400)
+
+    def test_download_controls_enforced(self):
+        self._pins()
+        self.client.patch(f"/api/admin/galleries/{self.g['id']}/settings",
+                          json={"client_download": "originals",
+                                "guest_download": "off"}, headers=self.h)
+        for pin, expect in (("4021", "originals/"), ("2468", "")):
+            token = self._unlock(pin).get_json()["token"]
+            media = self.client.get(
+                f"/api/gallery/{self.g['slug']}/media",
+                headers={"Authorization": f"Bearer {token}"}).get_json()["media"]
+            if expect:
+                self.assertIn(expect, media[0]["download_url"])
+            else:
+                self.assertEqual(media[0]["download_url"], "")
+                self.assertTrue(media[0]["url"])  # viewing still works
+                self.assertNotIn("clean_url", media[0])
+
+    def test_offline_and_expiry_block_guest_not_admin(self):
+        self._pins()
+        self.client.patch(f"/api/admin/galleries/{self.g['id']}/settings",
+                          json={"is_online": False}, headers=self.h)
+        self.assertEqual(self._unlock("4021").status_code, 403)
+        admin = self.client.get(f"/api/admin/galleries/{self.g['id']}/media",
+                                headers=self.h)
+        self.assertEqual(admin.status_code, 200)
+        self.client.patch(f"/api/admin/galleries/{self.g['id']}/settings",
+                          json={"is_online": True, "expiry_date": "2020-01-01"},
+                          headers=self.h)
+        self.assertEqual(self._unlock("4021").status_code, 403)
+
+    def test_folder_delete_bulk_move_reorder(self):
+        bad = self.client.delete( f"/api/admin/galleries/{self.g['id']}/folder",
+            json={"folder": "Haldi", "confirm": "haldi"}, headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+        ok = self.client.delete( f"/api/admin/galleries/{self.g['id']}/folder",
+            json={"folder": "Haldi", "confirm": "Haldi"}, headers=self.h)
+        self.assertEqual(ok.get_json()["deleted"], 2)
+        move = self.client.post(
+            f"/api/admin/galleries/{self.g['id']}/media/bulk",
+            json={"action": "move", "media_ids": [self.media[2].id],
+                  "folder": "Reception"}, headers=self.h)
+        self.assertEqual(move.get_json()["done"], 1)
+        self.assertEqual(self.store.get_media(self.media[2].id).folder,
+                         "Reception")
+        order = self.client.put(
+            f"/api/admin/galleries/{self.g['id']}/media/order",
+            json={"media_ids": [self.media[2].id]}, headers=self.h)
+        self.assertEqual(order.get_json()["media"][0]["id"], self.media[2].id)
+
+    def test_media_edit_endpoint_regenerates_original_untouched(self):
+        from test_moments_lambda import make_photo_bytes
+        original = make_photo_bytes(800, 600)
+        self.s3.objects[self.media[0].s3_key] = (original, "image/jpeg")
+        r = self.client.put(
+            f"/api/admin/gallery-media/{self.media[0].id}/edit",
+            json={"edit": {"aspect": "1:1", "zoom": 1.5, "brightness": 1.1},
+                  "size": 9, "position": "left"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["media"]["edit"]["aspect"], "1:1")
+        self.assertEqual(self.s3.objects[self.media[0].s3_key][0], original)
+        from PIL import Image
+        import io as _io
+        preview = Image.open(_io.BytesIO(
+            self.s3.objects[self.media[0].s3_preview_key][0]))
+        self.assertEqual(preview.size[0], preview.size[1])  # square crop
+        reset = self.client.put(
+            f"/api/admin/gallery-media/{self.media[0].id}/edit",
+            json={"edit": {}}, headers=self.h)
+        self.assertEqual(reset.get_json()["media"]["edit"], {})
+
+    def test_visitor_cta_insights_collaborator(self):
+        self._pins()
+        self.client.patch(f"/api/admin/galleries/{self.g['id']}/settings",
+                          json={"visitor_form_enabled": True,
+                                "cta_enabled": True, "cta_text": "Book us",
+                                "cta_url": "https://example.com",
+                                "gallery_date": "2026-12-20"}, headers=self.h)
+        self.client.get(f"/api/gallery/{self.g['slug']}")
+        token = self._unlock("2468").get_json()["token"]
+        gh = {"Authorization": f"Bearer {token}"}
+        media = self.client.get(f"/api/gallery/{self.g['slug']}/media",
+                                headers=gh).get_json()
+        self.assertEqual(media["cta"]["text"], "Book us")
+        self.assertTrue(media["visitor_form_enabled"])
+        v = self.client.post(f"/api/gallery/{self.g['slug']}/visitor",
+                             json={"name": "Guest One",
+                                   "email": "g@example.com",
+                                   "phone": "+91 9999999999"}, headers=gh)
+        self.assertEqual(v.status_code, 201)
+        self.client.post(f"/api/gallery/{self.g['slug']}/download-count",
+                         headers=gh)
+        settings = self.client.get(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            headers=self.h).get_json()
+        self.assertEqual(settings["visitors"][0]["name"], "Guest One")
+        ins = settings["gallery"]["insights"]
+        self.assertGreaterEqual(ins["views"], 1)
+        self.assertGreaterEqual(ins["pin_opens"], 1)
+        self.assertEqual(ins["downloads"], 1)
+        # Collaborator: existing moments admin, view-only.
+        other = User(name="Second", email="second@test.local",
+                     role="admin", product="moments")
+        other.set_password("second-pass-123")
+        self.store.put_user(other)
+        bad = self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"collaborators": [{"email": "nobody@test.local",
+                                     "role": "view"}]}, headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+        self.client.patch(f"/api/admin/galleries/{self.g['id']}/settings",
+                          json={"collaborators": [
+                              {"email": "second@test.local", "role": "view"}]},
+                          headers=self.h)
+        login = self.client.post("/api/auth/login", json={
+            "email": "second@test.local", "password": "second-pass-123"})
+        oh = {"Authorization": f"Bearer {login.get_json()['token']}"}
+        listed = self.client.get("/api/admin/galleries", headers=oh).get_json()
+        self.assertEqual(listed["galleries"][0]["access"], "view")
+        denied = self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"is_online": False}, headers=oh)
+        self.assertEqual(denied.status_code, 403)
+
+
+    def test_gradient_theme_stored_and_validated(self):
+        self._pins()
+        r = self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"theme": "wine-rose"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["gallery"]["theme"], "wine-rose")
+        public = self.client.get(f"/api/gallery/{self.g['slug']}").get_json()
+        self.assertEqual(public["gallery"]["theme"], "wine-rose")
+        # Existing (pre-gradient) theme ids still accepted.
+        r = self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"theme": "ivory"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        bad = self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"theme": "not-a-theme"}, headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+
+
+    def test_contact_number_stored_and_validated(self):
+        r = self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"contact_number": "98765 43210"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["gallery"]["contact_number"],
+                         "+919876543210")
+        bad = self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"contact_number": "abc"}, headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+
+    def test_logo_detection_synthetic(self):
+        import io as _io
+        from PIL import Image, ImageDraw
+        import gallery_s3
+        # Plain photo-like gradient: no logo.
+        plain = Image.new("RGB", (1200, 800))
+        d = ImageDraw.Draw(plain)
+        for y in range(800):
+            d.line([(0, y), (1200, y)], fill=(90 + y // 8, 70, 80))
+        detected, score, _ = gallery_s3.detect_existing_logo(plain)
+        self.assertFalse(detected, score)
+        # Same image with our watermark printed bottom-left (9%).
+        stamped = gallery_s3._apply_watermark(plain.copy(), "white", 9, "left")
+        detected, score, pos = gallery_s3.detect_existing_logo(stamped)
+        self.assertTrue(detected, score)
+        self.assertEqual(pos, "left")
+        # Black logo bottom-right on a bright photo.
+        bright = Image.new("RGB", (1200, 800), (225, 215, 200))
+        stamped2 = gallery_s3._apply_watermark(bright.copy(), "black", 11, "right")
+        detected, score, pos = gallery_s3.detect_existing_logo(stamped2)
+        self.assertTrue(detected, score)
+        self.assertEqual(pos, "right")
+        # Derivatives skip second printing when told to.
+        buf = _io.BytesIO(); stamped.save(buf, format="JPEG")
+        preview, full = gallery_s3.make_photo_derivatives(
+            buf.getvalue(), "white", 9, "left", skip_watermark=True)
+        self.assertTrue(preview and full)
+
+    def test_filter_presets(self):
+        import gallery_s3
+        from PIL import Image
+        img = Image.new("RGB", (60, 40), (180, 90, 60))
+        for name in gallery_s3.FILTER_PRESETS:
+            out = gallery_s3.apply_filter_preset(img.copy(), name)
+            self.assertEqual(out.size, img.size, name)
+        bw = gallery_s3.apply_filter_preset(img.copy(), "bw")
+        r, g, b = bw.getpixel((0, 0))
+        self.assertEqual(r, g); self.assertEqual(g, b)
+        edit = gallery_s3.normalize_edit({"filter": "golden"})
+        self.assertEqual(edit["filter"], "golden")
+        self.assertEqual(gallery_s3.normalize_edit({"filter": "nope"}), {})
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ImageEditTest(unittest.TestCase):
+    def test_apply_edit_crop_rotate_adjust(self):
+        from PIL import Image
+        import gallery_s3 as gs
+        img = Image.new("RGB", (800, 600), (100, 100, 100))
+        out = gs.apply_image_edit(img, {"aspect": "1:1", "zoom": 2,
+                                        "pan_x": 1, "brightness": 1.2})
+        self.assertEqual(out.size, (300, 300))
+        rot = gs.apply_image_edit(img, {"rotate": 90})
+        self.assertEqual(rot.size, (600, 800))
+        self.assertEqual(gs.normalize_edit({"aspect": "bogus", "zoom": 99})["zoom"], 3.0)
+        self.assertEqual(gs.normalize_edit({}), {})

@@ -223,11 +223,51 @@ export const createGallery = (name) =>
 export const deleteGallery = (galleryId) =>
   api(`/api/admin/galleries/${galleryId}`, { method: "DELETE" });
 
-export const setGalleryPasscode = (galleryId, passcode) =>
+export const setGalleryPasscode = (galleryId, passcode, extra = {}) =>
   api(`/api/admin/galleries/${galleryId}/passcode`, {
     method: "PUT",
-    body: { passcode },
+    body: { ...(passcode !== undefined ? { passcode } : {}), ...extra },
   });
+
+export const getGallerySettings = (galleryId) =>
+  api(`/api/admin/galleries/${galleryId}/settings`);
+
+export const updateGallerySettings = (galleryId, fields) =>
+  api(`/api/admin/galleries/${galleryId}/settings`, {
+    method: "PATCH", body: fields,
+  });
+
+export const deleteGalleryFolder = (galleryId, folder, confirm) =>
+  api(`/api/admin/galleries/${galleryId}/folder`, {
+    method: "DELETE", body: { folder, confirm },
+  });
+
+export const bulkGalleryMedia = (galleryId, action, mediaIds, folder) =>
+  api(`/api/admin/galleries/${galleryId}/media/bulk`, {
+    method: "POST", body: { action, media_ids: mediaIds, folder },
+  });
+
+export const reorderGalleryMedia = (galleryId, mediaIds) =>
+  api(`/api/admin/galleries/${galleryId}/media/order`, {
+    method: "PUT", body: { media_ids: mediaIds },
+  });
+
+export async function submitGalleryVisitor(slug, token, visitor) {
+  const res = await fetch(`${API_URL}/api/gallery/${encodeURIComponent(slug)}/visitor`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(visitor),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
+  return data;
+}
+
+export function countGalleryDownload(slug, token) {
+  fetch(`${API_URL}/api/gallery/${encodeURIComponent(slug)}/download-count`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}` },
+  }).catch(() => {});
+}
 
 export const setGalleryCover = (galleryId, mediaId) =>
   api(`/api/admin/galleries/${galleryId}/cover`, {
@@ -245,6 +285,11 @@ export const setMediaWatermark = (mediaId, size, position) =>
   api(`/api/admin/gallery-media/${mediaId}/watermark`, {
     method: "PUT",
     body: { size, position },
+  });
+
+export const setMediaEdit = (mediaId, edit, size, position, logoOverride) =>
+  api(`/api/admin/gallery-media/${mediaId}/edit`, {
+    method: "PUT", body: { edit, size, position, logo_override: logoOverride },
   });
 
 export const setGalleryWatermark = (galleryId, size, position) =>
@@ -510,6 +555,7 @@ function normalizeEvent(raw) {
     photo_count:
       e.photo_count ?? e.stats?.photos ?? e.media_count ?? e.photos_count ?? 0,
     pin_required: !!(e.pin_required ?? e.pin_enabled ?? e.has_pin),
+    pin_display: e.pin_display || null,
     retention_days: e.retention_days ?? 60,
     expires_at: e.expires_at || e.expiry_date || null,
     // Admin stats (present in the admin list, absent in public info).

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import UploadDropzone from "./UploadDropzone";
+import SearchBar, { matchesQuery } from "./SearchBar";
+import ShareSheet from "./ShareSheet";
 import { IconCopy, IconDownload, IconLock, IconRefresh } from "./icons";
 import {
   createEvent,
@@ -75,8 +77,15 @@ export default function AdminEvents({ demoMode = false }) {
   const [media, setMedia] = useState([]);
   const [mediaLoading, setMediaLoading] = useState(false);
   const [mediaBusyId, setMediaBusyId] = useState(null);
+  const [eventSearch, setEventSearch] = useState("");
+  const [mediaSearch, setMediaSearch] = useState("");
+  const [shareOpen, setShareOpen] = useState(false);
 
   const selected = events.find((e) => e.id === selectedId) || null;
+  const filteredEvents = events.filter((ev) =>
+    matchesQuery(eventSearch, ev.name, ev.slug, ev.pin_display, ev.date));
+  const visibleMedia = media.filter((item) =>
+    matchesQuery(mediaSearch, item.filename));
 
   const joinUrl = useMemo(() => {
     if (!selected) return "";
@@ -338,7 +347,7 @@ export default function AdminEvents({ demoMode = false }) {
       if (demo) {
         setEvents((prev) =>
           prev.map((ev) =>
-            ev.id === selected.id ? { ...ev, pin_required: enable } : ev
+            ev.id === selected.id ? { ...ev, pin_required: enable, pin_display: enable ? newPin : null } : ev
           )
         );
       } else {
@@ -541,19 +550,27 @@ export default function AdminEvents({ demoMode = false }) {
           </form>
 
           <p className="eyebrow eyebrow-grey mt-8">Your events</p>
+          <SearchBar className="mt-3" id="event-search" value={eventSearch}
+            onChange={setEventSearch} placeholder="Search name, link or PIN…"
+            resultCount={filteredEvents.length} totalCount={events.length} />
           <div className="mt-3 space-y-1">
             {loading && <p className="text-sm text-warmgrey">Loading events…</p>}
+            {!loading && events.length > 0 && filteredEvents.length === 0 && (
+              <p className="text-sm leading-relaxed text-warmgrey">
+                No event matches “{eventSearch}”.
+              </p>
+            )}
             {!loading && events.length === 0 && (
               <p className="text-sm leading-relaxed text-warmgrey">
                 No events yet. Create the first one above — guests join with
                 its QR code.
               </p>
             )}
-            {events.map((ev) => (
+            {filteredEvents.map((ev) => (
               <button
                 key={ev.id}
                 type="button"
-                onClick={() => setSelectedId(ev.id)}
+                onClick={() => { setSelectedId(ev.id); setMediaSearch(""); }}
                 className="flex min-h-[52px] w-full items-center gap-3 rounded-[14px] px-3.5 py-2.5 text-left text-sm transition"
                 style={{
                   borderLeft: `3px solid ${ev.id === selectedId ? "#521324" : "transparent"}`,
@@ -583,7 +600,7 @@ export default function AdminEvents({ demoMode = false }) {
                   </span>
                   <span className="block text-xs text-warmgrey">
                     {ev.photo_count ?? 0} photos
-                    {ev.pin_required ? " · PIN on" : ""}
+                    {ev.pin_required ? ` · PIN ${ev.pin_display || "••••"}` : ""}
                     {ev.date ? ` · ${formatDate(ev.date)}` : ""}
                   </span>
                 </span>
@@ -614,7 +631,7 @@ export default function AdminEvents({ demoMode = false }) {
                     <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-warmgrey">
                       {selected.pin_required ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-sage px-2.5 py-0.5 text-xs font-semibold text-[#1E6B45]">
-                          <IconLock size={11} /> PIN on
+                          <IconLock size={11} /> PIN {selected.pin_display || "••••"}
                         </span>
                       ) : (
                         <span className="rounded-full bg-peach px-2.5 py-0.5 text-xs font-semibold text-[#8A5A12]">
@@ -670,6 +687,12 @@ export default function AdminEvents({ demoMode = false }) {
                       >
                         Preview guest page
                       </a>
+                      <button type="button" onClick={() => setShareOpen(true)}
+                        className={btnOutlineCls}>Share…</button>
+                      <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
+                        title={selected.name} url={joinUrl}
+                        text={`Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${joinUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`}
+                        qrUrl={qrPngDataUrl(joinUrl, 1024)} />
                     </div>
 
                     {/* PIN management */}
@@ -678,7 +701,7 @@ export default function AdminEvents({ demoMode = false }) {
                       {selected.pin_required ? (
                         <div className="mt-2 flex flex-wrap items-center gap-3">
                           <p className="text-sm text-warmgrey">
-                            Guests must enter the PIN before searching.
+                            Guests must enter PIN {selected.pin_display || "(set once to display)"} before searching.
                           </p>
                           <button
                             type="button"
@@ -808,6 +831,17 @@ export default function AdminEvents({ demoMode = false }) {
                     <IconRefresh size={15} /> Refresh
                   </button>
                 </div>
+                {media.length > 0 && (
+                  <SearchBar className="mt-4 max-w-md" id="event-media-search"
+                    value={mediaSearch} onChange={setMediaSearch} shortcut={false}
+                    placeholder="Search photos by filename…"
+                    resultCount={visibleMedia.length} totalCount={media.length} />
+                )}
+                {media.length > 0 && visibleMedia.length === 0 && (
+                  <p className="mt-4 text-sm text-warmgrey">
+                    No photo matches “{mediaSearch}”.
+                  </p>
+                )}
                 {mediaLoading && media.length === 0 && (
                   <p className="mt-4 text-sm text-warmgrey">Loading uploaded photos…</p>
                 )}
@@ -818,7 +852,7 @@ export default function AdminEvents({ demoMode = false }) {
                 )}
                 {media.length > 0 && (
                   <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
-                    {media.map((item) => (
+                    {visibleMedia.map((item) => (
                       <figure key={item.id} className="overflow-hidden rounded-[14px] border border-hairline bg-white">
                         <div className="relative aspect-square w-full bg-blush">
                           {item.url ? (
@@ -832,6 +866,10 @@ export default function AdminEvents({ demoMode = false }) {
                           <span className="absolute left-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[11px] font-semibold text-white">
                             {item.status}
                           </span>
+                          {item.has_logo && (
+                            <span className="absolute bottom-2 right-2 rounded-full bg-[rgba(31,157,99,0.9)] px-2 py-0.5 text-[11px] font-bold text-white"
+                              title="DKNOTT logo already present — not printed again">Logo ✓</span>
+                          )}
                           <span className="absolute right-2 top-2 rounded-full bg-[rgba(82,19,36,0.82)] px-2 py-0.5 text-[11px] font-semibold text-white">
                             {item.index_status === "indexed"
                               ? `${item.face_count} face${item.face_count === 1 ? "" : "s"}`

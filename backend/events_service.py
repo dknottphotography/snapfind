@@ -227,7 +227,18 @@ def process_event_media(store, event, media, force_reindex: bool = False):
             "Could not download the original event photo from S3.") from exc
 
     variant = gallery_s3.corner_variant(data)
-    preview_bytes, full_bytes = gallery_s3.make_photo_derivatives(data, variant)
+    try:
+        import io as _io
+        from PIL import Image as _Img, ImageOps as _Ops
+        _probe = _Ops.exif_transpose(_Img.open(_io.BytesIO(data)))
+        _probe.load()
+        detected, score, _pos = gallery_s3.detect_existing_logo(_probe)
+    except Exception:
+        detected, score = False, 0.0
+    media.has_logo = bool(detected)
+    media.logo_score = float(score or 0)
+    preview_bytes, full_bytes = gallery_s3.make_photo_derivatives(
+        data, variant, skip_watermark=bool(detected))
     gallery_s3._put_bytes(client, media.s3_preview_key, preview_bytes,
                           "image/jpeg", tier="preview")
     gallery_s3._put_bytes(client, media.s3_full_key, full_bytes,

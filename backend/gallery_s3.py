@@ -36,6 +36,7 @@ Pure AWS since 2026-12-18: in Lambda the execution role supplies
 credentials; locally AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY may be set.
 """
 import io
+import json
 import mimetypes
 import os
 import re
@@ -298,7 +299,194 @@ def _to_rgb(img):
     return img.convert("RGB")
 
 
-def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position="left"):
+EDIT_ASPECTS = {"free": None, "1:1": 1.0, "4:3": 4/3, "3:2": 3/2, "16:9": 16/9}
+FILTER_PRESETS = ("original", "vivid", "warm", "cool", "bw", "sepia",
+                  "fade", "golden", "rose", "moody")
+
+
+def normalize_edit(edit) -> dict:
+    """Validate/clamp edit params; {} = no edit."""
+    if not isinstance(edit, dict) or not edit:
+        return {}
+    aspect = edit.get("aspect") if edit.get("aspect") in EDIT_ASPECTS else "free"
+    def clamp(key, default, lo, hi):
+        try:
+            return max(lo, min(hi, float(edit.get(key, default))))
+        except (TypeError, ValueError):
+            return default
+    rotate = int(edit.get("rotate") or 0) % 360
+    if rotate not in (0, 90, 180, 270):
+        rotate = 0
+    out = {
+        "filter": edit.get("filter") if edit.get("filter") in FILTER_PRESETS else "original",
+        "aspect": aspect,
+        "zoom": clamp("zoom", 1.0, 1.0, 3.0),
+        "pan_x": clamp("pan_x", 0.0, -1.0, 1.0),
+        "pan_y": clamp("pan_y", 0.0, -1.0, 1.0),
+        "rotate": rotate,
+        "brightness": clamp("brightness", 1.0, 0.5, 1.5),
+        "contrast": clamp("contrast", 1.0, 0.5, 1.5),
+        "saturation": clamp("saturation", 1.0, 0.0, 2.0),
+    }
+    if (aspect == "free" and out["zoom"] == 1.0 and rotate == 0
+            and out["filter"] == "original"
+            and out["brightness"] == out["contrast"] == out["saturation"] == 1.0):
+        return {}
+    return out
+
+
+def apply_filter_preset(img, name):
+    """Photo filter presets (derivatives only). Channel gains/tints via
+    point/split-merge; no numpy needed."""
+    if name not in FILTER_PRESETS or name == "original":
+        return img
+    from PIL import Image, ImageEnhance, ImageOps
+    if name == "bw":
+        return ImageOps.autocontrast(img.convert("L")).convert("RGB")
+    if name == "sepia":
+        gray = ImageOps.autocontrast(img.convert("L"))
+        return Image.merge("RGB", (
+            gray.point(lambda v: min(255, int(v * 1.07))),
+            gray.point(lambda v: int(v * 0.88)),
+            gray.point(lambda v: int(v * 0.62))))
+    gains = {  # (r, g, b, saturation, contrast, brightness)
+        "vivid": (1.03, 1.0, 1.03, 1.45, 1.12, 1.02),
+        "warm": (1.12, 1.0, 0.86, 1.08, 1.02, 1.02),
+        "cool": (0.88, 1.0, 1.14, 1.05, 1.02, 1.0),
+        "fade": (1.02, 1.0, 0.98, 0.72, 0.82, 1.08),
+        "golden": (1.16, 1.02, 0.74, 1.18, 1.05, 1.04),
+        "rose": (1.12, 0.92, 1.0, 1.12, 1.0, 1.03),
+        "moody": (0.96, 0.98, 1.04, 0.82, 1.22, 0.88),
+    }[name]
+    r, g, b = img.split()
+    img = Image.merge("RGB", (
+        r.point(lambda v: min(255, int(v * gains[0]))),
+        g.point(lambda v: min(255, int(v * gains[1]))),
+        b.point(lambda v: min(255, int(v * gains[2])))))
+    img = ImageEnhance.Color(img).enhance(gains[3])
+    img = ImageEnhance.Contrast(img).enhance(gains[4])
+    return ImageEnhance.Brightness(img).enhance(gains[5])
+
+
+def apply_image_edit(img, edit):
+    """Crop/zoom/pan/rotate/adjust a PIL image. Original untouched
+    (derivatives only). Pan -1..1 shifts crop window within bounds."""
+    edit = normalize_edit(edit)
+    if not edit:
+        return img
+    from PIL import Image, ImageEnhance
+    rotate = edit["rotate"]
+    if rotate:
+        img = img.transpose({90: Image.ROTATE_270, 180: Image.ROTATE_180,
+                             270: Image.ROTATE_90}[rotate])
+    w, h = img.size
+    ratio = EDIT_ASPECTS[edit["aspect"]]
+    if ratio:
+        if w / h > ratio:
+            crop_w, crop_h = int(h * ratio), h
+        else:
+            crop_w, crop_h = w, int(w / ratio)
+    else:
+        crop_w, crop_h = w, h
+    zoom = edit["zoom"]
+    crop_w = max(16, int(crop_w / zoom))
+    crop_h = max(16, int(crop_h / zoom))
+    max_x, max_y = max(0, w - crop_w), max(0, h - crop_h)
+    x = int(max_x * (0.5 + edit["pan_x"] / 2))
+    y = int(max_y * (0.5 + edit["pan_y"] / 2))
+    img = img.crop((x, y, x + crop_w, y + crop_h))
+    img = apply_filter_preset(img, edit.get("filter", "original"))
+    if edit["brightness"] != 1.0:
+        img = ImageEnhance.Brightness(img).enhance(edit["brightness"])
+    if edit["contrast"] != 1.0:
+        img = ImageEnhance.Contrast(img).enhance(edit["contrast"])
+    if edit["saturation"] != 1.0:
+        img = ImageEnhance.Color(img).enhance(edit["saturation"])
+    return img
+
+
+def detect_existing_logo(img):
+    """Conservative DKNOTT-logo detection in bottom-left/right corners.
+
+    Template match: logo alpha mask (both variants, sizes 5-25% of
+    width, small position search) vs image luminance; a hit needs
+    high masked correlation AND logo pixels near the variant colour
+    AND strong contrast vs the surrounding corner. Returns
+    (detected: bool, score: float, position: str|None).
+    """
+    from PIL import Image
+    try:
+        work = _to_rgb(img.copy())
+        if work.width > 640:
+            work = work.resize((640, max(1, int(work.height * 640 / work.width))),
+                               Image.LANCZOS)
+        gray = work.convert("L")
+        gp = gray.load()
+        W, H = work.size
+        best = (0.0, None)
+        for variant in ("white", "black"):
+            logo = _load_logo(variant)
+            alpha = logo.getchannel("A")
+            bbox = alpha.getbbox()
+            if not bbox:
+                continue
+            alpha = alpha.crop(bbox)
+            for pct in (5, 7, 9, 11, 13, 16, 20, 25):
+                lw = max(12, int(W * pct / 100))
+                lh = max(6, int(alpha.height * lw / alpha.width))
+                if lh > H * 0.4:
+                    continue
+                mask = alpha.resize((lw, lh), Image.LANCZOS)
+                mp = mask.load()
+                step = max(1, int((lw * lh / 900) ** 0.5))
+                # Core logo pixels vs clear background; blended edge
+                # pixels (mid alpha) are excluded from scoring.
+                pts = [(x, y, mp[x, y] > 220)
+                       for y in range(0, lh, step) for x in range(0, lw, step)
+                       if mp[x, y] > 220 or mp[x, y] < 10]
+                if sum(1 for _, _, m in pts if m) < 20:
+                    continue
+                margin = max(4, int(W * 0.015))
+                for position in ("left", "right"):
+                    base_x = margin if position == "left" else W - lw - margin
+                    for dx in (-0.01, 0, 0.01, 0.02):
+                        for dy in (-0.01, 0, 0.01):
+                            ox = int(base_x + dx * W * (1 if position == "left" else -1))
+                            oy = int(H - lh - margin + dy * H)
+                            if ox < 0 or oy < 0 or ox + lw > W or oy + lh > H:
+                                continue
+                            vals = [(m, gp[ox + x, oy + y]) for x, y, m in pts]
+                            logo_vals = [v for m, v in vals if m]
+                            bg_vals = [v for m, v in vals if not m]
+                            if not bg_vals:
+                                continue
+                            lm = sum(logo_vals) / len(logo_vals)
+                            bm = sum(bg_vals) / len(bg_vals)
+                            if variant == "white":
+                                color_frac = sum(v > 170 for v in logo_vals) / len(logo_vals)
+                                diff = lm - bm
+                            else:
+                                color_frac = sum(v < 85 for v in logo_vals) / len(logo_vals)
+                                diff = bm - lm
+                            if color_frac < 0.58 or diff < 55:
+                                continue
+                            # Masked correlation (point-biserial).
+                            allv = [v for _, v in vals]
+                            mean = sum(allv) / len(allv)
+                            var = sum((v - mean) ** 2 for v in allv) / len(allv)
+                            if var <= 0:
+                                continue
+                            p_frac = len(logo_vals) / len(vals)
+                            corr = abs(lm - bm) / (var ** 0.5) * (p_frac * (1 - p_frac)) ** 0.5
+                            score = min(1.0, corr) * color_frac
+                            if score > best[0]:
+                                best = (score, position)
+        return (best[0] >= 0.55, round(best[0], 3), best[1])
+    except Exception:
+        return (False, 0.0, None)
+
+
+def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position="left", edit=None, skip_watermark=False):
     """Return (preview_jpeg_bytes, full_jpeg_bytes), both watermarked.
 
     EXIF orientation is respected. Raises GalleryStorageError when the
@@ -316,14 +504,16 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
             "Could not read this photo to create its watermarked copies."
         ) from exc
     variant = variant if variant in LOGO_FILES else "white"
+    img = apply_image_edit(_to_rgb(img), edit)
 
-    full = _apply_watermark(_to_rgb(img.copy()), variant, size, position)
+    full = img.copy() if skip_watermark else _apply_watermark(img.copy(), variant, size, position)
     full_buf = io.BytesIO()
     full.save(full_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
 
-    preview = _to_rgb(img.copy())
+    preview = img.copy()
     preview.thumbnail(PREVIEW_MAX, Image.LANCZOS)
-    preview = _apply_watermark(preview, variant, size, position)
+    if not skip_watermark:
+        preview = _apply_watermark(preview, variant, size, position)
     preview_buf = io.BytesIO()
     preview.save(preview_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
     return preview_buf.getvalue(), full_buf.getvalue()
@@ -671,8 +861,26 @@ def generate_derivatives(media) -> str:
             ) from exc
         position = getattr(media, "wm_position", None) or "left"
         variant = corner_variant(data, position)
+        # Existing-logo detection on the ORIGINAL (pre-edit): if the
+        # photo already carries the DKNOTT logo, don't print a second.
+        try:
+            from PIL import Image as _Img, ImageOps as _Ops
+            _probe = _Ops.exif_transpose(_Img.open(io.BytesIO(data)))
+            _probe.load()
+            detected, score, _pos = detect_existing_logo(_probe)
+        except Exception:
+            detected, score = False, 0.0
+        media.has_logo = bool(detected)
+        media.logo_score = float(score or 0)
+        override = getattr(media, "logo_override", "") or ""
+        skip_watermark = override == "none" or (detected and override != "force")
+        try:
+            edit = json.loads(getattr(media, "edit_json", "{}") or "{}")
+        except Exception:
+            edit = {}
         preview_bytes, full_bytes = make_photo_derivatives(
-            data, variant, media.wm_size, position)
+            data, variant, media.wm_size, position, edit=edit,
+            skip_watermark=skip_watermark)
         _put_bytes(client, media.s3_preview_key, preview_bytes,
                    "image/jpeg", tier="preview")
         _put_bytes(client, media.s3_full_key, full_bytes,

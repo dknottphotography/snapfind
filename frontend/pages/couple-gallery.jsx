@@ -4,7 +4,10 @@ import Head from "next/head";
 import {
   GALLERY_THEMES,
   readGalleryTheme,
+  resolveGalleryTheme,
 } from "../components/galleryThemes";
+import SearchBar, { matchesQuery } from "../components/SearchBar";
+import ShareSheet from "../components/ShareSheet";
 import {
   getGalleryPublic,
   unlockGallery,
@@ -12,6 +15,8 @@ import {
   getGalleryToken,
   saveGalleryToken,
   clearGalleryToken,
+  submitGalleryVisitor,
+  countGalleryDownload,
 } from "../lib/api";
 
 // STANDALONE PAGE — the couple's private gallery.
@@ -154,10 +159,16 @@ export default function CoupleGallery() {
     setTimeout(() => setToast(""), 2600);
   };
 
+  const [galleryMeta, setGalleryMeta] = useState(null);
+  const [visitor, setVisitor] = useState({ name: "", email: "", phone: "" });
+  const [visitorDone, setVisitorDone] = useState(false);
+  const [visitorError, setVisitorError] = useState("");
   const [viewer, setViewer] = useState(null); // {item, list}
   const [sheet, setSheet] = useState(null); // null | "download"
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [guestSearch, setGuestSearch] = useState("");
+  const [shareOpen, setShareOpen] = useState(false);
 
   // Favourites live on this device only.
   const [favs, setFavs] = useState([]);
@@ -201,6 +212,8 @@ export default function CoupleGallery() {
     getGalleryPublic(slug)
       .then((d) => {
         setEventInfo(d.gallery || d.event);
+        const t = resolveGalleryTheme((d.gallery || {}).theme);
+        if (t) setTheme(t);
         const saved = getGalleryToken(slug);
         if (saved) fetchMedia(saved, true);
       })
@@ -215,6 +228,10 @@ export default function CoupleGallery() {
     try {
       const data = await getGalleryMedia(slug, token);
       setMedia(data.media || []);
+      setGalleryMeta(data);
+      const t = resolveGalleryTheme(data.theme);
+      if (t) setTheme(t);
+      try { setVisitorDone(localStorage.getItem(`moments:visitor:${slug}`) === "1"); } catch {}
       setUnlocked(true);
       setUnlockError("");
       setView("albums");
@@ -329,11 +346,14 @@ export default function CoupleGallery() {
   };
 
   const handleDownloadAll = async () => {
-    if (!media.length || downloadingAll) return;
+    const downloadable = media.filter((m) => m.download_url);
+    if (!downloadable.length) { showToast("Downloads are off for this gallery"); return; }
+    if (downloadingAll) return;
     setDownloadingAll(true);
-    for (const item of media) {
+    countGalleryDownload(slug, getGalleryToken(slug));
+    for (const item of downloadable) {
       const a = document.createElement("a");
-      a.href = item.download_url || item.url;
+      a.href = item.download_url;
       a.download = item.filename || "";
       document.body.appendChild(a);
       a.click();
@@ -345,9 +365,11 @@ export default function CoupleGallery() {
   };
 
   const downloadItem = (item, original) => {
+    if (!item.download_url) { showToast("Downloads are off for this gallery"); setSheet(null); return; }
+    countGalleryDownload(slug, getGalleryToken(slug));
     const a = document.createElement("a");
     a.href = original
-      ? item.download_url || item.url
+      ? item.download_url
       : item.display_url || item.url;
     a.download = item.filename || "";
     document.body.appendChild(a);
@@ -385,6 +407,11 @@ export default function CoupleGallery() {
     return items[0] ? videoPoster(items[0]) || null : null;
   };
 
+  const searchedMedia = media.filter((m) =>
+    matchesQuery(guestSearch, m.filename, m.folder || "All Photos"));
+  const searchedFolders = folders.filter(([name]) =>
+    matchesQuery(guestSearch, name));
+  const searching = guestSearch.trim().length > 0;
   const cover = eventInfo?.cover_url || null;
   const mediaCount = eventInfo?.media_count ?? media.length;
 
@@ -447,7 +474,11 @@ export default function CoupleGallery() {
 
       <div
         className="min-h-[100dvh] transition-colors duration-500"
-        style={{ backgroundColor: theme.ground, color: theme.text }}
+        style={{
+          backgroundColor: theme.ground, color: theme.text,
+          backgroundImage: theme.isGradient ? theme.gradient : undefined,
+          backgroundAttachment: theme.isGradient ? "fixed" : undefined,
+        }}
       >
         {/* ---- loading (never a blank screen) ---- */}
         {slug && infoLoading && (
@@ -589,7 +620,10 @@ export default function CoupleGallery() {
             ) : (
               <div className="absolute inset-0 bg-wine" aria-hidden="true" />
             )}
-            <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.42)]" />
+            <div aria-hidden="true" className="absolute inset-0"
+                style={{ background: theme.isGradient
+                  ? `linear-gradient(180deg, rgba(23,18,20,0.18), rgba(23,18,20,0.55)), ${theme.gradient}`
+                  : "rgba(23,18,20,0.42)", opacity: theme.isGradient ? 0.82 : 1 }} />
             <div className="relative flex min-h-[100dvh] flex-col items-center justify-end px-6 pb-14 text-center">
               <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[rgba(250,247,242,0.9)]">
                 Private Gallery
@@ -699,6 +733,11 @@ export default function CoupleGallery() {
                   </p>
                 )}
 
+                {eventInfo?.is_online === false && (
+                  <p className="mt-4 max-w-[320px] rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-center text-sm font-medium text-[#B32626]">
+                    This gallery is currently offline. Please contact your photographer.
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={() => attemptUnlock(pin)}
@@ -739,9 +778,9 @@ export default function CoupleGallery() {
                   {countLabel(media.length, "Item", "Items")}
                 </p>
                 <button
-                  onClick={copyLink}
-                  aria-label="Copy gallery link"
-                  title="Copy gallery link"
+                  onClick={() => setShareOpen(true)}
+                  aria-label="Share gallery"
+                  title="Share gallery"
                   className="flex h-11 w-11 items-center justify-center rounded-full border transition"
                   style={{ borderColor: theme.line, backgroundColor: theme.card, color: theme.text }}
                 >
@@ -757,6 +796,10 @@ export default function CoupleGallery() {
               </div>
             </header>
 
+            <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
+              title={eventInfo.name}
+              url={typeof window !== "undefined" ? window.location.href : ""}
+              text={`${eventInfo.name} — private gallery by Dknott Photography: ${typeof window !== "undefined" ? window.location.href : ""}`} />
             {/* hero cover — kept in frame, no black block */}
             {cover && (
               <img
@@ -772,15 +815,75 @@ export default function CoupleGallery() {
               Gallery by Dknott Photography
             </p>
             <h1
-              style={serif}
+              style={theme.isGradient ? { ...serif,
+                backgroundImage: theme.buttonGradient,
+                WebkitBackgroundClip: "text", backgroundClip: "text",
+                color: "transparent" } : serif}
               className="mt-2 text-center text-[42px] leading-[1.08] sm:text-[58px]"
             >
               {eventInfo.name}
             </h1>
 
+            {galleryMeta?.cta?.text && (
+              <p className="mt-5 text-center">
+                <a href={galleryMeta.cta.url || "#"} target="_blank" rel="noreferrer"
+                  className="inline-flex min-h-[48px] items-center rounded-full px-6 text-sm font-bold"
+                  style={{ backgroundColor: theme.accent, backgroundImage: theme.buttonGradient, color: theme.onAccent || theme.ground }}>
+                  {galleryMeta.cta.text}
+                </a>
+              </p>
+            )}
+            {galleryMeta?.visitor_form_enabled && !visitorDone && (
+              <form className="mx-auto mt-6 w-full max-w-[520px] rounded-[20px] border p-5"
+                style={{ borderColor: theme.line, backgroundColor: theme.card }}
+                onSubmit={async (e) => {
+                  e.preventDefault(); setVisitorError("");
+                  try {
+                    await submitGalleryVisitor(slug, getGalleryToken(slug), visitor);
+                    setVisitorDone(true);
+                    try { localStorage.setItem(`moments:visitor:${slug}`, "1"); } catch {}
+                    showToast("Thank you!");
+                  } catch (err) { setVisitorError(err.message); }
+                }}>
+                <p className="text-sm font-semibold">Before you browse</p>
+                <p className="mt-1 text-[13px]" style={{ color: theme.muted }}>
+                  Please share your details with the photographer.</p>
+                {visitorError && <p className="mt-2 text-[13px] text-[#B32626]">{visitorError}</p>}
+                <div className="mt-3 grid gap-2">
+                  {[["name", "Your name", "text"], ["email", "Email", "email"], ["phone", "Mobile number", "tel"]].map(([k, ph, type]) => (
+                    <input key={k} type={type} required={k === "name"} placeholder={ph}
+                      value={visitor[k]} onChange={(e) => setVisitor({ ...visitor, [k]: e.target.value })}
+                      className="min-h-[48px] rounded-[14px] border px-3.5 text-sm outline-none"
+                      style={{ borderColor: theme.line, backgroundColor: theme.ground, color: theme.text }} />
+                  ))}
+                  <button className="min-h-[48px] rounded-full text-sm font-bold"
+                    style={{ backgroundColor: theme.accent, backgroundImage: theme.buttonGradient, color: theme.onAccent || theme.ground }}>Continue</button>
+                </div>
+              </form>
+            )}
             {error && (
               <p className="mx-auto mt-6 w-full max-w-[640px] rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-center text-sm font-medium text-[#B32626]">
                 {error}
+              </p>
+            )}
+
+            {media.length > 0 && (
+              <SearchBar className="mx-auto mt-8 w-full max-w-[520px]"
+                id="guest-gallery-search" value={guestSearch}
+                onChange={setGuestSearch} placeholder="Search folders or photos…"
+                resultCount={searchedMedia.length} totalCount={media.length}
+                inputStyle={{ backgroundColor: theme.card, color: theme.text,
+                  borderColor: theme.line }} />
+            )}
+            {searching && searchedFolders.length > 0 && (
+              <p className="mt-3 text-center text-[13px]" style={{ color: theme.muted }}>
+                Folder{searchedFolders.length === 1 ? "" : "s"}:{" "}
+                {searchedFolders.map(([name]) => (
+                  <button key={name} type="button"
+                    onClick={() => { pickTab(`folder:${name}`); setGuestSearch(""); }}
+                    className="mr-2 font-semibold underline underline-offset-2"
+                    style={{ color: theme.accent }}>{name}</button>
+                ))}
               </p>
             )}
 
@@ -814,7 +917,18 @@ export default function CoupleGallery() {
               <div aria-hidden="true" className="h-px" style={{ backgroundColor: theme.line }} />
             </nav>
 
-            {view === "albums" && (
+            {searching ? (
+              <main className="mt-8">
+                {searchedMedia.length === 0 ? (
+                  <p className="py-16 text-center text-[15px]" style={{ color: theme.muted }}>
+                    Nothing matches “{guestSearch}”.
+                  </p>
+                ) : (
+                  <Masonry items={searchedMedia} theme={theme}
+                    onOpen={(item, list) => openViewer(item, list)} />
+                )}
+              </main>
+            ) : view === "albums" ? (
               <main className="mt-8">
                 {mediaLoading ? (
                   <p className="py-16 text-center text-sm" style={{ color: theme.muted }}>
@@ -838,9 +952,9 @@ export default function CoupleGallery() {
                   />
                 )}
               </main>
-            )}
+            ) : null}
 
-            {view === "folder" && openFolder && (
+            {!searching && view === "folder" && openFolder && (
               <FolderGrid
                 title={openFolder}
                 items={folders.find(([n]) => n === openFolder)?.[1] || []}
@@ -849,7 +963,7 @@ export default function CoupleGallery() {
               />
             )}
 
-            {view === "videos" && (
+            {!searching && view === "videos" && (
               <FolderGrid
                 title="Videos"
                 items={videos}
@@ -859,7 +973,7 @@ export default function CoupleGallery() {
               />
             )}
 
-            {view === "favs" && (
+            {!searching && view === "favs" && (
               <FolderGrid
                 title="Favourites"
                 items={favItems}
@@ -869,7 +983,7 @@ export default function CoupleGallery() {
               />
             )}
 
-            {view === "more" && (
+            {!searching && view === "more" && (
               <main className="mx-auto mt-10 w-full max-w-[420px] space-y-3">
                 <button
                   onClick={handleDownloadAll}
