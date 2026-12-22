@@ -168,6 +168,7 @@ export default function CoupleGallery() {
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [copied, setCopied] = useState(false);
   const [guestSearch, setGuestSearch] = useState("");
+  const pinFormRef = useRef(null);
   const [shareOpen, setShareOpen] = useState(false);
 
   // Favourites live on this device only.
@@ -264,6 +265,16 @@ export default function CoupleGallery() {
     }
   };
 
+  // Enter gallery -> PIN form must be in view (mobile hero is tall).
+  useEffect(() => {
+    if (view !== "pin") return;
+    const t = setTimeout(() => {
+      pinFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [view]);
+
   // 4th digit typed -> unlock right away.
   useEffect(() => {
     if (view === "pin" && pin.length === 4) attemptUnlock(pin);
@@ -345,15 +356,21 @@ export default function CoupleGallery() {
     }
   };
 
+  const downloadMode = galleryMeta?.download_mode || media[0]?.download_mode || "optimized";
+  const allowedDownloadUrl = (item) =>
+    downloadMode === "off" ? ""
+    : downloadMode === "originals"
+      ? item.download_original_url || item.download_url
+      : item.download_optimized_url || "";
   const handleDownloadAll = async () => {
-    const downloadable = media.filter((m) => m.download_url);
+    const downloadable = media.filter((m) => allowedDownloadUrl(m));
     if (!downloadable.length) { showToast("Downloads are off for this gallery"); return; }
     if (downloadingAll) return;
     setDownloadingAll(true);
     countGalleryDownload(slug, getGalleryToken(slug));
     for (const item of downloadable) {
       const a = document.createElement("a");
-      a.href = item.download_url;
+      a.href = allowedDownloadUrl(item);
       a.download = item.filename || "";
       document.body.appendChild(a);
       a.click();
@@ -365,12 +382,13 @@ export default function CoupleGallery() {
   };
 
   const downloadItem = (item, original) => {
-    if (!item.download_url) { showToast("Downloads are off for this gallery"); setSheet(null); return; }
+    const href = original
+      ? (downloadMode === "originals" ? item.download_original_url : "")
+      : item.download_optimized_url;
+    if (!href) { showToast("Downloads are off for this gallery"); setSheet(null); return; }
     countGalleryDownload(slug, getGalleryToken(slug));
     const a = document.createElement("a");
-    a.href = original
-      ? item.download_url
-      : item.display_url || item.url;
+    a.href = href;
     a.download = item.filename || "";
     document.body.appendChild(a);
     a.click();
@@ -387,18 +405,20 @@ export default function CoupleGallery() {
   // uncategorised photos form an "All Photos" card at the end.
   const folders = useMemo(() => {
     const map = new Map();
+    for (const name of galleryMeta?.folders || []) {
+      const f = (name || "").trim();
+      if (f && f !== "All Photos" && !map.has(f)) map.set(f, []);
+    }
     for (const m of [...media].reverse()) {
-      const f = (m.folder || "").trim() || "All Photos";
+      const f = (m.folder || "").trim() || "General";
       if (!map.has(f)) map.set(f, []);
       map.get(f).push(m);
     }
     const entries = [...map.entries()];
-    const named = entries
-      .filter(([n]) => n !== "All Photos")
-      .sort((a, b) => new Date(a[1][0].created_at) - new Date(b[1][0].created_at));
-    const general = entries.filter(([n]) => n === "All Photos");
+    const named = entries.filter(([n]) => n !== "General");
+    const general = entries.filter(([n]) => n === "General" && n[1].length);
     return [...named, ...general];
-  }, [media]);
+  }, [media, galleryMeta]);
 
   const folderCover = (items) => {
     const photo = items.find((m) => m.media_type !== "video");
@@ -408,7 +428,7 @@ export default function CoupleGallery() {
   };
 
   const searchedMedia = media.filter((m) =>
-    matchesQuery(guestSearch, m.filename, m.folder || "All Photos"));
+    matchesQuery(guestSearch, m.filename, m.folder || "General"));
   const searchedFolders = folders.filter(([name]) =>
     matchesQuery(guestSearch, name));
   const searching = guestSearch.trim().length > 0;
@@ -691,7 +711,7 @@ export default function CoupleGallery() {
             </div>
 
             {/* form panel */}
-            <div className="order-2 flex flex-1 flex-col px-5 py-5 sm:px-10 lg:order-1 lg:max-w-[520px] lg:shrink-0 lg:py-6">
+            <div ref={pinFormRef} className="order-2 flex flex-1 scroll-mt-0 flex-col px-5 py-5 sm:px-10 lg:order-1 lg:max-w-[520px] lg:shrink-0 lg:py-6">
               <button
                 onClick={() => {
                   setView("hero");
@@ -1082,6 +1102,7 @@ export default function CoupleGallery() {
                 >
                   {favs.includes(viewer.item.id) ? "♥" : "♡"}
                 </button>
+                {downloadMode !== "off" && (
                 <button
                   onClick={() => setSheet("download")}
                   aria-label="Download options"
@@ -1089,6 +1110,7 @@ export default function CoupleGallery() {
                 >
                   ↓
                 </button>
+                )}
               </div>
             </div>
 
@@ -1143,18 +1165,27 @@ export default function CoupleGallery() {
                   <p style={serif} className="text-center text-[26px]">
                     Download <em className="text-wine">photo</em>
                   </p>
+                  {downloadMode === "originals" && viewer.item.download_original_url && (
                   <button
                     onClick={() => downloadItem(viewer.item, true)}
                     className="btn-primary mt-5 w-full"
                   >
                     Download Original
                   </button>
+                  )}
+                  {downloadMode !== "off" && viewer.item.download_optimized_url && (
                   <button
                     onClick={() => downloadItem(viewer.item, false)}
                     className="btn-secondary mt-2.5 w-full"
                   >
                     Download Optimized
                   </button>
+                  )}
+                  {downloadMode === "off" && (
+                    <p className="mt-5 text-center text-sm text-warmgrey">
+                      Downloads are off for this gallery.
+                    </p>
+                  )}
                   <button
                     onClick={() => setSheet(null)}
                     className="mt-2.5 min-h-[48px] w-full rounded-full text-[15px] font-semibold text-warmgrey transition hover:text-ink"

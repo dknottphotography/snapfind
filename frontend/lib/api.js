@@ -237,6 +237,11 @@ export const updateGallerySettings = (galleryId, fields) =>
     method: "PATCH", body: fields,
   });
 
+export const createGalleryFolder = (galleryId, name) =>
+  api(`/api/admin/galleries/${galleryId}/folders`, {
+    method: "POST", body: { name },
+  });
+
 export const deleteGalleryFolder = (galleryId, folder, confirm) =>
   api(`/api/admin/galleries/${galleryId}/folder`, {
     method: "DELETE", body: { folder, confirm },

@@ -30,6 +30,7 @@ import {
   reorderGalleryMedia,
   setMediaEdit,
   deleteGalleryFolder,
+  createGalleryFolder,
 } from "../lib/api";
 
 // Moments Photographer Studio (couple galleries only; Dknott Events
@@ -255,7 +256,12 @@ export default function AdminPage() {
   const [viewerIndex, setViewerIndex] = useState(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedMedia, setSelectedMedia] = useState([]);
-  const [bulkFolder, setBulkFolder] = useState("Wedding");
+  const [bulkFolder, setBulkFolder] = useState("");
+  const [deleteGalleryConfirm, setDeleteGalleryConfirm] = useState(null);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [folderCreating, setFolderCreating] = useState(false);
+  const [dragMediaId, setDragMediaId] = useState(null);
+  const [previewFallback, setPreviewFallback] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [folderDelete, setFolderDelete] = useState(null); // {name, confirm, busy, error}
   const [menuItem, setMenuItem] = useState(null); // tile settings sheet
@@ -362,7 +368,10 @@ export default function AdminPage() {
         ? galleryFolderCustom.trim()
         : galleryFolder;
   const galleryFoldersPresent = [
-    ...new Set(galleryMedia.map((m) => m.folder || "General")),
+    ...new Set([
+      ...(selectedGallery?.folders || []),
+      ...galleryMedia.map((m) => m.folder || "General"),
+    ]),
   ];
   const activeFolderFilter =
     galleryFolderFilter === "All" ||
@@ -433,9 +442,9 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
-  const refreshGallery = async (galleryId) => {
+  const refreshGallery = async (galleryId, silent = false) => {
     if (demoAdmin || router.query.demo === "1") return;
-    setGalleryLoading(true);
+    if (!silent) setGalleryLoading(true);
     try {
       const data = await listGalleryMedia(galleryId);
       setGalleryMedia(data.media || []);
@@ -448,6 +457,7 @@ export default function AdminPage() {
                 has_passcode: data.has_passcode ?? g.has_passcode,
                 gallery_url: data.gallery_url ?? g.gallery_url,
                 cover_media_id: data.cover_media_id ?? g.cover_media_id,
+                folders: data.gallery?.folders ?? g.folders,
               }
             : g
         )
@@ -455,9 +465,18 @@ export default function AdminPage() {
     } catch (err) {
       setError(err.message);
     } finally {
-      setGalleryLoading(false);
+      if (!silent) setGalleryLoading(false);
     }
   };
+
+  // Poll while derivatives processing so tiles flip to ready live.
+  useEffect(() => {
+    if (!selectedGalleryId) return;
+    if (!galleryMedia.some((m) => m.status === "processing" || m.status === "uploaded")) return;
+    const t = setInterval(() => refreshGallery(selectedGalleryId, true), 3000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGalleryId, galleryMedia]);
 
   useEffect(() => {
     if (tab === "gallery" && selectedGalleryId) refreshGallery(selectedGalleryId);
@@ -487,6 +506,8 @@ export default function AdminPage() {
   };
 
   useEffect(() => {
+    setBulkFolder("");
+    setDeleteGalleryConfirm(null);
     setSavedPin(selectedGalleryId ? readStoredPin(selectedGalleryId) : "");
     setPasscodeNote("");
     setCoverNote("");
@@ -518,13 +539,8 @@ export default function AdminPage() {
   };
 
   const handleDeleteGallery = async () => {
-    if (!selectedGallery) return;
-    if (
-      !window.confirm(
-        `Delete the gallery "${selectedGallery.name}"? Its link and QR will stop working.`
-      )
-    )
-      return;
+    if (!selectedGallery || deleteGalleryConfirm?.busy) return;
+    setDeleteGalleryConfirm({ busy: true, error: "" });
     setError("");
     try {
       await deleteGallery(selectedGallery.id);
@@ -533,9 +549,28 @@ export default function AdminPage() {
       setGalleries(rest);
       setSelectedGalleryId(rest.length > 0 ? rest[0].id : null);
       setGalleryMedia([]);
+      setDeleteGalleryConfirm(null);
+      setGalleryNote(`Deleted gallery "${selectedGallery.name}".`);
     } catch (err) {
+      setDeleteGalleryConfirm({ busy: false, error: err.message });
       setError(err.message);
     }
+  };
+
+  const handleCreateFolder = async (nameRaw) => {
+    const name = (nameRaw || "").trim();
+    if (!selectedGalleryId || !name || folderCreating) return;
+    setFolderCreating(true); setError("");
+    try {
+      const data = await createGalleryFolder(selectedGalleryId, name);
+      setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId
+        ? { ...g, folders: data.folders || g.folders } : g));
+      setGalleryFolder(name);
+      setGalleryFolderFilter(name);
+      setNewFolderName(""); setGalleryFolderCustom("");
+      setGalleryNote(`Folder "${name}" created — upload into it above.`);
+    } catch (err) { setError(err.message); }
+    finally { setFolderCreating(false); }
   };
 
   const handleSavePasscode = async (e) => {
@@ -648,6 +683,7 @@ export default function AdminPage() {
   // Logo size editor: open it for one photo, then apply the slider
   // value to that photo alone or to every photo in the gallery.
   const openWatermarkEditor = (m) => {
+    setPreviewFallback("");
     setWmEditingId(m.id);
     setWmSize(m.wm_size || 9);
     setWmPosition(m.wm_position || "left");
@@ -1459,10 +1495,12 @@ export default function AdminPage() {
                         </label>
                         <FolderMenu
                           value={galleryFolder}
-                          options={GALLERY_FOLDERS}
+                          options={[...new Set([...GALLERY_FOLDERS.slice(0, -1),
+                            ...galleryFoldersPresent, "Custom…"])]}
                           onChange={setGalleryFolder}
                         />
                         {galleryFolder === "Custom…" && (
+                          <>
                           <input
                             value={galleryFolderCustom}
                             onChange={(e) =>
@@ -1472,7 +1510,27 @@ export default function AdminPage() {
                             className={`${fieldCls} px-3 py-2`}
                             style={{ color: PAPER }}
                           />
+                          <button type="button" disabled={folderCreating || !galleryFolderCustom.trim()}
+                            onClick={() => handleCreateFolder(galleryFolderCustom)}
+                            className={`${btnTealCls} px-4 py-2`}
+                            style={{ backgroundColor: TEAL, color: "#fff" }}>
+                            {folderCreating ? "Creating…" : "Create folder"}
+                          </button>
+                          </>
                         )}
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          <input value={newFolderName}
+                            onChange={(e) => setNewFolderName(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreateFolder(newFolderName); } }}
+                            placeholder="New empty folder name"
+                            aria-label="New empty folder name"
+                            className={`${fieldCls} px-3 py-2`} style={{ color: PAPER }} />
+                          <button type="button" disabled={folderCreating || !newFolderName.trim()}
+                            onClick={() => handleCreateFolder(newFolderName)}
+                            className={`${btnOutlineCls} px-4 py-2`} style={{ color: PAPER }}>
+                            + Create empty folder
+                          </button>
+                        </span>
                       </div>
                       <UploadDropzone
                         onFiles={handleGalleryFiles}
@@ -1547,7 +1605,7 @@ export default function AdminPage() {
                         ))}
                       </p>
                     )}
-                    {galleryMedia.length > 1 && (
+                    {(galleryMedia.length > 0 || galleryFoldersPresent.length > 0) && (
                       <div className="mt-5 flex flex-wrap gap-2">
                         {["All", ...galleryFoldersPresent].map((f) => (
                           <span key={f} className="inline-flex items-center gap-1">
@@ -1589,7 +1647,7 @@ export default function AdminPage() {
 
                     {wmEditingId && (() => {
                       const editing = galleryMedia.find((p) => p.id === wmEditingId);
-                      const previewSrc = editing?.clean_url || editing?.url || editing?.display_url || editing?.preview_url;
+                      const previewSrc = previewFallback || editing?.clean_url || editing?.display_url || editing?.url || editing?.preview_url;
                       const closeWm = () => { setWmEditingId(null); setWmNote(""); };
                       return (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-3 sm:p-6" onClick={closeWm} role="dialog" aria-modal="true" aria-label="Logo settings">
@@ -1599,9 +1657,11 @@ export default function AdminPage() {
                               {/* LEFT: live preview */}
                               <div className="flex items-center justify-center bg-[#FAF7F2]">
                                 {previewSrc ? (
-                                  <div className="relative inline-block max-w-full overflow-hidden"
-                                    style={editParams.aspect !== "free" ? { aspectRatio: editParams.aspect.replace(":", " / "), width: "min(100%, 70vh)" } : undefined}>
-                                    <img src={previewSrc} alt={editing?.filename || "Photo preview"} className="block max-h-[62vh] w-full object-cover md:max-h-[88vh]"
+                                  <div className="relative block w-full max-w-full overflow-hidden"
+                                    style={editParams.aspect !== "free" ? { aspectRatio: editParams.aspect.replace(":", " / "), width: "min(100%, 70vh)" } : { width: "min(100%, 70vh)" }}>
+                                    <img key={previewSrc} src={previewSrc} alt={editing?.filename || "Photo preview"}
+                                      onError={() => { const fb = editing?.display_url || editing?.url; if (fb && fb !== previewSrc) setPreviewFallback(fb); }}
+                                      className="block h-auto max-h-[62vh] min-h-[240px] w-full object-contain md:max-h-[88vh]"
                                       style={{
                                         transform: `scale(${editParams.zoom}) translate(${-editParams.pan_x * 12}%, ${-editParams.pan_y * 12}%) rotate(${editParams.rotate}deg)`,
                                         filter: `${FILTER_CSS[editParams.filter] || ""} brightness(${editParams.brightness}) contrast(${editParams.contrast}) saturate(${editParams.saturation})`,
@@ -1737,6 +1797,7 @@ export default function AdminPage() {
                                 try {
                                   const d = await deleteGalleryFolder(selectedGalleryId, folderDelete.name, folderDelete.confirm);
                                   setFolderDelete(null);
+                                  if (d.folders) setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId ? { ...g, folders: d.folders } : g));
                                   setGalleryFolderFilter("All");
                                   setGalleryNote(`Deleted folder ${d.folder} (${d.deleted} file(s)).`);
                                   refreshGallery(selectedGalleryId);
@@ -1753,15 +1814,18 @@ export default function AdminPage() {
                     {galleryMedia.length > 0 && (
                       <div className="mt-5 flex flex-wrap items-center gap-2">
                         <button type="button" className={btnOutlineCls}
-                          onClick={() => { setSelectMode(!selectMode); setSelectedMedia([]); }}>
+                          onClick={() => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); }}>
                           {selectMode ? "Done selecting" : "Select mode"}
                         </button>
                         {selectMode && (<>
                           <span className="text-sm" style={{ color: MUTED }}>{selectedMedia.length} selected</span>
-                          <select className={fieldCls} value={bulkFolder} onChange={(e) => setBulkFolder(e.target.value)} aria-label="Move to folder">
-                            {GALLERY_FOLDERS.filter((f) => f !== "Custom…").map((f) => <option key={f}>{f}</option>)}
+                          <select className={fieldCls} value={bulkFolder}
+                            onFocus={() => { if (!bulkFolder) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : (galleryMedia.find((m) => selectedMedia.includes(m.id))?.folder || "General")); }}
+                            onChange={(e) => setBulkFolder(e.target.value)} aria-label="Move to folder">
+                            <option value="">Move to… choose folder</option>
+                            {[...new Set([...GALLERY_FOLDERS.filter((f) => f !== "Custom…"), ...galleryFoldersPresent])].map((f) => <option key={f} value={f}>{f}</option>)}
                           </select>
-                          <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length}
+                          <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length || !bulkFolder}
                             onClick={async () => { setBulkBusy(true); try { await bulkGalleryMedia(selectedGalleryId, "move", selectedMedia, bulkFolder); setSelectedMedia([]); refreshGallery(selectedGalleryId); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
                             Move</button>
                           <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length}
@@ -1779,13 +1843,28 @@ export default function AdminPage() {
                       </p>
                     ) : visibleGalleryMedia.length === 0 ? (
                       <p className="py-10 text-center text-sm" style={{ color: MUTED }}>
-                        No photo or folder matches “{mediaSearch}”.
+                        {mediaSearch.trim()
+                          ? `No photo or folder matches “${mediaSearch}”.`
+                          : `Folder "${activeFolderFilter}" is empty — upload into it above.`}
                       </p>
                     ) : (
                       <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
+                            draggable={selectMode}
+                            onDragStart={() => setDragMediaId(m.id)}
+                            onDragOver={(e) => { if (selectMode) e.preventDefault(); }}
+                            onDrop={async (e) => {
+                              e.preventDefault();
+                              if (!dragMediaId || dragMediaId === m.id) return;
+                              const ids = visibleGalleryMedia.map((x) => x.id);
+                              const from = ids.indexOf(dragMediaId), to = ids.indexOf(m.id);
+                              ids.splice(to, 0, ids.splice(from, 1)[0]);
+                              setDragMediaId(null);
+                              try { const d = await reorderGalleryMedia(selectedGalleryId, ids); if (d.media) setGalleryMedia(d.media); }
+                              catch (err) { setError(err.message); }
+                            }}
                             className="group relative overflow-hidden rounded-[18px] ring-1 ring-hairline"
                           >
                             {m.status === "processing" || !(m.display_url || m.url) ? (
@@ -1828,11 +1907,11 @@ export default function AdminPage() {
                               </button>
                             )}
                             {selectMode && (
-                              <span className="absolute bottom-2 right-2 z-10 flex gap-1">
+                              <span className="absolute bottom-2 left-1/2 z-20 flex -translate-x-1/2 gap-1.5 rounded-full bg-[rgba(23,18,20,0.72)] p-1">
                                 {[["←", -1], ["→", 1]].map(([arrow, dir]) => (
                                   <button key={arrow} type="button" aria-label={`Move ${m.filename} ${dir < 0 ? "earlier" : "later"}`}
-                                    className="flex h-9 w-9 items-center justify-center rounded-full text-white"
-                                    style={{ backgroundColor: "rgba(23,18,20,0.55)" }}
+                                    className="flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold text-white shadow-float"
+                                    style={{ backgroundColor: TEAL }}
                                     onClick={async () => {
                                       const ids = visibleGalleryMedia.map((x) => x.id);
                                       const i = ids.indexOf(m.id); const j = i + dir;
@@ -2102,12 +2181,38 @@ export default function AdminPage() {
                       </p>
                     </div>
                     <button
-                      onClick={handleDeleteGallery}
+                      type="button"
+                      onClick={() => setDeleteGalleryConfirm({ busy: false, error: "" })}
                       className="min-h-[44px] shrink-0 rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-5 py-2.5 text-sm font-semibold text-[#B32626] transition hover:bg-[#FBE4E4]"
                     >
                       Delete gallery
                     </button>
                   </div>
+                  {deleteGalleryConfirm && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
+                      role="dialog" aria-modal="true" aria-label="Delete gallery"
+                      onClick={() => !deleteGalleryConfirm.busy && setDeleteGalleryConfirm(null)}>
+                      <div className="w-full max-w-md rounded-[24px] bg-ivory p-6 text-center shadow-float"
+                        onClick={(e) => e.stopPropagation()}>
+                        <p className="font-serif text-2xl text-ink">Delete gallery?</p>
+                        <p className="mt-2 text-sm leading-relaxed" style={{ color: MUTED }}>
+                          Delete &quot;{selectedGallery.name}&quot; permanently? Its link, QR, PINs and photos will stop working / be removed. This cannot be undone.
+                        </p>
+                        {deleteGalleryConfirm.error && (
+                          <p className="mt-3 rounded-[12px] bg-[#FDF1F1] px-3 py-2 text-sm text-[#B32626]">{deleteGalleryConfirm.error}</p>
+                        )}
+                        <div className="mt-5 flex justify-center gap-2">
+                          <button type="button" className={btnOutlineCls} disabled={deleteGalleryConfirm.busy}
+                            onClick={() => setDeleteGalleryConfirm(null)}>Cancel</button>
+                          <button type="button" disabled={deleteGalleryConfirm.busy}
+                            onClick={handleDeleteGallery}
+                            className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[#B3261E] px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+                            {deleteGalleryConfirm.busy ? "Deleting…" : "Delete gallery"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>

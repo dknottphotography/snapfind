@@ -132,6 +132,7 @@ class CoupleGallery:
     theme: str = ""
     contact_number: str = ""  # shown in WhatsApp share text if set
     collaborators_json: str = "[]"
+    folders_json: str = "[]"  # empty custom folders, names list
     visitors_json: str = "[]"
     views: int = 0
     pin_opens: int = 0
