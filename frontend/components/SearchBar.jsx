@@ -40,18 +40,18 @@ export default function SearchBar({
         placeholder={placeholder}
         aria-label={placeholder}
         autoComplete="off"
-        className="min-h-[52px] w-full rounded-full border border-hairline bg-white py-3 pl-11 pr-16 text-[15px] text-ink shadow-soft outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-4 focus:ring-[rgba(82,19,36,0.12)] [&::-webkit-search-cancel-button]:hidden"
+        className="min-h-[52px] w-full rounded-full border border-hairline bg-white py-3 pl-11 pr-14 text-base sm:pr-16 sm:text-[15px] text-ink shadow-soft outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-4 focus:ring-[rgba(82,19,36,0.12)] [&::-webkit-search-cancel-button]:hidden"
         style={inputStyle}
       />
       {value ? (
         <button type="button" aria-label="Clear search" title="Clear search"
           onClick={() => { onChange(""); ref.current?.focus(); }}
-          className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-wine-soft text-wine transition hover:bg-peach">
+          className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-wine-soft text-wine transition hover:bg-peach">
           <IconX size={15} />
         </button>
       ) : shortcut ? (
         <kbd aria-hidden="true"
-          className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 rounded-md border border-hairline px-1.5 py-0.5 text-[11px] font-semibold opacity-60">
+          className="pointer-events-none absolute right-3.5 hidden sm:block top-1/2 -translate-y-1/2 rounded-md border border-hairline px-1.5 py-0.5 text-[11px] font-semibold opacity-60">
           /
         </kbd>
       ) : null}

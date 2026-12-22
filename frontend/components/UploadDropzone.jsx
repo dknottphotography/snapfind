@@ -38,7 +38,7 @@ export default function UploadDropzone({
           setDragOver(false);
           pick(e.dataTransfer.files);
         }}
-        className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-2 rounded-[20px] border border-dashed px-6 py-10 text-center transition ${
+        className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-2 rounded-[20px] border border-dashed px-5 py-8 sm:px-6 sm:py-10 text-center transition ${
           dragOver
             ? "border-wine bg-blush"
             : "border-[#D8CEC0] bg-ivory hover:border-wine"
@@ -47,8 +47,8 @@ export default function UploadDropzone({
         <span className="text-wine">
           <IconUpload size={32} />
         </span>
-        <p className="text-[15px] font-semibold text-ink">{label}</p>
-        <p className="text-[13px] text-warmgrey">{hint}</p>
+        <p className="text-[15px] font-semibold leading-snug text-ink">{label}</p>
+        <p className="text-[13px] leading-relaxed text-warmgrey">{hint}</p>
       </div>
 
       <input

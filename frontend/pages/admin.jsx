@@ -54,11 +54,11 @@ const YOUTUBE_URL = "https://m.youtube.com/@dknottphotography";
 
 // Shared styling: hairline fields, wine pill primary, white pill secondary.
 const fieldCls =
-  "min-h-[44px] rounded-[14px] border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.16)]";
+  "min-h-[48px] rounded-[14px] border border-hairline bg-white px-3.5 py-2.5 text-base text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.16)] sm:text-sm";
 const btnTealCls =
-  "inline-flex min-h-[44px] items-center justify-center rounded-full px-5 py-2.5 text-sm font-semibold transition hover:opacity-90 disabled:opacity-50";
+  "inline-flex min-h-[48px] items-center justify-center rounded-full px-5 py-2.5 text-sm font-semibold transition hover:opacity-90 disabled:opacity-50";
 const btnOutlineCls =
-  "inline-flex min-h-[44px] items-center justify-center rounded-full border border-hairline bg-white px-5 py-2.5 text-sm font-semibold transition hover:border-[#CFC2B2] disabled:opacity-50";
+  "inline-flex min-h-[48px] items-center justify-center rounded-full border border-hairline bg-white px-5 py-2.5 text-sm font-semibold transition hover:border-[#CFC2B2] disabled:opacity-50";
 const panelStyle = { backgroundColor: PANEL, border: "1px solid #E7DFD6" };
 // Video thumbnails: a poster image only exists if the derivative
 // Lambda produced one (display_url set and different from the video
@@ -81,14 +81,14 @@ function QrImage({ src, alt }) {
   const [failed, setFailed] = useState(false);
   if (failed) {
     return (
-      <div className="flex h-40 w-40 items-center justify-center rounded-[16px] border border-dashed border-hairline bg-ivory p-4 text-center text-[12.5px] font-medium text-warmgrey">
+      <div className="flex aspect-square w-[min(68vw,220px)] items-center justify-center rounded-[16px] border border-dashed border-hairline bg-ivory p-4 text-center text-[13px] font-medium text-warmgrey sm:w-44">
         QR preview unavailable — use Download QR or copy the gallery link.
       </div>
     );
   }
   return (
     <img src={src} alt={alt} loading="lazy" onError={() => setFailed(true)}
-      className="h-40 w-40 rounded-[16px] border border-hairline bg-white p-2" />
+      className="aspect-square w-[min(68vw,220px)] rounded-[16px] border border-hairline bg-white p-2.5 sm:w-44" />
   );
 }
 
@@ -97,7 +97,7 @@ function FolderMenu({ value, options, onChange }) {
   return (
     <Dropdown value={value} options={options} onChange={onChange}
       id="gallery-folder-menu-button" ariaLabel="Upload into folder"
-      dividerBefore="Custom…" className="min-w-[11rem]"
+      dividerBefore="Custom…" className="w-full min-w-0 sm:w-auto sm:min-w-[11rem]"
       buttonClassName="rounded-full" />
   );
 }
@@ -921,10 +921,10 @@ export default function AdminPage() {
       <div className="min-h-screen bg-ivory text-ink">
         <StudioHeader studioName="Dknott Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
 
-        <div className="mx-auto grid w-full max-w-[1600px] gap-8 px-5 pb-16 pt-24 sm:px-8 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-6 ">
+        <div className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-16 pt-[88px] sm:px-8 sm:pt-24 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-6 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="lg:sticky lg:top-24 lg:self-start">
-            <nav aria-label="Studio" className="flex flex-wrap gap-2 lg:flex-col lg:flex-nowrap lg:gap-1">
+          <aside className="min-w-0 lg:sticky lg:top-24 lg:self-start">
+            <nav aria-label="Studio" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 lg:pb-0 lg:gap-1">
               {[
                 {
                   head: "Workspace",
@@ -990,7 +990,7 @@ export default function AdminPage() {
                       type="button"
                       onClick={item.onClick}
                       aria-current={item.active ? "page" : undefined}
-                      className={`flex min-h-[44px] items-center rounded-full border px-4 py-2 text-sm transition lg:w-full lg:border-0 lg:px-3.5 ${
+                      className={`flex min-h-[48px] shrink-0 items-center whitespace-nowrap rounded-full border px-4 py-2 text-sm transition lg:w-full lg:shrink lg:border-0 lg:px-3.5 ${
                         item.active
                           ? "border-wine bg-wine font-semibold text-ivory lg:bg-white lg:text-wine lg:shadow-[inset_0_0_0_1px_#E7DFD6]"
                           : "border-hairline bg-white font-medium text-ink hover:border-[#CFC2B2] lg:bg-transparent"
@@ -1015,7 +1015,7 @@ export default function AdminPage() {
           </aside>
 
           <main className="min-w-0">
-            <div className="flex flex-wrap items-end justify-between gap-5">
+            <div className="flex flex-wrap items-end justify-between gap-x-5 gap-y-4">
               <div className="min-w-0">
                 <p className="eyebrow eyebrow-grey">
                   {new Date().toLocaleDateString("en-IN", {
@@ -1025,7 +1025,7 @@ export default function AdminPage() {
                     year: "numeric",
                   })}
                 </p>
-                <h1 style={serif} className="mt-2 text-[40px] font-normal leading-[1.08] sm:text-[48px]">
+                <h1 style={serif} className="mt-2 text-[34px] font-normal leading-[1.1] sm:text-[48px]">
                   {(() => {
                     const h = new Date().getHours();
                     const greet =
@@ -1057,14 +1057,14 @@ export default function AdminPage() {
                     el?.focus();
                   }, 60);
                 }}
-                className="btn-primary shrink-0"
+                className="btn-primary w-full shrink-0 sm:w-auto"
               >
                 + New gallery
               </button>
             </div>
 
             {tab === "gallery" && (
-              <div className="mt-8 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+              <div className="mt-6 grid grid-cols-2 gap-2.5 sm:mt-8 sm:gap-4 xl:grid-cols-4">
                 {[
                   [galleries.length, "Galleries"],
                   [
@@ -1074,9 +1074,9 @@ export default function AdminPage() {
                   [galleries.filter((g) => g.has_passcode).length, "PINs set"],
                   [galleryMedia.length, "In selected gallery"],
                 ].map(([n, label]) => (
-                  <div key={label} className="card p-5">
-                    <p className="font-serif text-[38px] leading-none text-ink">{n}</p>
-                    <p className="mt-2 text-[13px] font-medium text-warmgrey">{label}</p>
+                  <div key={label} className="card min-w-0 px-4 py-4 sm:p-5">
+                    <p className="font-serif text-[32px] leading-none text-ink sm:text-[38px]">{n}</p>
+                    <p className="mt-2 text-[13px] font-medium leading-snug text-warmgrey">{label}</p>
                   </div>
                 ))}
               </div>
@@ -1089,7 +1089,7 @@ export default function AdminPage() {
           )}
 
           {tab === "gallery" && (
-          <div className="mt-8 grid items-start gap-6 xl:grid-cols-[230px_minmax(0,1fr)]">
+          <div className="mt-7 grid grid-cols-[minmax(0,1fr)] items-start gap-6 sm:mt-8 xl:grid-cols-[230px_minmax(0,1fr)]">
             {/* ------- LEFT RAIL: gallery list + create ------- */}
             <div className="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
               <p className="eyebrow eyebrow-grey">Your galleries</p>
@@ -1117,7 +1117,7 @@ export default function AdminPage() {
                       setGalleryFolderFilter("All");
                       setMediaSearch("");
                     }}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-left text-sm transition"
+                    className="flex min-h-[52px] w-full items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-left text-sm transition"
                     style={{
                       borderLeft: `3px solid ${g.id === selectedGalleryId ? TEAL : "transparent"}`,
                       backgroundColor:
@@ -1185,7 +1185,7 @@ export default function AdminPage() {
                     className="flex scroll-mt-24 flex-col overflow-visible rounded-[20px] sm:flex-row"
                     style={panelStyle}
                   >
-                    <div className="min-w-0 flex-1 p-6 sm:p-7">
+                    <div className="min-w-0 flex-1 p-5 sm:p-7">
                       {renameEditing ? (
                         <form onSubmit={handleRenameGallery} className="flex flex-wrap items-center gap-2">
                           <input
@@ -1278,12 +1278,12 @@ export default function AdminPage() {
                               {galleryCopied ? "Copied" : "Copy"}
                             </button>
                           </div>
-                          <div className="mt-4 flex flex-wrap gap-2.5">
+                          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap">
                             <a
                               href={`https://wa.me/?text=${encodeURIComponent(whatsappShareText(selectedGallery))}`}
                               target="_blank"
                               rel="noreferrer"
-                              className={`${btnTealCls} px-4 py-2.5`}
+                              className={`${btnTealCls} col-span-2 px-4 py-2.5 sm:col-span-1`}
                               style={{ backgroundColor: TEAL, color: "#ffffff" }}
                             >
                               Send on WhatsApp
@@ -1292,13 +1292,13 @@ export default function AdminPage() {
                               href={selectedGallery.gallery_url}
                               target="_blank"
                               rel="noreferrer"
-                              className={`${btnOutlineCls} px-4 py-2.5`}
+                              className={`${btnOutlineCls} whitespace-nowrap px-2 py-2.5 text-[13px] sm:px-4 sm:text-sm`}
                               style={{ color: PAPER }}
                             >
                               Preview as couple
                             </a>
                             <button type="button" onClick={() => setShareOpen(true)}
-                              className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>
+                              className={`${btnOutlineCls} px-3 py-2.5`} style={{ color: PAPER }}>
                               <span className="inline-flex items-center gap-2"><IconShare size={16} /> Share…</span>
                             </button>
                           </div>
@@ -1327,7 +1327,7 @@ export default function AdminPage() {
                                 e.target.value.replace(/\D/g, "").slice(0, 4)
                               )
                             }
-                            placeholder="4-digit PIN, e.g. 2580"
+                            placeholder="4-digit PIN"
                             inputMode="numeric"
                             maxLength={4}
                             autoComplete="off"
@@ -1355,13 +1355,6 @@ export default function AdminPage() {
                           </p>
                         )}
                       </form>
-
-                      <GallerySettings
-                        gallery={selectedGallery}
-                        folders={galleryFoldersPresent}
-                        onChanged={(updated) => setGalleries((gs) => gs.map((g) => g.id === updated.id ? { ...g, ...updated } : g))}
-                        onMediaChanged={() => refreshGallery(selectedGalleryId)}
-                      />
 
                       {/* WhatsApp display picture */}
                       <div className="mt-6 border-t border-hairline pt-5">
@@ -1427,7 +1420,7 @@ export default function AdminPage() {
                     </div>
 
                     {/* QR stub */}
-                    <div className="relative flex flex-col items-center border-t border-dashed border-hairline px-6 py-6 sm:w-[248px] sm:shrink-0 sm:border-l sm:border-t-0 sm:py-7">
+                    <div className="relative flex flex-col items-center border-t border-dashed border-hairline px-5 py-6 sm:w-[248px] sm:shrink-0 sm:border-l sm:border-t-0 sm:py-7">
                       <span className="absolute -top-3 left-1/2 hidden h-6 w-6 -translate-x-1/2 rounded-full sm:block" style={{ backgroundColor: INK }} />
                       <span className="absolute -bottom-3 left-1/2 hidden h-6 w-6 -translate-x-1/2 rounded-full sm:block" style={{ backgroundColor: INK }} />
                       <span className="absolute -left-3 top-1/2 h-6 w-6 -translate-y-1/2 rounded-full sm:hidden" style={{ backgroundColor: INK }} />
@@ -1439,7 +1432,7 @@ export default function AdminPage() {
                           <a
                             href={galleryQrUrl(selectedGallery.slug)}
                             download={`${selectedGallery.slug}-gallery-qr.png`}
-                            className={`${btnOutlineCls} mt-4 px-4 py-2`}
+                            className={`${btnOutlineCls} mt-4 w-[min(68vw,220px)] px-4 py-2 sm:w-auto`}
                             style={{ color: PAPER }}
                           >
                             Download QR
@@ -1456,9 +1449,16 @@ export default function AdminPage() {
                     </div>
                   </div>
 
+                  <GallerySettings
+                    gallery={selectedGallery}
+                    folders={galleryFoldersPresent}
+                    onChanged={(updated) => setGalleries((gs) => gs.map((g) => g.id === updated.id ? { ...g, ...updated } : g))}
+                    onMediaChanged={() => refreshGallery(selectedGalleryId)}
+                  />
+
                   {/* photos & videos */}
                   <div className="mt-10">
-                    <div className="flex items-baseline justify-between gap-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                       <h2 style={serif} className="text-2xl font-normal tracking-tight">
                         Photos &amp; videos
                       </h2>
@@ -1467,10 +1467,10 @@ export default function AdminPage() {
                       </span>
                     </div>
                     <div className="mt-4">
-                      <div className="mb-3 flex flex-wrap items-center gap-2">
+                      <div className="mb-3 flex flex-wrap items-center gap-2 [&>*]:max-w-full">
                         <label
                           htmlFor="gallery-folder-menu-button"
-                          className="text-sm font-medium"
+                          className="w-full text-sm font-medium sm:w-auto"
                           style={{ color: PAPER }}
                         >
                           Upload into folder
@@ -1500,13 +1500,13 @@ export default function AdminPage() {
                           </button>
                           </>
                         )}
-                        <span className="inline-flex flex-wrap items-center gap-2">
+                        <span className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                           <input value={newFolderName}
                             onChange={(e) => setNewFolderName(e.target.value)}
                             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreateFolder(newFolderName); } }}
-                            placeholder="New empty folder name"
+                            placeholder="New folder name"
                             aria-label="New empty folder name"
-                            className={`${fieldCls} px-3 py-2`} style={{ color: PAPER }} />
+                            className={`${fieldCls} min-w-0 flex-1 px-3 py-2 sm:flex-none`} style={{ color: PAPER }} />
                           <button type="button" disabled={folderCreating || !newFolderName.trim()}
                             onClick={() => handleCreateFolder(newFolderName)}
                             className={`${btnOutlineCls} px-4 py-2`} style={{ color: PAPER }}>
@@ -1594,7 +1594,7 @@ export default function AdminPage() {
                           <button
                             type="button"
                             onClick={() => setGalleryFolderFilter(f)}
-                            className="min-h-[44px] rounded-full px-4 py-2 text-[13px] font-semibold transition"
+                            className="min-h-[48px] rounded-full px-4 py-2 text-sm font-semibold transition"
                             style={
                               activeFolderFilter === f
                                 ? { backgroundColor: TEAL, color: "#ffffff" }
@@ -1621,7 +1621,7 @@ export default function AdminPage() {
                             <button type="button" aria-label={`Delete folder ${f}`}
                               title={`Delete folder ${f}`}
                               onClick={() => setFolderDelete({ name: f, confirm: "", busy: false, error: "" })}
-                              className="flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold text-[#B32626] transition hover:bg-[#FDF1F1]"
+                              className="flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-[#B32626] transition hover:bg-[#FDF1F1]"
                               style={{ boxShadow: "inset 0 0 0 1px #E7DFD6", backgroundColor: "#fff" }}>
                               <IconTrash size={15} />
                             </button>
@@ -1874,7 +1874,7 @@ export default function AdminPage() {
                           : `Folder "${activeFolderFilter}" is empty — upload into it above.`}
                       </p>
                     ) : (
-                      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+                      <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 2xl:grid-cols-5">
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
@@ -1931,7 +1931,7 @@ export default function AdminPage() {
                             {selectMode && (
                               <button type="button" aria-label={`Select ${m.filename}`}
                                 onClick={() => setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])}
-                                className="absolute left-2 top-2 z-10 flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold text-white"
+                                className="absolute left-2 top-2 z-10 flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-white"
                                 style={{ backgroundColor: selectedMedia.includes(m.id) ? TEAL : "rgba(23,18,20,0.55)" }}>
                                 {selectedMedia.includes(m.id) ? "✓" : ""}
                               </button>
@@ -1990,7 +1990,7 @@ export default function AdminPage() {
                               onClick={() => setMenuItem(m)}
                               aria-label={`Settings for ${m.filename}`}
                               title="Photo settings"
-                              className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:bg-wine focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                              className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:bg-wine focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
                               style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
                             >
                               ⋯

@@ -12,38 +12,41 @@ import {
 // instantly (same API calls as before); the sticky bar at the bottom
 // always shows the gallery's live status + last saved note.
 const field =
-  "min-h-[48px] w-full rounded-[14px] border border-hairline bg-ivory px-3.5 py-2.5 text-sm text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:bg-white focus:ring-2 focus:ring-[rgba(82,19,36,0.14)] disabled:opacity-50";
-const label = "text-[13px] font-semibold text-ink";
-const help = "mt-0.5 text-[12.5px] leading-relaxed text-warmgrey";
+  "min-h-[48px] w-full rounded-[14px] border border-hairline bg-ivory px-3.5 py-2.5 text-base text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:bg-white focus:ring-2 focus:ring-[rgba(82,19,36,0.14)] disabled:opacity-50 sm:text-sm";
+const label = "text-sm font-semibold text-ink";
+const help = "mt-0.5 text-[13px] leading-relaxed text-warmgrey";
 const btn =
   "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-wine px-5 py-2.5 text-sm font-semibold text-ivory shadow-soft transition hover:bg-wine-deep disabled:opacity-40 disabled:shadow-none";
 const btnGhost =
   "inline-flex min-h-[48px] items-center justify-center rounded-full border border-hairline bg-white px-5 py-2.5 text-sm font-semibold text-ink transition hover:border-[#CFC2B2] disabled:opacity-40";
 
 function Section({ icon: Icon, title, sub, children, danger = false }) {
+  const [open, setOpen] = useState(true);
   return (
-    <section className={`rounded-[24px] border bg-white p-5 shadow-soft sm:p-6 ${
+    <section className={`min-w-0 overflow-hidden rounded-[24px] border bg-white shadow-soft ${
       danger ? "border-[#EBC9C9]" : "border-hairline"}`}>
-      <header className="flex items-start gap-3.5">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="flex min-h-[64px] w-full items-start gap-3 p-4 text-left sm:gap-3.5 sm:p-6 sm:pb-0">
         <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${
           danger ? "bg-[#FDF1F1] text-[#B32626]" : "bg-wine-soft text-wine"}`}>
           <Icon size={20} />
         </span>
-        <div className="min-w-0">
-          <h3 className="font-serif text-[21px] leading-tight text-ink">{title}</h3>
-          {sub && <p className={help}>{sub}</p>}
-        </div>
-      </header>
-      <div className="mt-5">{children}</div>
+        <span className="min-w-0 flex-1">
+          <span className="block font-serif text-[22px] leading-tight text-ink">{title}</span>
+          {sub && <span className={`block ${help}`}>{sub}</span>}
+        </span>
+        <span aria-hidden="true" className={`mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ivory text-lg leading-none text-wine transition-transform ${open ? "rotate-180" : ""}`}>⌄</span>
+      </button>
+      {open && <div className="px-4 pb-5 pt-4 sm:px-6 sm:pb-6 sm:pt-5">{children}</div>}
     </section>
   );
 }
 
 function Toggle({ checked, onChange, text, sub, disabled }) {
   return (
-    <div className="flex min-h-[52px] items-center justify-between gap-4">
-      <div className="min-w-0">
-        <p className="text-sm font-semibold text-ink">{text}</p>
+    <div className="flex min-h-[56px] items-center justify-between gap-3 py-1">
+      <div className="min-w-0 flex-1">
+        <p className="text-[15px] font-semibold leading-snug text-ink">{text}</p>
         {sub && <p className={help}>{sub}</p>}
       </div>
       <button type="button" role="switch" aria-checked={checked} aria-label={text}
@@ -64,9 +67,9 @@ function PinDigits({ pin, fallback }) {
   const shown = pin || fallback;
   if (!shown) return <p className="text-sm text-warmgrey">Not set yet</p>;
   return (
-    <div className="flex gap-1.5" aria-label={`PIN ${shown}`}>
+    <div className="flex max-w-[280px] gap-2" aria-label={`PIN ${shown}`}>
       {shown.split("").map((d, i) => (
-        <span key={i} className="flex h-12 w-10 items-center justify-center rounded-[12px] border border-hairline bg-ivory font-serif text-[22px] text-wine">
+        <span key={i} className="flex h-[52px] min-w-0 flex-1 items-center justify-center rounded-[12px] border border-hairline bg-white font-serif text-[24px] text-wine">
           {d}
         </span>
       ))}
@@ -85,12 +88,12 @@ function DownloadControl({ title, who, value, onChange, disabled }) {
     <div>
       <p className={label}>{title}</p>
       <p className={help}>{who}</p>
-      <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-full border border-hairline bg-ivory p-1"
+      <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-[20px] border border-hairline bg-ivory p-1 sm:rounded-full"
         role="group" aria-label={title}>
         {DOWNLOAD_OPTIONS.map(([v, text]) => (
           <button key={v} type="button" disabled={disabled} aria-pressed={value === v}
             onClick={() => onChange(v)}
-            className={`min-h-[42px] rounded-full px-2 text-[13px] font-semibold transition disabled:opacity-40 ${
+            className={`min-h-[48px] rounded-full px-1 text-[13px] font-semibold leading-tight transition disabled:opacity-40 sm:px-2 sm:text-sm ${
               value === v ? "bg-wine text-ivory shadow-soft" : "text-warmgrey hover:text-ink"}`}>
             {text}
           </button>
@@ -133,11 +136,11 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
   };
 
   return (
-    <div className="mt-8">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="mt-10 min-w-0">
+      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-3">
         <div>
           <p className="eyebrow">Control room</p>
-          <h2 className="mt-1 font-serif text-[28px] leading-tight text-ink">
+          <h2 className="mt-1 font-serif text-[30px] leading-tight text-ink sm:text-[28px]">
             Gallery <em className="text-wine">settings</em>
           </h2>
           <p className={help}>Changes save instantly — no save button to hunt for.</p>
@@ -154,12 +157,12 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
         </p>
       )}
 
-      <div className="mt-5 grid gap-4 min-[1700px]:grid-cols-2">
+      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-3.5 sm:gap-4 min-[1700px]:grid-cols-2">
         {/* Access / PINs */}
         <Section icon={IconLock} title="Who can open it"
           sub="The couple uses the client PIN. Family & friends can get a separate guest PIN.">
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="rounded-[18px] bg-ivory p-4">
+            <div className="rounded-[18px] bg-ivory p-4 sm:p-5">
               <p className="eyebrow-grey">Client PIN · couple</p>
               <div className="mt-2.5">
                 <PinDigits pin={g.pin_display} fallback={g.has_passcode ? "••••" : ""} />
@@ -170,7 +173,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                   : "Full access, including downloads you allow below."}
               </p>
             </div>
-            <div className="rounded-[18px] bg-ivory p-4">
+            <div className="rounded-[18px] bg-ivory p-4 sm:p-5">
               <p className="eyebrow-grey">
                 Guest PIN · {g.guest_pin_enabled ? "on" : "off"}
               </p>
@@ -178,12 +181,12 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                 <PinDigits pin={g.guest_pin_display} fallback={g.has_guest_pin ? "••••" : ""} />
               </div>
               {!readOnly && (
-                <div className="mt-3 flex gap-2">
-                  <input className={`${field} min-w-0 flex-1 text-center tracking-[0.35em]`}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <input className={`${field} min-w-[130px] flex-1 text-center tracking-[0.35em]`}
                     value={guestPin} inputMode="numeric" maxLength={4}
                     placeholder="4 digits" aria-label="Guest PIN"
                     onChange={(e) => setGuestPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
-                  <button className={btn} disabled={busy || guestPin.length !== 4}
+                  <button className={`${btn} flex-1 sm:flex-none`} disabled={busy || guestPin.length !== 4}
                     onClick={async () => {
                       setBusy(true);
                       try {
@@ -194,7 +197,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                   {guestPin.length > 0 && guestPin.length !== 4 && (
                     <span className="self-center text-[12px] font-medium text-warmgrey">{4 - guestPin.length} more digit{guestPin.length === 3 ? "" : "s"}</span>)}
                   {g.guest_pin_enabled && (
-                    <button className={btnGhost} disabled={busy}
+                    <button className={`${btnGhost} flex-1 sm:flex-none`} disabled={busy}
                       onClick={async () => {
                         try { apply(await setGalleryPasscode(g.id, undefined, { guest_pin_enabled: false })); }
                         catch (e) { setNote(e.message); }
@@ -279,7 +282,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
               <IconPhone size={15} className="mr-1.5 inline text-wine" />
               Contact number for WhatsApp message
             </span>
-            <input className={`${field} mt-1.5 max-w-sm`} type="tel"
+            <input className={`${field} mt-1.5 sm:max-w-sm`} type="tel"
               placeholder="+91 98765 43210" defaultValue={g.contact_number || ""}
               disabled={readOnly} key={g.contact_number || ""}
               onBlur={(e) => { if (e.target.value.trim() !== (g.contact_number || ""))
@@ -291,20 +294,20 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
         {/* Theme */}
         <Section icon={IconPalette} title="Gallery style"
           sub="Pick a colour mood for the couple's gallery. ✦ gradient themes paint the background, hero and buttons.">
-          <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4"
+          <div className="grid grid-cols-2 gap-2.5 min-[480px]:grid-cols-3 sm:grid-cols-4"
             role="group" aria-label="Gallery theme">
             <button type="button" disabled={readOnly || busy} aria-pressed={!g.theme}
               onClick={() => save({ theme: "" }, "Theme: guest's own choice.")}
               className={`group rounded-[16px] border bg-white p-2 text-left transition disabled:opacity-40 ${
                 !g.theme ? "border-wine ring-2 ring-[rgba(82,19,36,0.25)]" : "border-hairline hover:border-[#CFC2B2]"}`}>
-              <span className="relative block h-12 overflow-hidden rounded-[10px] border border-hairline"
+              <span className="relative block h-14 overflow-hidden rounded-[10px] border border-hairline"
                 style={{ background: "linear-gradient(135deg,#FAF7F2 50%,#E7DFD6 50%)" }}>
                 {!g.theme && (
                   <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-wine text-ivory">
                     <IconCheck size={11} /></span>)}
               </span>
-              <span className="mt-2 block text-xs font-bold leading-tight text-ink">Guest's choice</span>
-              <span className="block text-[11px] text-warmgrey">They pick</span>
+              <span className="mt-2 block text-[13px] font-bold leading-snug text-ink">Guest's choice</span>
+              <span className="block text-xs text-warmgrey">They pick</span>
             </button>
             {GALLERY_THEMES.map((t) => {
               const active = g.theme === t.id;
@@ -314,15 +317,15 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                   onClick={() => save({ theme: t.id }, `Theme: ${t.name}.`)}
                   className={`group rounded-[16px] border bg-white p-2 text-left transition disabled:opacity-40 ${
                     active ? "border-wine ring-2 ring-[rgba(82,19,36,0.25)]" : "border-hairline hover:border-[#CFC2B2]"}`}>
-                  <span className="relative block h-12 overflow-hidden rounded-[10px]"
+                  <span className="relative block h-14 overflow-hidden rounded-[10px]"
                     style={{ background: t.gradient || t.ground }}>
                     {active && (
                       <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-white text-wine shadow">
                         <IconCheck size={11} /></span>)}
                   </span>
-                  <span className="mt-2 block truncate text-xs font-bold leading-tight text-ink">
+                  <span className="mt-2 block text-[13px] font-bold leading-snug text-ink">
                     {t.name}{t.isGradient ? " ✦" : ""}</span>
-                  <span className="block text-[11px] text-warmgrey">
+                  <span className="block text-xs text-warmgrey">
                     {t.isGradient ? "Gradient" : t.dark ? "Dark" : "Light"}</span>
                 </button>
               );
@@ -333,22 +336,22 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
         {/* Insights */}
         <Section icon={IconChart} title="Insights"
           sub="How this gallery is being enjoyed.">
-          <div className="grid grid-cols-2 gap-2.5 min-[1700px]:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 min-[1700px]:grid-cols-4">
             {[["Views", g.insights?.views, "Gallery opened"],
               ["PIN opens", g.insights?.pin_opens, "Unlocked"],
               ["Downloads", g.insights?.downloads, "Photos saved"],
               ["Visitors", g.insights?.visitors, "Left details"]]
               .map(([t, v, sub]) => (
-                <div key={t} className="rounded-[18px] bg-ivory p-4 text-center">
-                  <p className="font-serif text-[32px] leading-none text-wine">{v ?? 0}</p>
-                  <p className="mt-1.5 text-[12px] font-bold uppercase tracking-wide text-ink">{t}</p>
-                  <p className="text-[11px] text-warmgrey">{sub}</p>
+                <div key={t} className="rounded-[18px] bg-ivory px-3 py-4 text-center">
+                  <p className="font-serif text-[34px] leading-none text-wine">{v ?? 0}</p>
+                  <p className="mt-2 text-[12px] font-bold uppercase tracking-wide text-ink">{t}</p>
+                  <p className="mt-0.5 text-xs text-warmgrey">{sub}</p>
                 </div>))}
           </div>
           {visitors.length > 0 && (
             <ul className="mt-4 max-h-48 divide-y divide-hairline overflow-auto">
               {[...visitors].reverse().map((v, i) => (
-                <li key={i} className="flex items-center gap-3 py-2.5">
+                <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-wine-soft font-serif text-wine">
                     {(v.name || "?").charAt(0).toUpperCase()}
                   </span>
@@ -370,7 +373,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
             {(g.collaborators || []).length > 0 && (
               <ul className="divide-y divide-hairline">
                 {(g.collaborators || []).map((c) => (
-                  <li key={c.user_id} className="flex items-center gap-3 py-2.5">
+                  <li key={c.user_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-lavender font-serif text-ink">
                       {(c.email || "?").charAt(0).toUpperCase()}
                     </span>
@@ -384,18 +387,18 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                   </li>))}
               </ul>)}
             <div className="mt-3 flex flex-wrap gap-2">
-              <input className={`${field} min-w-[220px] flex-1`} placeholder="Teammate's admin email"
+              <input className={`${field} min-w-0 flex-[1_1_100%] sm:flex-1`} placeholder="Teammate's admin email"
                 value={collabEmail} onChange={(e) => setCollabEmail(e.target.value)} />
-              <div className="grid grid-cols-2 gap-1 rounded-full border border-hairline bg-ivory p-1"
+              <div className="grid flex-1 grid-cols-2 gap-1 rounded-full border border-hairline bg-ivory p-1 sm:flex-none"
                 role="group" aria-label="Collaborator role">
                 {[["view", "View"], ["edit", "Edit"]].map(([v, text]) => (
                   <button key={v} type="button" aria-pressed={collabRole === v}
                     onClick={() => setCollabRole(v)}
-                    className={`min-h-[40px] rounded-full px-4 text-[13px] font-semibold transition ${
+                    className={`min-h-[44px] rounded-full px-4 text-sm font-semibold transition ${
                       collabRole === v ? "bg-wine text-ivory" : "text-warmgrey"}`}>{text}</button>
                 ))}
               </div>
-              <button className={btn} disabled={busy || !collabEmail.trim()}
+              <button className={`${btn} flex-1 sm:flex-none`} disabled={busy || !collabEmail.trim()}
                 onClick={() => save({ collaborators: [...(g.collaborators || []),
                   { email: collabEmail.trim(), role: collabRole }] }, "Collaborator added.")
                   .then(() => setCollabEmail(""))}>Add</button>
@@ -406,9 +409,9 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
       </div>
 
       {/* Sticky status bar */}
-      <div className="mt-4 flex items-center gap-3 rounded-full border border-hairline bg-[rgba(250,247,242,0.92)] px-4 py-2.5 shadow-float backdrop-blur">
+      <div className="mt-4 flex items-center gap-3 rounded-[20px] border border-hairline bg-[rgba(250,247,242,0.92)] px-4 py-3 shadow-float backdrop-blur sm:rounded-full sm:py-2.5">
         <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-gold" : g.is_live ? "bg-success" : "bg-danger"}`} />
-        <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink" role="status">
+        <p className="min-w-0 flex-1 text-[13px] font-medium leading-snug text-ink sm:truncate" role="status">
           {busy ? "Saving…" : note || (g.is_live
             ? "Gallery is live — every change above saves instantly."
             : "Gallery is hidden from guests.")}
