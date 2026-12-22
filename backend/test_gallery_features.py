@@ -393,6 +393,31 @@ class GalleryFeaturesTest(unittest.TestCase):
         detected, score, pos = gallery_s3.detect_existing_logo(stamped2)
         self.assertTrue(detected, score)
         self.assertEqual(pos, "right")
+        # Regression (22 Dec screenshot): existing BLACK logo on a
+        # busy white/pink petal background, inset 3% by an external
+        # editor, was missed and a white logo printed over it.
+        import random as _random
+        _random.seed(3)
+        busy = Image.new("RGB", (900, 1200), (250, 240, 245))
+        bd = ImageDraw.Draw(busy)
+        for _ in range(500):
+            x, y = _random.randrange(900), _random.randrange(1200)
+            r = _random.randrange(8, 45)
+            bd.ellipse([x, y, x + r, y + r // 2], fill=_random.choice(
+                [(240, 80, 130), (250, 150, 180), (255, 255, 255),
+                 (220, 40, 100)]))
+        bd.rectangle([0, 1020, 450, 1200], fill=(60, 90, 140))
+        detected, score, _ = gallery_s3.detect_existing_logo(busy)
+        self.assertFalse(detected, score)  # busy negative, no logo
+        logo = gallery_s3._load_logo("black")
+        lw = int(900 * 0.13); lh = int(logo.height * lw / logo.width)
+        logo = logo.resize((lw, lh))
+        logo.putalpha(logo.getchannel("A").point(lambda a: int(a * 0.85)))
+        m = int(900 * 0.03)
+        busy.paste(logo, (m, 1200 - lh - m), logo)
+        detected, score, pos = gallery_s3.detect_existing_logo(busy)
+        self.assertTrue(detected, score)
+        self.assertEqual(pos, "left")
         # Derivatives skip second printing when told to.
         buf = _io.BytesIO(); stamped.save(buf, format="JPEG")
         preview, full = gallery_s3.make_photo_derivatives(

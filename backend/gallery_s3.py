@@ -406,13 +406,17 @@ def apply_image_edit(img, edit):
 
 
 def detect_existing_logo(img):
-    """Conservative DKNOTT-logo detection in bottom-left/right corners.
+    """DKNOTT-logo detection in bottom-left/right corners.
 
-    Template match: logo alpha mask (both variants, sizes 5-25% of
-    width, small position search) vs image luminance; a hit needs
-    high masked correlation AND logo pixels near the variant colour
-    AND strong contrast vs the surrounding corner. Returns
-    (detected: bool, score: float, position: str|None).
+    Template match: logo alpha mask (both variants, sizes 4-25% of
+    width, margin search 0.5-6% — external editors inset more than
+    our own 1.5%) against a colour-aware feature channel: white
+    logo = min(R,G,B) (white stays high, pink/red petals drop),
+    black logo = 255-max(R,G,B). Plain luminance missed a white
+    logo on a white/pink background (diff gate) and any logo inset
+    beyond ~2.5%. A hit needs masked correlation AND logo pixels
+    near the variant colour AND feature contrast vs surroundings.
+    Returns (detected: bool, score: float, position: str|None).
     """
     from PIL import Image
     try:
@@ -420,10 +424,20 @@ def detect_existing_logo(img):
         if work.width > 640:
             work = work.resize((640, max(1, int(work.height * 640 / work.width))),
                                Image.LANCZOS)
-        gray = work.convert("L")
-        gp = gray.load()
         W, H = work.size
+        # Feature channels built once.
+        px = work.load()
+        feat = {"white": [[0] * W for _ in range(H)],
+                "black": [[0] * W for _ in range(H)]}
+        for y in range(H):
+            fw, fb = feat["white"][y], feat["black"][y]
+            for x in range(W):
+                r, g, b = px[x, y][:3]
+                fw[x] = r if r < g and r < b else (g if g < b else b)
+                mx = r if r > g and r > b else (g if g > b else b)
+                fb[x] = 255 - mx
         best = (0.0, None)
+        margins = tuple(i * 0.005 for i in range(15))  # 0-7%
         for variant in ("white", "black"):
             logo = _load_logo(variant)
             alpha = logo.getchannel("A")
@@ -431,60 +445,60 @@ def detect_existing_logo(img):
             if not bbox:
                 continue
             alpha = alpha.crop(bbox)
-            for pct in (5, 7, 9, 11, 13, 16, 20, 25):
+            grid = feat[variant]
+            for pct in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 25):
                 lw = max(12, int(W * pct / 100))
                 lh = max(6, int(alpha.height * lw / alpha.width))
-                if lh > H * 0.4:
+                if lh > H * 0.45:
                     continue
                 mask = alpha.resize((lw, lh), Image.LANCZOS)
                 mp = mask.load()
-                step = max(1, int((lw * lh / 900) ** 0.5))
-                # Core logo pixels vs clear background; blended edge
-                # pixels (mid alpha) are excluded from scoring.
+                step = max(1, int((lw * lh / 450) ** 0.5))
                 pts = [(x, y, mp[x, y] > 220)
                        for y in range(0, lh, step) for x in range(0, lw, step)
                        if mp[x, y] > 220 or mp[x, y] < 10]
-                if sum(1 for _, _, m in pts if m) < 20:
+                n_logo = sum(1 for _, _, m in pts if m)
+                if n_logo < 20 or n_logo == len(pts):
                     continue
-                margin = max(4, int(W * 0.015))
                 for position in ("left", "right"):
-                    base_x = margin if position == "left" else W - lw - margin
-                    for dx in (-0.01, 0, 0.01, 0.02):
-                        for dy in (-0.01, 0, 0.01):
-                            ox = int(base_x + dx * W * (1 if position == "left" else -1))
-                            oy = int(H - lh - margin + dy * H)
+                    for mx_frac in margins:
+                        ox = int(mx_frac * W) if position == "left" \
+                            else W - lw - int(mx_frac * W)
+                        for my_frac in margins:
+                            oy = H - lh - int(my_frac * W)
                             if ox < 0 or oy < 0 or ox + lw > W or oy + lh > H:
                                 continue
-                            vals = [(m, gp[ox + x, oy + y]) for x, y, m in pts]
-                            logo_vals = [v for m, v in vals if m]
-                            bg_vals = [v for m, v in vals if not m]
-                            if not bg_vals:
+                            logo_sum = bg_sum = 0
+                            logo_hi = 0
+                            vals = []
+                            for x, y, m in pts:
+                                v = grid[oy + y][ox + x]
+                                vals.append(v)
+                                if m:
+                                    logo_sum += v
+                                    if v > 165:
+                                        logo_hi += 1
+                                else:
+                                    bg_sum += v
+                            n_bg = len(pts) - n_logo
+                            lm = logo_sum / n_logo
+                            bm = bg_sum / n_bg
+                            color_frac = logo_hi / n_logo
+                            diff = lm - bm
+                            if color_frac < 0.52 or diff < 28:
                                 continue
-                            lm = sum(logo_vals) / len(logo_vals)
-                            bm = sum(bg_vals) / len(bg_vals)
-                            if variant == "white":
-                                color_frac = sum(v > 170 for v in logo_vals) / len(logo_vals)
-                                diff = lm - bm
-                            else:
-                                color_frac = sum(v < 85 for v in logo_vals) / len(logo_vals)
-                                diff = bm - lm
-                            if color_frac < 0.58 or diff < 55:
-                                continue
-                            # Masked correlation (point-biserial).
-                            allv = [v for _, v in vals]
-                            mean = sum(allv) / len(allv)
-                            var = sum((v - mean) ** 2 for v in allv) / len(allv)
+                            mean = (logo_sum + bg_sum) / len(vals)
+                            var = sum((v - mean) ** 2 for v in vals) / len(vals)
                             if var <= 0:
                                 continue
-                            p_frac = len(logo_vals) / len(vals)
-                            corr = abs(lm - bm) / (var ** 0.5) * (p_frac * (1 - p_frac)) ** 0.5
+                            p_frac = n_logo / len(vals)
+                            corr = diff / (var ** 0.5) * (p_frac * (1 - p_frac)) ** 0.5
                             score = min(1.0, corr) * color_frac
                             if score > best[0]:
                                 best = (score, position)
-        return (best[0] >= 0.55, round(best[0], 3), best[1])
+        return (best[0] >= 0.32, round(best[0], 3), best[1])
     except Exception:
         return (False, 0.0, None)
-
 
 def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position="left", edit=None, skip_watermark=False):
     """Return (preview_jpeg_bytes, full_jpeg_bytes), both watermarked.
