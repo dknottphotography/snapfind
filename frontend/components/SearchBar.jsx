@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { IconSearch, IconX } from "./icons";
 
 // Live-filter search input: clear (×) button, Esc clears, and the "/"
 // keyboard shortcut focuses it (unless typing in another field).
@@ -26,8 +27,8 @@ export default function SearchBar({
   return (
     <div className={`relative ${className}`} style={style}>
       <span aria-hidden="true"
-        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[15px] opacity-60">
-        ⌕
+        className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-wine">
+        <IconSearch size={18} />
       </span>
       <input
         ref={ref}
@@ -39,14 +40,14 @@ export default function SearchBar({
         placeholder={placeholder}
         aria-label={placeholder}
         autoComplete="off"
-        className="min-h-[44px] w-full rounded-full border border-hairline bg-white py-2.5 pl-10 pr-16 text-sm text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.16)] [&::-webkit-search-cancel-button]:hidden"
+        className="min-h-[52px] w-full rounded-full border border-hairline bg-white py-3 pl-11 pr-16 text-[15px] text-ink shadow-soft outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-4 focus:ring-[rgba(82,19,36,0.12)] [&::-webkit-search-cancel-button]:hidden"
         style={inputStyle}
       />
       {value ? (
         <button type="button" aria-label="Clear search" title="Clear search"
           onClick={() => { onChange(""); ref.current?.focus(); }}
-          className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-base leading-none opacity-70 transition hover:opacity-100">
-          ×
+          className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-wine-soft text-wine transition hover:bg-peach">
+          <IconX size={15} />
         </button>
       ) : shortcut ? (
         <kbd aria-hidden="true"
@@ -55,7 +56,7 @@ export default function SearchBar({
         </kbd>
       ) : null}
       {value && resultCount != null && (
-        <p className="mt-1.5 px-2 text-xs opacity-70" role="status">
+        <p className="mt-2 px-3 text-xs font-semibold text-warmgrey" role="status">
           {resultCount} of {totalCount} shown
         </p>
       )}

@@ -7,7 +7,7 @@ import UploadDropzone from "../components/UploadDropzone";
 import GallerySettings from "../components/GallerySettings";
 import SearchBar, { matchesQuery } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
-import { IconRefresh } from "../components/icons";
+import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield } from "../components/icons";
 import {
   getToken,
   clearAuth,
@@ -1623,13 +1623,17 @@ export default function AdminPage() {
                                   }
                             }
                           >
-                            {f} (
-                            {f === "All"
-                              ? galleryMedia.length
-                              : galleryMedia.filter(
-                                  (m) => (m.folder || "General") === f
-                                ).length}
-                            )
+                            {f}
+                            <span className="ml-1.5 rounded-full px-1.5 py-0.5 text-[11px] font-bold"
+                              style={activeFolderFilter === f
+                                ? { backgroundColor: "rgba(250,247,242,0.25)" }
+                                : { backgroundColor: "#fff", color: "#6F6A64" }}>
+                              {f === "All"
+                                ? galleryMedia.length
+                                : galleryMedia.filter(
+                                    (m) => (m.folder || "General") === f
+                                  ).length}
+                            </span>
                           </button>
                           {f !== "All" && (
                             <button type="button" aria-label={`Delete folder ${f}`}
@@ -1637,7 +1641,7 @@ export default function AdminPage() {
                               onClick={() => setFolderDelete({ name: f, confirm: "", busy: false, error: "" })}
                               className="flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold text-[#B32626] transition hover:bg-[#FDF1F1]"
                               style={{ boxShadow: "inset 0 0 0 1px #E7DFD6", backgroundColor: "#fff" }}>
-                              🗑
+                              <IconTrash size={15} />
                             </button>
                           )}
                           </span>
@@ -1673,9 +1677,9 @@ export default function AdminPage() {
                               </div>
                               {/* RIGHT: controls */}
                               <div className="p-6 sm:p-8">
-                                <p className="eyebrow">Logo settings</p>
+                                <p className="eyebrow">Photo editor</p>
                                 <h2 className="mt-2 break-all font-serif text-[26px] leading-tight">{editing?.filename || "Photo"}</h2>
-                                <p className="mt-2 text-sm leading-relaxed text-warmgrey">Drag the slider — the logo on the photo updates live. Standard is 9%.</p>
+                                <p className="mt-2 text-sm leading-relaxed text-warmgrey">Crop, filter and logo — everything previews live on the clean photo. Original stays untouched.</p>
                                 <div className="mt-6 flex items-end justify-between">
                                   <span className="text-sm font-semibold">Logo size</span>
                                   <span className="font-serif text-[44px] leading-none text-wine">{wmSize}%</span>
@@ -1701,7 +1705,8 @@ export default function AdminPage() {
                                       </button>
                                     ))}
                                   </div>
-                                  <p className="mt-5 text-sm font-semibold">Logo printing</p>
+                                  <p className="mt-6 flex items-center gap-2 text-sm font-bold"><span className="flex h-8 w-8 items-center justify-center rounded-full bg-wine-soft text-wine"><IconShield size={16} /></span>Logo printing</p>
+                                  <p className="mt-1 text-[12.5px] text-warmgrey">Auto skips printing when the photo already has the DKNOTT logo.</p>
                                   {editing?.has_logo && (
                                     <p className="mt-1 text-[13px] font-medium" style={{ color: "#1F9D63" }}>
                                       Logo already present in this photo — printing is skipped automatically.
@@ -1718,8 +1723,8 @@ export default function AdminPage() {
                                     ))}
                                   </div>
                                 </div>
-                                <div className="mt-8 border-t border-hairline pt-5">
-                                  <p className="text-sm font-semibold">Crop &amp; adjust</p>
+                                <div className="mt-4 rounded-[20px] border border-hairline bg-white p-4">
+                                  <p className="flex items-center gap-2 text-sm font-bold"><span className="flex h-8 w-8 items-center justify-center rounded-full bg-wine-soft text-wine"><IconSliders size={16} /></span>Crop &amp; adjust</p>
                                   <div className="mt-2 flex flex-wrap gap-1.5">
                                     {["free", "1:1", "4:3", "3:2", "16:9"].map((a) => (
                                       <button key={a} type="button"
@@ -1751,7 +1756,7 @@ export default function AdminPage() {
                                   <button type="button" className={`${btnOutlineCls} mt-3 px-4 py-2`}
                                     onClick={() => setEditParams(DEFAULT_EDIT)}>Reset edit</button>
                                 </div>
-                                <div className="mt-8 flex flex-col gap-2.5">
+                                <div className="sticky bottom-0 -mx-6 mt-8 flex flex-col gap-2.5 border-t border-hairline bg-[rgba(250,247,242,0.95)] px-6 py-4 backdrop-blur sm:-mx-8 sm:px-8">
                                   <button onClick={() => handleApplyWatermark("one")} disabled={wmSaving} className={`${btnTealCls} w-full px-4 py-3`} style={{ backgroundColor: TEAL, color: "#ffffff" }}>{wmSaving ? "Saving…" : "Apply to this photo"}</button>
                                   <button onClick={() => handleApplyWatermark("all")} disabled={wmSaving} className={`${btnOutlineCls} w-full px-4 py-3`} style={{ color: PAPER }}>Apply logo to all photos</button>
                                   <div className="grid grid-cols-2 gap-2.5">
@@ -1771,20 +1776,23 @@ export default function AdminPage() {
                       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
                         role="dialog" aria-modal="true" aria-label={`Delete folder ${folderDelete.name}`}
                         onClick={() => !folderDelete.busy && setFolderDelete(null)}>
-                        <div className="w-full max-w-md rounded-[24px] bg-ivory p-6 text-center shadow-float"
+                        <div className="w-full max-w-md rounded-[28px] bg-ivory p-7 text-center shadow-float"
                           onClick={(e) => e.stopPropagation()}>
-                          <p className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border-2 border-ink text-xl font-bold">!</p>
-                          <p className="mt-4 text-sm text-ink">
-                            Copy and paste/type <strong>&quot;{folderDelete.name}&quot;</strong> to Permanently Delete.
+                          <p className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#FDF1F1] text-[#B32626]"><IconTrash size={24} /></p>
+                          <p className="mt-4 font-serif text-[24px] leading-tight text-ink">Delete “{folderDelete.name}” folder?</p>
+                          <p className="mt-2 text-sm leading-relaxed text-warmgrey">
+                            Every photo in this folder is permanently deleted. To confirm, type the folder name exactly:
                           </p>
+                          <p className="mt-3 inline-block rounded-full bg-wine-soft px-4 py-1.5 font-mono text-sm font-bold tracking-wide text-wine">{folderDelete.name}</p>
                           <input autoFocus value={folderDelete.confirm}
                             onChange={(e) => setFolderDelete({ ...folderDelete, confirm: e.target.value, error: "" })}
                             placeholder={`Type ${folderDelete.name} here`}
                             aria-label="Type folder name to confirm delete"
                             className={`${fieldCls} mt-4 w-full text-center`} style={{ color: PAPER }} />
-                          <p className="mt-4 font-serif text-xl text-ink">Delete Album</p>
-                          <p className="mt-1 text-[13px]" style={{ color: MUTED }}>
-                            You cannot undo this action. All your photos in this album will be lost.
+                          <p className="mt-3 text-[12.5px] font-medium" style={{ color: folderDelete.confirm === folderDelete.name ? "#1E6B45" : MUTED }}>
+                            {folderDelete.confirm === folderDelete.name
+                              ? "✓ Name matches — you can delete now."
+                              : "Delete button unlocks when the name matches."}
                           </p>
                           {folderDelete.error && <p className="mt-2 text-[13px] text-[#B32626]">{folderDelete.error}</p>}
                           <div className="mt-5 flex justify-center gap-2">
@@ -1812,13 +1820,16 @@ export default function AdminPage() {
                       </div>
                     )}
                     {galleryMedia.length > 0 && (
-                      <div className="mt-5 flex flex-wrap items-center gap-2">
+                      <div className={`mt-5 flex flex-wrap items-center gap-2.5 ${selectMode ? "sticky top-3 z-30 rounded-[20px] border border-hairline bg-[rgba(250,247,242,0.94)] p-3 shadow-float backdrop-blur" : ""}`}>
                         <button type="button" className={btnOutlineCls}
                           onClick={() => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); }}>
-                          {selectMode ? "Done selecting" : "Select mode"}
+                          {selectMode ? "Done" : "Select & rearrange"}
                         </button>
                         {selectMode && (<>
-                          <span className="text-sm" style={{ color: MUTED }}>{selectedMedia.length} selected</span>
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-wine px-3 py-1.5 text-[12.5px] font-bold text-ivory">
+                            <IconCheck size={13} /> {selectedMedia.length} selected
+                          </span>
+                          <span className="hidden text-[12.5px] text-warmgrey lg:inline">Tap photos to select · drag or use ← → to rearrange</span>
                           <select className={fieldCls} value={bulkFolder}
                             onFocus={() => { if (!bulkFolder) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : (galleryMedia.find((m) => selectedMedia.includes(m.id))?.folder || "General")); }}
                             onChange={(e) => setBulkFolder(e.target.value)} aria-label="Move to folder">
@@ -2192,7 +2203,7 @@ export default function AdminPage() {
                     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
                       role="dialog" aria-modal="true" aria-label="Delete gallery"
                       onClick={() => !deleteGalleryConfirm.busy && setDeleteGalleryConfirm(null)}>
-                      <div className="w-full max-w-md rounded-[24px] bg-ivory p-6 text-center shadow-float"
+                      <div className="w-full max-w-md rounded-[28px] bg-ivory p-7 text-center shadow-float"
                         onClick={(e) => e.stopPropagation()}>
                         <p className="font-serif text-2xl text-ink">Delete gallery?</p>
                         <p className="mt-2 text-sm leading-relaxed" style={{ color: MUTED }}>
