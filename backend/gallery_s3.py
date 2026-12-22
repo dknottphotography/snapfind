@@ -734,6 +734,58 @@ def delete_media(keys) -> bool:
     return ok
 
 
+# ------------------------------------------------------- share preview image
+def get_object_bytes(key):
+    """Raw bytes of one S3 object, or None (missing/unconfigured)."""
+    if not key or not configured():
+        return None
+    try:
+        return get_client().get_object(
+            Bucket=bucket_name(), Key=key)["Body"].read()
+    except Exception:
+        return None
+
+
+def share_image_jpeg(image_bytes=None) -> bytes:
+    """Stable WhatsApp/OG preview JPEG, always <300KB.
+
+    Cover preview (already watermarked) resized to max 1200px; quality
+    stepped down until under the WhatsApp limit. No cover / undecodable
+    -> branded wine card with the white logo (never an SVG, which
+    WhatsApp ignores).
+    """
+    from PIL import Image, ImageOps
+
+    img = None
+    if image_bytes:
+        try:
+            img = ImageOps.exif_transpose(
+                Image.open(io.BytesIO(image_bytes)))
+            img.load()
+            img = _to_rgb(img)
+        except Exception:
+            img = None
+    if img is None:
+        img = Image.new("RGB", (1200, 630), (82, 19, 36))
+        try:
+            logo = _load_logo("white")
+            logo.thumbnail((520, 520), Image.LANCZOS)
+            img.paste(logo, ((1200 - logo.width) // 2,
+                             (630 - logo.height) // 2), logo)
+        except Exception:
+            pass
+    img.thumbnail((1200, 1200), Image.LANCZOS)
+    for quality in (82, 72, 62, 52, 42):
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=quality, optimize=True)
+        if buf.tell() < 300_000:
+            return buf.getvalue()
+    img.thumbnail((800, 800), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=42, optimize=True)
+    return buf.getvalue()
+
+
 # ------------------------------------------------------------------ delivery
 def presigned_url(key: str, download_filename: str = None,
                   expires: int = PRESIGN_EXPIRY_SECONDS):

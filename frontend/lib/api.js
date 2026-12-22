@@ -147,6 +147,13 @@ export const login = (email, password, product = "moments") =>
     body: { email, password, product: normalizeProduct(product) },
   });
 
+export const updateMe = (fields, product = "moments") =>
+  api("/api/auth/me", {
+    method: "PATCH",
+    product: normalizeProduct(product),
+    body: fields,
+  });
+
 export const fetchMe = (product = "moments") =>
   api(`/api/auth/me?product=${normalizeProduct(product)}`, {
     product: normalizeProduct(product),
@@ -308,6 +315,19 @@ export const listGalleryMedia = (galleryId) =>
 
 export const deleteGalleryMedia = (mediaId) =>
   api(`/api/admin/gallery-media/${mediaId}`, { method: "DELETE" });
+
+// WhatsApp/copy share link: backend OG page with per-gallery preview
+// image; humans are redirected to the gallery. (Direct gallery link
+// has no og:image, so WhatsApp showed no picture.)
+// Seeded studio contact: WhatsApp share shows this when gallery and
+// account contact are both empty. Editable in admin account settings.
+export const DEFAULT_CONTACT_NUMBER = "+919110708256";
+
+export const galleryShareUrl = (slug) =>
+  `${API_URL}/api/gallery/${encodeURIComponent(slug)}/share`;
+
+export const eventShareUrl = (slug) =>
+  `${API_URL}/api/events/${encodeURIComponent(slug)}/share`;
 
 // Absolute URL of a gallery's QR code image (encodes the share link).
 export const galleryQrUrl = (slug) =>
@@ -553,9 +573,12 @@ function normalizeEvent(raw) {
     id: e.id || e.slug,
     slug: e.slug,
     name: e.name || "Event",
-    date: e.date || e.event_date || e.created_at || null,
+    // Backend auto-fills the creation day; ""/null = admin cleared
+    // it, so never fall back to created_at here.
+    date: e.date || e.event_date || null,
     cover_url: e.cover_url || e.coverUrl || null,
     join_url: e.join_url || null,
+    share_url: e.share_url || null,
     qr_url: e.qr_url || null,
     photo_count:
       e.photo_count ?? e.stats?.photos ?? e.media_count ?? e.photos_count ?? 0,
@@ -622,7 +645,9 @@ export async function createEvent({ name, date, retentionDays, pinRequired, pin 
     method: "POST",
     body: {
       name,
-      ...(date ? { event_date: date } : {}),
+      // Send "" when cleared so backend does not auto-fill today;
+      // omit only when caller did not specify a date at all.
+      ...(date !== undefined ? { event_date: date || "" } : {}),
       retention_days: retentionDays ?? 60,
       pin_enabled: !!pinRequired,
       ...(pinRequired && pin ? { pin } : {}),

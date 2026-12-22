@@ -65,6 +65,42 @@ class GalleryFeaturesTest(unittest.TestCase):
         return self.client.post(f"/api/gallery/{self.g['slug']}/unlock",
                                 json={"passcode": pin})
 
+    def test_gallery_date_auto_today_edit_clear_legacy(self):
+        # Auto-filled on creation with today (IST), shown to guests.
+        self.assertEqual(self.g["gallery_date"], self.mod._today_ist())
+        public = self.client.get(f"/api/gallery/{self.g['slug']}").get_json()
+        self.assertEqual(public["gallery"]["gallery_date"],
+                         self.mod._today_ist())
+        # Admin edits it.
+        r = self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"gallery_date": "2026-12-20"}, headers=self.h)
+        self.assertEqual(r.get_json()["gallery"]["gallery_date"], "2026-12-20")
+        # Admin clears it — stays cleared, not refilled.
+        r = self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"gallery_date": ""}, headers=self.h)
+        self.assertIsNone(r.get_json()["gallery"]["gallery_date"])
+        public = self.client.get(f"/api/gallery/{self.g['slug']}").get_json()
+        self.assertIsNone(public["gallery"]["gallery_date"])
+        # Legacy gallery (no date stored) shows its creation day (IST).
+        legacy = self.store.get_gallery(self.g["id"])
+        legacy.gallery_date = None
+        legacy.created_at = "2026-12-19T20:00:00"  # 01:30 IST next day
+        self.store.put_gallery(legacy)
+        public = self.client.get(f"/api/gallery/{self.g['slug']}").get_json()
+        self.assertEqual(public["gallery"]["gallery_date"], "2026-12-20")
+        # Invalid dates rejected on create + settings.
+        bad = self.client.post("/api/admin/galleries",
+                               json={"name": "Bad Date",
+                                     "gallery_date": "2026-02-30"},
+                               headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+        bad = self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"gallery_date": "20/12/2026"}, headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+
     def test_pin_display_admin_only_and_roles(self):
         data = self._pins()
         self.assertEqual(data["pin_display"], "4021")
@@ -277,6 +313,63 @@ class GalleryFeaturesTest(unittest.TestCase):
             f"/api/admin/galleries/{self.g['id']}/settings",
             json={"contact_number": "abc"}, headers=self.h)
         self.assertEqual(bad.status_code, 400)
+
+    def test_share_og_image_and_human_redirect(self):
+        import io as _io
+        from PIL import Image
+        # Real JPEG at cover preview key (oldest photo = cover).
+        buf = _io.BytesIO()
+        Image.new("RGB", (1600, 1200), (120, 40, 60)).save(
+            buf, format="JPEG", quality=95)
+        self.s3.objects[self.media[0].s3_preview_key] = (
+            buf.getvalue(), "image/jpeg")
+        slug = self.g["slug"]
+        self.assertTrue(self.g["share_url"].endswith(
+            f"/api/gallery/{slug}/share"))
+        # WhatsApp crawler gets OG tags pointing at stable share.jpg.
+        r = self.client.get(f"/api/gallery/{slug}/share", headers={
+            "User-Agent": "WhatsApp/2.23.20.0"})
+        self.assertEqual(r.status_code, 200)
+        html = r.get_data(as_text=True)
+        self.assertIn("og:title", html)
+        self.assertIn(f"/api/gallery/{slug}/share.jpg", html)
+        self.assertNotIn("originals/", html)
+        # Human browser is redirected to the gallery page.
+        r = self.client.get(f"/api/gallery/{slug}/share", headers={
+            "User-Agent": "Mozilla/5.0"})
+        self.assertEqual(r.status_code, 302)
+        self.assertIn(f"/couple-gallery?gallery={slug}",
+                      r.headers["Location"])
+        # share.jpg: 200 JPEG under WhatsApp's 300KB limit.
+        r = self.client.get(f"/api/gallery/{slug}/share.jpg")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.mimetype, "image/jpeg")
+        self.assertLess(len(r.data), 300_000)
+        self.assertEqual(r.data[:2], b"\xff\xd8")
+        # Legacy OG endpoint also uses the stable image now.
+        og = self.client.get(
+            f"/api/og/gallery?gallery={slug}").get_data(as_text=True)
+        self.assertIn(f"/api/gallery/{slug}/share.jpg", og)
+        self.assertNotIn(".svg", og)
+
+    def test_account_default_contact_number(self):
+        r = self.client.patch("/api/auth/me", headers=self.h, json={
+            "default_contact_number": "98765 43210"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["user"]["default_contact_number"],
+                         "+919876543210")
+        me = self.client.get("/api/auth/me", headers=self.h).get_json()
+        self.assertEqual(me["user"]["default_contact_number"],
+                         "+919876543210")
+        bad = self.client.patch("/api/auth/me", headers=self.h, json={
+            "default_contact_number": "abc"})
+        self.assertEqual(bad.status_code, 400)
+        cleared = self.client.patch("/api/auth/me", headers=self.h, json={
+            "default_contact_number": ""})
+        # Clearing falls back to the seeded studio number.
+        self.assertEqual(
+            cleared.get_json()["user"]["default_contact_number"],
+            "+919110708256")
 
     def test_logo_detection_synthetic(self):
         import io as _io

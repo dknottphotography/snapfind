@@ -106,7 +106,15 @@ function DownloadControl({ title, who, value, onChange, disabled }) {
   );
 }
 
-export default function GallerySettings({ gallery, folders, onChanged, onMediaChanged }) {
+
+// Today in IST as YYYY-MM-DD (matches backend auto-fill).
+function todayIST() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+}
+
+export default function GallerySettings({ gallery, folders, onChanged, onMediaChanged, defaultContactNumber = "" }) {
   const [g, setG] = useState(gallery);
   const [visitors, setVisitors] = useState([]);
   const [note, setNote] = useState("");
@@ -228,11 +236,21 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
             checked={!!g.is_online} disabled={readOnly}
             onChange={(v) => !readOnly && save({ is_online: v })} />
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <label className="block"><span className={label}>Wedding / gallery date</span>
+            <label className="block"><span className={label}>Event date</span>
               <input type="date" className={`${field} mt-1.5`} value={g.gallery_date || ""}
                 disabled={readOnly}
-                onChange={(e) => save({ gallery_date: e.target.value })} />
-              <span className={help}>Optional — shown to the couple in their gallery.</span></label>
+                onChange={(e) => save({ gallery_date: e.target.value },
+                  e.target.value ? "Event date updated." : "Event date cleared.")} />
+              <span className={help}>Auto-filled with the day this gallery was created — edit it if the event was on another day. Shown to the couple in their gallery.
+                {!readOnly && g.gallery_date !== todayIST() && (
+                  <button type="button" className="ml-2 font-bold text-wine underline underline-offset-2"
+                    onClick={() => save({ gallery_date: todayIST() }, "Event date set to today.")}>
+                    Use today</button>)}
+                {!readOnly && g.gallery_date && (
+                  <button type="button" className="ml-2 font-bold text-wine underline underline-offset-2"
+                    onClick={() => save({ gallery_date: "" }, "Event date cleared.")}>
+                    Clear date</button>)}
+              </span></label>
             <label className="block"><span className={label}>Expiry date</span>
               <input type="date" className={`${field} mt-1.5`} value={g.expiry_date || ""}
                 disabled={readOnly}
@@ -287,7 +305,13 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
               disabled={readOnly} key={g.contact_number || ""}
               onBlur={(e) => { if (e.target.value.trim() !== (g.contact_number || ""))
                 save({ contact_number: e.target.value.trim() }, "Contact number saved."); }} />
-            <span className={`${help} block`}>Added to the share message so the couple can reach you.</span>
+            <span className={`${help} block`}>
+              {g.contact_number
+                ? "This gallery's number is added to the WhatsApp share message."
+                : defaultContactNumber
+                  ? `Blank = account default ${defaultContactNumber} is added to the WhatsApp message. Type a number to override for this gallery.`
+                  : "No contact set — WhatsApp messages go without a contact number. Set one here, or an account default under User access → Account settings."}
+            </span>
           </label>
         </Section>
 
