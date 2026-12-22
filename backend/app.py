@@ -348,6 +348,34 @@ def gallery_visitors(gallery):
     return _json_list(getattr(gallery, "visitors_json", "[]"))
 
 
+def gallery_stored_folders(gallery):
+    return [str(f).strip() for f in _json_list(
+        getattr(gallery, "folders_json", "[]")) if str(f).strip()]
+
+
+def gallery_folders(gallery):
+    """Stored (possibly empty) folders + folders present on media."""
+    out, seen = [], set()
+    for name in gallery_stored_folders(gallery):
+        if name.lower() not in seen:
+            seen.add(name.lower()); out.append(name)
+    for m in _gallery_media(gallery):
+        name = _effective_folder(m.folder, m.media_type) or "General"
+        if name.lower() not in seen:
+            seen.add(name.lower()); out.append(name)
+    return out
+
+
+def _remember_gallery_folder(gallery, name):
+    name = (name or "").strip()[:80]
+    if not name or name.lower() in ("general", "all", "all photos", "custom…"):
+        return
+    folders = gallery_stored_folders(gallery)
+    if name.lower() not in {f.lower() for f in folders}:
+        folders.append(name)
+        gallery.folders_json = json.dumps(folders[:100])
+
+
 def gallery_is_live(gallery) -> bool:
     """Online and not past expiry date (YYYY-MM-DD, inclusive)."""
     if not getattr(gallery, "is_online", True):
@@ -402,6 +430,7 @@ def gallery_payload(gallery, access="owner") -> dict:
             "downloads": int(getattr(gallery, "downloads", 0) or 0),
             "visitors": len(gallery_visitors(gallery)),
         },
+        "folders": gallery_folders(gallery),
         "cover_media_id": gallery.cover_media_id,
         "media_count": _gallery_media_count(gallery),
         "created_at": gallery.created_at,
@@ -421,6 +450,8 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client") -> dic
     media_type = item.media_type or "photo"
     status = item.status or "ready"
     url = display_url = download_url = ""
+    download_original_url = download_optimized_url = ""
+    download_mode = "off"
     if media_type == "photo":
         if status == "ready":
             full_key = item.s3_full_key or item.s3_preview_key
@@ -430,16 +461,16 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client") -> dic
             mode = "optimized" if admin or gallery is None else (
                 getattr(gallery, "client_download", None) if role == "client"
                 else getattr(gallery, "guest_download", None)) or "optimized"
-            if mode == "off":
-                download_url = ""
-            elif mode == "originals":
-                # Only when photographer explicitly allowed originals
-                # for this role; otherwise watermarked full only.
-                download_url = gallery_s3.presigned_url(
-                    item.s3_key, download_filename=item.filename or download_name) or ""
-            else:
-                download_url = gallery_s3.presigned_url(
+            download_mode = mode
+            if mode != "off":
+                download_optimized_url = gallery_s3.presigned_url(
                     full_key, download_filename=download_name) or url
+            if mode == "originals":
+                # Only when photographer explicitly allowed originals
+                # for this role; optimized guests never receive this URL.
+                download_original_url = gallery_s3.presigned_url(
+                    item.s3_key, download_filename=item.filename or download_name) or ""
+            download_url = download_original_url or download_optimized_url
     else:
         if status in ("uploaded", "ready"):
             url = gallery_s3.presigned_url(item.s3_key) or ""
@@ -460,10 +491,14 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client") -> dic
             mode = "optimized" if admin or gallery is None else (
                 getattr(gallery, "client_download", None) if role == "client"
                 else getattr(gallery, "guest_download", None)) or "optimized"
-            download_url = "" if mode == "off" else (
-                gallery_s3.presigned_url(
+            download_mode = mode
+            if mode != "off":
+                download_optimized_url = url
+            if mode == "originals":
+                download_original_url = gallery_s3.presigned_url(
                     item.s3_key, download_filename=item.filename or "video.mp4"
-                ) or url)
+                ) or url
+            download_url = download_original_url or download_optimized_url
     payload = {
         "id": item.id,
         "gallery_id": item.gallery_id,
@@ -471,6 +506,9 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client") -> dic
         "url": url,
         "display_url": display_url,
         "download_url": download_url,
+        "download_mode": download_mode,
+        "download_original_url": download_original_url,
+        "download_optimized_url": download_optimized_url,
         "media_type": media_type,
         "storage_provider": "s3",
         "status": status,
@@ -621,6 +659,10 @@ def gallery_media(slug):
         "media": [gallery_media_payload(p, gallery=gallery, role=role)
                   for p in items],
         "gallery": gallery.name, "role": role,
+        "folders": gallery_folders(gallery),
+        "download_mode": (getattr(gallery, "client_download", None)
+                          if role == "client" else
+                          getattr(gallery, "guest_download", None)) or "optimized",
         "visitor_form_enabled": bool(getattr(gallery, "visitor_form_enabled", False)),
         "cta": ({"text": gallery.cta_text, "url": gallery.cta_url}
                 if getattr(gallery, "cta_enabled", False)
@@ -1007,6 +1049,27 @@ def update_gallery_settings(gallery_id):
     return jsonify({"gallery": gallery_payload(gallery, _gallery_access(gallery))})
 
 
+@app.post("/api/admin/galleries/<gallery_id>/folders")
+@admin_required("moments")
+def create_gallery_folder(gallery_id):
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    name = (data.get("name") or data.get("folder") or "").strip()[:80]
+    if not name or name.lower() in ("all", "all photos", "custom…"):
+        return jsonify({"error": "Enter a folder name."}), 400
+    if name.lower() == "general":
+        return jsonify({"ok": True, "folder": "General",
+                        "folders": gallery_folders(gallery),
+                        "gallery": gallery_payload(gallery, _gallery_access(gallery))})
+    _remember_gallery_folder(gallery, name)
+    store().put_gallery(gallery)
+    return jsonify({"ok": True, "folder": name,
+                    "folders": gallery_folders(gallery),
+                    "gallery": gallery_payload(gallery, _gallery_access(gallery))}), 201
+
+
 @app.delete("/api/admin/galleries/<gallery_id>/folder")
 @admin_required("moments")
 def delete_gallery_folder(gallery_id):
@@ -1018,14 +1081,18 @@ def delete_gallery_folder(gallery_id):
     if not folder or (data.get("confirm") or "").strip() != folder:
         return jsonify({"error": "Type the folder name exactly to delete it."}), 400
     items = [m for m in _gallery_media(gallery)
-             if _effective_folder(m.folder, m.media_type) == folder]
+             if (_effective_folder(m.folder, m.media_type) or "General") == folder]
+    gallery.folders_json = json.dumps(
+        [f for f in gallery_stored_folders(gallery)
+         if f.lower() != folder.lower()])
     for item in items:
         if gallery.cover_media_id == item.id:
             gallery.cover_media_id = None
         _delete_gallery_media_files(item)
         store().delete_media(item.id)
     store().put_gallery(gallery)
-    return jsonify({"ok": True, "deleted": len(items), "folder": folder})
+    return jsonify({"ok": True, "deleted": len(items), "folder": folder,
+                    "folders": gallery_folders(gallery)})
 
 
 @app.post("/api/admin/galleries/<gallery_id>/media/bulk")
@@ -1054,6 +1121,7 @@ def bulk_gallery_media(gallery_id):
             store().delete_media(item.id)
         else:
             item.folder = _effective_folder(folder, item.media_type)
+            _remember_gallery_folder(gallery, item.folder)
             store().put_media(item)
         done += 1
     store().put_gallery(gallery)
@@ -1070,11 +1138,21 @@ def reorder_gallery_media(gallery_id):
     ids = data.get("media_ids") or []
     if not isinstance(ids, list) or not ids:
         return jsonify({"error": "Send media_ids in the new order."}), 400
+    all_items = _gallery_media(gallery)
+    by_id = {m.id: m for m in all_items}
+    submitted = [by_id[str(i)] for i in ids[:2000] if str(i) in by_id]
+    # Slot-preserving: submitted (visible) items take the slots they
+    # already occupied, in submitted sequence; others keep position.
+    # Single-item reorder therefore puts it first among its slots only
+    # when it was first; full-list reorder is exact.
+    queue = list(submitted)
+    submitted_ids = {m.id for m in submitted}
+    full = [queue.pop(0) if m.id in submitted_ids else m for m in all_items]
+    if len(submitted) == 1 and len(all_items) > 1:
+        # Legacy/API single move-to-front behaviour.
+        full = submitted + [m for m in all_items if m.id not in submitted_ids]
     done = 0
-    for index, media_id in enumerate(ids[:2000], start=1):
-        item = store().get_media(str(media_id))
-        if item is None or item.gallery_id != gallery.id:
-            continue
+    for index, item in enumerate(full, start=1):
         item.sort_order = index
         store().put_media(item)
         done += 1
@@ -1109,6 +1187,7 @@ def presign_gallery_media(gallery_id):
     if len(files) > MAX_PRESIGN_FILES:
         return jsonify({"error": f"Too many files at once (max {MAX_PRESIGN_FILES})."}), 400
     folder_name = (data.get("folder") or "").strip()[:80]
+    _remember_gallery_folder(gallery, folder_name); store().put_gallery(gallery)
     folder_sub = _folder_sub(folder_name)
     uploads, errors = [], []
     for entry in files:
@@ -1231,6 +1310,7 @@ def upload_gallery_media(gallery_id):
     if not files:
         return jsonify({"error": "No files received."}), 400
     folder_name = (request.form.get("folder") or "").strip()[:80]
+    _remember_gallery_folder(gallery, folder_name); store().put_gallery(gallery)
     folder_sub = _folder_sub(folder_name)
     saved, errors = [], []
     for f in files:

@@ -60,9 +60,13 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl }) {
             <span aria-hidden="true">🔗</span> {copied ? "Link copied ✓" : "Copy link"}
           </button>
           {qrUrl && (
-            <a className={row} href={qrUrl} download>
-              <span aria-hidden="true">▦</span> Download QR code
-            </a>
+            <>
+              <img src={qrUrl} alt={`QR code for ${title}`}
+                className="mx-auto h-44 w-44 rounded-[16px] border border-hairline bg-white p-2" />
+              <a className={row} href={qrUrl} download>
+                <span aria-hidden="true">▦</span> Download QR code
+              </a>
+            </>
           )}
           <button type="button" className={row} onClick={nativeShare}>
             <span aria-hidden="true">↗</span> More options…

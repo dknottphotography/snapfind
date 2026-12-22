@@ -97,6 +97,48 @@ class GalleryFeaturesTest(unittest.TestCase):
                 self.assertTrue(media[0]["url"])  # viewing still works
                 self.assertNotIn("clean_url", media[0])
 
+    def test_guest_optimized_never_original_url(self):
+        self._pins()
+        self.client.patch(f"/api/admin/galleries/{self.g['id']}/settings",
+                          json={"client_download": "originals",
+                                "guest_download": "optimized"}, headers=self.h)
+        for pin, mode in (("4021", "originals"), ("2468", "optimized")):
+            token = self._unlock(pin).get_json()["token"]
+            data = self.client.get(
+                f"/api/gallery/{self.g['slug']}/media",
+                headers={"Authorization": f"Bearer {token}"}).get_json()
+            self.assertEqual(data["download_mode"], mode)
+            m = data["media"][0]
+            self.assertEqual(m["download_mode"], mode)
+            self.assertIn("full/", m["download_optimized_url"])
+            if mode == "optimized":
+                self.assertEqual(m["download_original_url"], "")
+                self.assertNotIn("originals/", m["download_url"])
+            else:
+                self.assertIn("originals/", m["download_original_url"])
+
+    def test_empty_folder_create_upload_target_delete(self):
+        r = self.client.post(f"/api/admin/galleries/{self.g['id']}/folders",
+                             json={"name": "Bride Entry"}, headers=self.h)
+        self.assertEqual(r.status_code, 201, r.get_json())
+        self.assertIn("Bride Entry", r.get_json()["folders"])
+        listed = self.client.get("/api/admin/galleries", headers=self.h).get_json()
+        self.assertIn("Bride Entry", listed["galleries"][0]["folders"])
+        self._pins()
+        token = self._unlock("2468").get_json()["token"]
+        guest = self.client.get(f"/api/gallery/{self.g['slug']}/media",
+                                headers={"Authorization": f"Bearer {token}"}).get_json()
+        self.assertIn("Bride Entry", guest["folders"])
+        bad = self.client.delete(f"/api/admin/galleries/{self.g['id']}/folder",
+                                 json={"folder": "Bride Entry", "confirm": "bride"},
+                                 headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+        ok = self.client.delete(f"/api/admin/galleries/{self.g['id']}/folder",
+                                json={"folder": "Bride Entry", "confirm": "Bride Entry"},
+                                headers=self.h)
+        self.assertEqual(ok.get_json()["deleted"], 0)
+        self.assertNotIn("Bride Entry", ok.get_json()["folders"])
+
     def test_offline_and_expiry_block_guest_not_admin(self):
         self._pins()
         self.client.patch(f"/api/admin/galleries/{self.g['id']}/settings",
