@@ -9,7 +9,7 @@ import SearchBar, { matchesQuery } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield } from "../components/icons";
+import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare } from "../components/icons";
 import {
   getToken,
   clearAuth,
@@ -1299,7 +1299,7 @@ export default function AdminPage() {
                             </a>
                             <button type="button" onClick={() => setShareOpen(true)}
                               className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>
-                              Share…
+                              <span className="inline-flex items-center gap-2"><IconShare size={16} /> Share…</span>
                             </button>
                           </div>
                         </>
