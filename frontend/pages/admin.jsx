@@ -9,7 +9,7 @@ import SearchBar, { matchesQuery } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare } from "../components/icons";
+import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus } from "../components/icons";
 import {
   getToken,
   clearAuth,
@@ -26,6 +26,7 @@ import {
   deleteGalleryMedia,
   galleryQrUrl,
   galleryShareUrl,
+  galleryCoverUrl,
   updateMe,
   DEFAULT_CONTACT_NUMBER,
   uploadGalleryMediaProgress,
@@ -76,6 +77,22 @@ function videoPoster(item) {
 function videoThumbSrc(item) {
   if (!item?.url) return undefined;
   return item.url.includes("#") ? item.url : `${item.url}#t=1.0`;
+}
+
+// Gallery row helpers: "22 Dec 2026" date + couple initials behind the
+// cover thumb (shown until/if the cover image loads).
+function formatGalleryDate(value) {
+  if (!value) return "";
+  const d = new Date(`${String(value).slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-IN", {
+    day: "numeric", month: "short",
+    ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}),
+  });
+}
+function galleryInitials(name) {
+  const parts = String(name || "").split(/&|\s+/).filter(Boolean);
+  return parts.slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "D";
 }
 
 
@@ -219,8 +236,9 @@ export default function AdminPage() {
         clean_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
       }));
       setGalleries([
-        { id: "demo-gallery", name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, has_passcode: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", cover_media_id: "demo-media-1" },
-        { id: "demo-gallery-2", name: "Kavya & Goutham", slug: "kavya-goutham", media_count: 42, has_passcode: true, gallery_url: "/couple-gallery?gallery=kavya-goutham" },
+        { id: "demo-gallery-3", name: "Ashruth & Ramya", slug: "ashruth-ramya", media_count: 1, has_passcode: true, pin_display: "1234", gallery_date: "2026-12-22", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ashruth-ramya", cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939889/DKN_6119.jpg" },
+        { id: "demo-gallery", name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, has_passcode: true, pin_display: "4021", guest_pin_display: "2468", gallery_date: "2026-12-20", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", cover_media_id: "demo-media-1", cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939947/DSC_5088.jpg" },
+        { id: "demo-gallery-2", name: "Kavya & Goutham", slug: "kavya-goutham", media_count: 42, has_passcode: true, pin_display: "1357", gallery_date: "2026-12-14", is_online: false, is_live: false, gallery_url: "/couple-gallery?gallery=kavya-goutham", cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939963/DKN_2843.jpg" },
       ]);
       setSelectedGalleryId("demo-gallery");
       setGalleryMedia(demoMedia);
@@ -1099,83 +1117,195 @@ export default function AdminPage() {
           )}
 
           {tab === "gallery" && (
-          <div className="mt-7 grid grid-cols-[minmax(0,1fr)] items-start gap-6 sm:mt-8 xl:grid-cols-[230px_minmax(0,1fr)]">
-            {/* ------- LEFT RAIL: gallery list + create ------- */}
-            <div className="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
-              <p className="eyebrow eyebrow-grey">Your galleries</p>
-              <SearchBar className="mt-3" id="gallery-search" value={gallerySearch}
-                onChange={setGallerySearch}
-                placeholder="Search galleries"
-                resultCount={filteredGalleries.length} totalCount={galleries.length} />
-              <div className="mt-3 space-y-1">
-                {galleries.length > 0 && filteredGalleries.length === 0 && (
-                  <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
-                    No gallery matches “{gallerySearch}”.
+          <div className="mt-7 sm:mt-8">
+            {/* ------- YOUR GALLERIES: long full-width rows ------- */}
+            <section aria-label="Your galleries">
+              <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                <div className="min-w-0">
+                  <p className="eyebrow eyebrow-grey">Your galleries</p>
+                  <p className="mt-1.5 text-sm text-warmgrey">
+                    Tap a gallery to open it below.
                   </p>
+                </div>
+                <span className="rounded-full border border-hairline bg-white px-3 py-1 text-xs font-bold text-warmgrey">
+                  {galleries.length} {galleries.length === 1 ? "gallery" : "galleries"}
+                </span>
+              </div>
+
+              <SearchBar className="mt-4" id="gallery-search" value={gallerySearch}
+                onChange={setGallerySearch}
+                placeholder="Search by couple name or PIN"
+                resultCount={filteredGalleries.length} totalCount={galleries.length} />
+
+              <div className={`mt-3 space-y-2.5 ${filteredGalleries.length > 5 ? "xl:max-h-[540px] xl:overflow-y-auto xl:pr-1" : ""}`}>
+                {galleries.length > 0 && filteredGalleries.length === 0 && (
+                  <div className="rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
+                    <p className="text-sm font-medium" style={{ color: PAPER }}>
+                      No gallery matches “{gallerySearch}”.
+                    </p>
+                    <button type="button" onClick={() => setGallerySearch("")}
+                      className="mt-3 inline-flex min-h-[44px] items-center rounded-full border border-hairline bg-white px-4 py-2 text-sm font-semibold text-wine transition hover:border-[#CFC2B2]">
+                      Clear search
+                    </button>
+                  </div>
                 )}
                 {galleries.length === 0 && (
-                  <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
-                    No galleries yet. Create the first one below — all it
-                    needs is the couple&apos;s name.
-                  </p>
+                  <div className="rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
+                    <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
+                      No galleries yet. Create the first one below — all it
+                      needs is the couple&apos;s name.
+                    </p>
+                  </div>
                 )}
-                {filteredGalleries.map((g) => (
-                  <button
-                    key={g.id}
-                    onClick={() => {
-                      setSelectedGalleryId(g.id);
-                      setGalleryFolderFilter("All");
-                      setMediaSearch("");
-                    }}
-                    className="flex min-h-[52px] w-full items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-left text-sm transition"
-                    style={{
-                      borderLeft: `3px solid ${g.id === selectedGalleryId ? TEAL : "transparent"}`,
-                      backgroundColor:
-                        g.id === selectedGalleryId ? "#F3E4E7" : "transparent",
-                      color: g.id === selectedGalleryId ? PAPER : MUTED,
-                      fontWeight: g.id === selectedGalleryId ? 600 : 400,
-                    }}
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate">{g.name}</span>
-                      <span className="block text-xs font-normal" style={{ color: MUTED }}>
-                        {g.pin_display ? `PIN ${g.pin_display}` : g.has_passcode ? "PIN •••• (set once to display)" : "No PIN"}
-                        {g.guest_pin_display ? ` · Guest ${g.guest_pin_display}` : ""}
-                        {g.is_live === false ? " · Offline" : ""}
+                {filteredGalleries.map((g) => {
+                  const selected = g.id === selectedGalleryId;
+                  const status = g.is_live !== false
+                    ? { label: "Online", bg: "#E7EDE4", fg: "#1F7A4D", dot: "#1F9D63" }
+                    : g.is_online === false
+                      ? { label: "Offline", bg: "#F6E7DA", fg: "#8A5A12", dot: "#C98A1B" }
+                      : { label: "Expired", bg: "#F3E4E7", fg: "#8A2438", dot: "#B32626" };
+                  const dateLabel = formatGalleryDate(g.gallery_date);
+                  const fileCount = g.media_count ?? 0;
+                  const pinChips = (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-white px-2.5 py-1 text-xs font-bold" style={{ color: PAPER }}>
+                        <span className="text-wine"><IconLock size={13} /></span>
+                        {g.pin_display ? `PIN ${g.pin_display}` : g.has_passcode ? "PIN ••••" : "No PIN yet"}
                       </span>
-                    </span>
-                    <span className="shrink-0 text-xs font-normal" style={{ color: MUTED }}>
-                      {g.media_count ?? 0} file{(g.media_count ?? 0) === 1 ? "" : "s"}
-                    </span>
-                  </button>
-                ))}
+                      <span className="inline-flex items-center rounded-full border border-hairline bg-white px-2.5 py-1 text-xs font-semibold" style={{ color: g.guest_pin_display ? PAPER : MUTED }}>
+                        {g.guest_pin_display ? `Guest ${g.guest_pin_display}` : "Guest PIN off"}
+                      </span>
+                    </>
+                  );
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      aria-pressed={selected}
+                      aria-label={`Open gallery ${g.name}`}
+                      onClick={() => {
+                        setSelectedGalleryId(g.id);
+                        setGalleryFolderFilter("All");
+                        setMediaSearch("");
+                        setTimeout(() => {
+                          document.getElementById("gallery-detail")
+                            ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }, 60);
+                      }}
+                      className={`group relative flex w-full items-center gap-3.5 overflow-hidden rounded-[20px] border px-3.5 py-3.5 text-left transition sm:gap-5 sm:px-5 sm:py-4 ${
+                        selected
+                          ? "border-[rgba(82,19,36,0.45)] bg-wine-soft shadow-soft"
+                          : "border-hairline bg-white hover:border-[#CFC2B2] hover:shadow-soft"
+                      }`}
+                    >
+                      {selected && (
+                        <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1.5 bg-wine" />
+                      )}
+                      <span className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:h-16 sm:w-24 sm:rounded-[16px]">
+                        <span style={serif} className="text-lg text-ivory">{galleryInitials(g.name)}</span>
+                        <img
+                          src={g.cover_url || galleryCoverUrl(g.slug)}
+                          alt=""
+                          loading="lazy"
+                          onError={(e) => { e.currentTarget.style.display = "none"; }}
+                          className="absolute inset-0 h-full w-full object-cover"
+                        />
+                      </span>
+
+                      <span className="min-w-0 flex-1">
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <span style={serif} className="truncate text-[20px] leading-tight sm:text-[23px]" >
+                            {g.name}
+                          </span>
+                          {selected && (
+                            <span className="shrink-0 rounded-full bg-wine px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-ivory">
+                              Open
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]" style={{ color: MUTED }}>
+                          {dateLabel && <span>{dateLabel}</span>}
+                          {dateLabel && <span aria-hidden="true">·</span>}
+                          <span>{fileCount} file{fileCount === 1 ? "" : "s"}</span>
+                          <span className="inline-flex items-center gap-1.5 font-bold sm:hidden" style={{ color: status.fg }}>
+                            <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: status.dot }} />
+                            {status.label}
+                          </span>
+                        </span>
+                        <span className="mt-2 flex flex-wrap gap-1.5 md:hidden">{pinChips}</span>
+                      </span>
+
+                      <span className="hidden w-44 shrink-0 flex-col items-start gap-1.5 md:flex">{pinChips}</span>
+
+                      <span className="hidden w-20 shrink-0 text-right lg:block">
+                        <span style={serif} className="block text-[26px] leading-none">{fileCount}</span>
+                        <span className="mt-1 block text-xs font-medium" style={{ color: MUTED }}>
+                          file{fileCount === 1 ? "" : "s"}
+                        </span>
+                      </span>
+
+                      <span className="hidden shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold sm:inline-flex"
+                        style={{ backgroundColor: status.bg, color: status.fg }}>
+                        <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: status.dot }} />
+                        {status.label}
+                      </span>
+
+                      <span aria-hidden="true"
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition ${
+                          selected
+                            ? "border-wine bg-wine text-ivory"
+                            : "border-hairline bg-white text-wine group-hover:border-[#CFC2B2]"
+                        }`}>
+                        <IconChevronRight size={18} />
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-              <form onSubmit={handleCreateGallery} className="mt-4 flex gap-2">
-                <input
-                  id="new-gallery-name"
-                  value={newGalleryName}
-                  onChange={(e) => setNewGalleryName(e.target.value)}
-                  placeholder="Ananya & Rohan"
-                  className={`${fieldCls} min-w-0 flex-1 px-3 py-2.5`}
-                  style={{ color: PAPER }}
-                />
-                <button
-                  type="submit"
-                  disabled={galleryCreating || !newGalleryName.trim()}
-                  className={`${btnTealCls} shrink-0 px-4 py-2.5`}
-                  style={{ backgroundColor: TEAL, color: "#ffffff" }}
-                >
-                  {galleryCreating ? "…" : "Create"}
-                </button>
+
+              {/* Create — its own long row, separate from the list */}
+              <form onSubmit={handleCreateGallery}
+                className="mt-3 flex flex-col gap-3.5 rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/70 p-4 sm:flex-row sm:items-center sm:p-5">
+                <div className="flex min-w-0 items-center gap-3.5 sm:w-72 sm:shrink-0">
+                  <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-wine-soft text-wine">
+                    <IconPlus size={19} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[15px] font-bold" style={{ color: PAPER }}>
+                      Create a new gallery
+                    </span>
+                    <span className="mt-0.5 block text-[13px] leading-snug" style={{ color: MUTED }}>
+                      Private and passcode-protected — just the couple&apos;s name to start.
+                    </span>
+                  </span>
+                </div>
+                <div className="flex min-w-0 flex-1 gap-2">
+                  <label htmlFor="new-gallery-name" className="sr-only">Couple&apos;s name</label>
+                  <input
+                    id="new-gallery-name"
+                    value={newGalleryName}
+                    onChange={(e) => setNewGalleryName(e.target.value)}
+                    placeholder="Couple's name"
+                    className={`${fieldCls} min-w-0 flex-1`}
+                    style={{ color: PAPER }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={galleryCreating || !newGalleryName.trim()}
+                    className={`${btnTealCls} shrink-0 px-6`}
+                    style={{ backgroundColor: TEAL, color: "#ffffff" }}
+                  >
+                    {galleryCreating ? "Creating…" : "Create"}
+                  </button>
+                </div>
               </form>
-              <p className="mt-3 text-xs leading-relaxed" style={{ color: MUTED }}>
-                A private, passcode-protected gallery for the couple.
+              <p className="mt-2.5 px-1 text-xs leading-relaxed" style={{ color: MUTED }}>
                 Files are stored permanently in private cloud storage.
               </p>
-            </div>
+            </section>
 
-            {/* ------- RIGHT: ticket card + media + danger ------- */}
-            <div className="min-w-0">
+            {/* ------- SELECTED GALLERY: ticket card + media + danger ------- */}
+            <div id="gallery-detail" className="mt-7 min-w-0 scroll-mt-24">
               {!selectedGallery && (
                 <div className="rounded-[20px] p-8 text-center" style={panelStyle}>
                   <p className="text-sm" style={{ color: MUTED }}>
