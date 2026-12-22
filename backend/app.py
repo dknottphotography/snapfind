@@ -14,6 +14,7 @@ Local run:
     MOMENTS_DB=memory S3_BUCKET=... python app.py  # http://localhost:5000
 """
 import io
+import json
 import os
 import re
 import secrets
@@ -250,18 +251,19 @@ def _clear_failures(key: str) -> None:
 
 
 # ------------------------------------------------- couple's gallery tokens
-def make_gallery_token(gallery) -> str:
+def make_gallery_token(gallery, role="client") -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "type": "gallery",
         "gallery": gallery.slug,
+        "role": role if role in ("client", "guest") else "client",
         "iat": now,
         "exp": now + timedelta(hours=app.config["GALLERY_TOKEN_TTL_HOURS"]),
     }
     return jwt.encode(payload, app.config["JWT_SECRET"], algorithm="HS256")
 
 
-def get_gallery_slug():
+def get_gallery_token_data():
     auth = request.headers.get("Authorization", "")
     if not auth.startswith("Bearer "):
         return None
@@ -271,7 +273,18 @@ def get_gallery_slug():
         return None
     if data.get("type") != "gallery":
         return None
-    return data.get("gallery")
+    return data
+
+
+def get_gallery_slug():
+    data = get_gallery_token_data()
+    return data.get("gallery") if data else None
+
+
+def get_gallery_role():
+    """client|guest from token; legacy tokens (no role) = client."""
+    data = get_gallery_token_data() or {}
+    return data.get("role") if data.get("role") in ("client", "guest") else "client"
 
 
 def gallery_token_required(fn):
@@ -307,7 +320,57 @@ def _gallery_media_count(gallery) -> int:
     return len([m for m in _gallery_media(gallery) if m.status != "processing"])
 
 
-def gallery_payload(gallery) -> dict:
+DOWNLOAD_MODES = ("originals", "optimized", "off")
+# Keep in sync with frontend/components/galleryThemes.js (existing ids
+# preserved so stored themes keep working; gradient ids appended).
+GALLERY_THEMES = (
+    "", "ivory", "wine", "blush", "sage", "forest", "charcoal",
+    "midnight", "espresso", "sand", "linen",
+    "wine-rose", "peach-gold", "lavender-dream", "sage-gradient",
+    "royal-navy-gold", "blush-gradient", "emerald", "sunset",
+    "monochrome",
+)
+
+
+def _json_list(raw):
+    try:
+        value = json.loads(raw or "[]")
+        return value if isinstance(value, list) else []
+    except Exception:
+        return []
+
+
+def gallery_collaborators(gallery):
+    return _json_list(getattr(gallery, "collaborators_json", "[]"))
+
+
+def gallery_visitors(gallery):
+    return _json_list(getattr(gallery, "visitors_json", "[]"))
+
+
+def gallery_is_live(gallery) -> bool:
+    """Online and not past expiry date (YYYY-MM-DD, inclusive)."""
+    if not getattr(gallery, "is_online", True):
+        return False
+    expiry = (getattr(gallery, "expiry_date", None) or "").strip()
+    if expiry:
+        today = datetime.now(timezone.utc).date().isoformat()
+        if today > expiry[:10]:
+            return False
+    return True
+
+
+def _bump_gallery_counter(gallery, field):
+    try:
+        setattr(gallery, field, int(getattr(gallery, field, 0) or 0) + 1)
+        store().put_gallery(gallery)
+    except Exception:
+        pass  # insights must never break guest access
+
+
+def gallery_payload(gallery, access="owner") -> dict:
+    """Admin payload ONLY (list/detail/settings). pin_display fields
+    live here and nowhere guest-facing."""
     return {
         "id": gallery.id,
         "name": gallery.name,
@@ -315,13 +378,37 @@ def gallery_payload(gallery) -> dict:
         "gallery_url": _gallery_url(gallery),
         "qr_url": f"{_public_base()}/api/gallery/{gallery.slug}/qr.png",
         "has_passcode": gallery.has_passcode,
+        "pin_display": getattr(gallery, "pin_display", None),
+        "guest_pin_enabled": bool(getattr(gallery, "guest_pin_enabled", False)),
+        "has_guest_pin": gallery.has_guest_pin,
+        "guest_pin_display": getattr(gallery, "guest_pin_display", None),
+        "client_download": getattr(gallery, "client_download", None) or "optimized",
+        "guest_download": getattr(gallery, "guest_download", None) or "optimized",
+        "is_online": bool(getattr(gallery, "is_online", True)),
+        "is_live": gallery_is_live(gallery),
+        "gallery_date": getattr(gallery, "gallery_date", None),
+        "expiry_date": getattr(gallery, "expiry_date", None),
+        "visitor_form_enabled": bool(getattr(gallery, "visitor_form_enabled", False)),
+        "cta_enabled": bool(getattr(gallery, "cta_enabled", False)),
+        "cta_text": getattr(gallery, "cta_text", "") or "",
+        "cta_url": getattr(gallery, "cta_url", "") or "",
+        "theme": getattr(gallery, "theme", "") or "",
+        "contact_number": getattr(gallery, "contact_number", "") or "",
+        "collaborators": gallery_collaborators(gallery),
+        "access": access,
+        "insights": {
+            "views": int(getattr(gallery, "views", 0) or 0),
+            "pin_opens": int(getattr(gallery, "pin_opens", 0) or 0),
+            "downloads": int(getattr(gallery, "downloads", 0) or 0),
+            "visitors": len(gallery_visitors(gallery)),
+        },
         "cover_media_id": gallery.cover_media_id,
         "media_count": _gallery_media_count(gallery),
         "created_at": gallery.created_at,
     }
 
 
-def gallery_media_payload(item, admin=False) -> dict:
+def gallery_media_payload(item, admin=False, gallery=None, role="client") -> dict:
     """Presigned-URL payload. Clean photo originals are never exposed
     to guests; admin=True (admin endpoints only) adds clean_url, the
     presigned original, so the logo editor can preview one logo on the
@@ -340,8 +427,19 @@ def gallery_media_payload(item, admin=False) -> dict:
             url = gallery_s3.presigned_url(full_key) or ""
             display_url = gallery_s3.presigned_url(item.s3_preview_key) or url
             download_name = os.path.splitext(item.filename or "photo")[0] + ".jpg"
-            download_url = gallery_s3.presigned_url(
-                full_key, download_filename=download_name) or url
+            mode = "optimized" if admin or gallery is None else (
+                getattr(gallery, "client_download", None) if role == "client"
+                else getattr(gallery, "guest_download", None)) or "optimized"
+            if mode == "off":
+                download_url = ""
+            elif mode == "originals":
+                # Only when photographer explicitly allowed originals
+                # for this role; otherwise watermarked full only.
+                download_url = gallery_s3.presigned_url(
+                    item.s3_key, download_filename=item.filename or download_name) or ""
+            else:
+                download_url = gallery_s3.presigned_url(
+                    full_key, download_filename=download_name) or url
     else:
         if status in ("uploaded", "ready"):
             url = gallery_s3.presigned_url(item.s3_key) or ""
@@ -359,9 +457,13 @@ def gallery_media_payload(item, admin=False) -> dict:
                 and gallery_s3.object_exists(item.s3_preview_key)
                 else ""
             ) or ""
-            download_url = gallery_s3.presigned_url(
-                item.s3_key, download_filename=item.filename or "video.mp4"
-            ) or url
+            mode = "optimized" if admin or gallery is None else (
+                getattr(gallery, "client_download", None) if role == "client"
+                else getattr(gallery, "guest_download", None)) or "optimized"
+            download_url = "" if mode == "off" else (
+                gallery_s3.presigned_url(
+                    item.s3_key, download_filename=item.filename or "video.mp4"
+                ) or url)
     payload = {
         "id": item.id,
         "gallery_id": item.gallery_id,
@@ -375,11 +477,19 @@ def gallery_media_payload(item, admin=False) -> dict:
         "wm_size": item.wm_size,
         "wm_position": getattr(item, "wm_position", None) or "left",
         "folder": _effective_folder(item.folder, media_type),
+        "sort_order": int(getattr(item, "sort_order", 0) or 0),
         "created_at": item.created_at,
     }
     if admin and media_type == "photo":
         payload["clean_url"] = gallery_s3.presigned_url(
             item.s3_key, expires=15 * 60) or ""
+        payload["has_logo"] = bool(getattr(item, "has_logo", False))
+        payload["logo_score"] = float(getattr(item, "logo_score", 0) or 0)
+        payload["logo_override"] = getattr(item, "logo_override", "") or ""
+        try:
+            payload["edit"] = json.loads(getattr(item, "edit_json", "{}") or "{}")
+        except Exception:
+            payload["edit"] = {}
     return payload
 
 
@@ -436,9 +546,14 @@ def gallery_public(slug):
     gallery = store().get_gallery_by_slug(slug.strip().lower())
     if not gallery:
         return jsonify({"error": "Gallery not found"}), 404
+    _bump_gallery_counter(gallery, "views")
     return jsonify({"gallery": {
         "name": gallery.name,
         "slug": gallery.slug,
+        "is_online": gallery_is_live(gallery),
+        "gallery_date": getattr(gallery, "gallery_date", None),
+        "theme": getattr(gallery, "theme", "") or "",
+        "visitor_form_enabled": bool(getattr(gallery, "visitor_form_enabled", False)),
         "media_count": _gallery_media_count(gallery),
         # Client request: cover/DP photo displays on PIN page and
         # WhatsApp preview (watermarked preview only, never original).
@@ -455,14 +570,24 @@ def gallery_unlock(slug):
     locked = _lockout_response(key)
     if locked:
         return locked
+    if not gallery_is_live(gallery):
+        return jsonify({"error": "This gallery is currently offline. "
+                                 "Please contact your photographer.",
+                        "offline": True}), 403
     data = request.get_json(force=True, silent=True) or {}
     passcode = (data.get("passcode") or "").strip()
-    if not gallery.check_passcode(passcode):
+    if gallery.check_passcode(passcode):
+        role = "client"
+    elif gallery.check_guest_pin(passcode):
+        role = "guest"
+    else:
         _record_failure(key)
         return jsonify({"error": "Wrong passcode — ask your photographer for the gallery passcode."}), 401
     _clear_failures(key)
+    _bump_gallery_counter(gallery, "pin_opens")
     return jsonify({
-        "token": make_gallery_token(gallery),
+        "token": make_gallery_token(gallery, role),
+        "role": role,
         "expires_in_hours": app.config["GALLERY_TOKEN_TTL_HOURS"],
         "gallery": {"name": gallery.name, "slug": gallery.slug},
     })
@@ -487,9 +612,59 @@ def gallery_media(slug):
     gallery = store().get_gallery_by_slug(slug.strip().lower())
     if not gallery:
         return jsonify({"error": "Gallery not found"}), 404
+    if not gallery_is_live(gallery):
+        return jsonify({"error": "This gallery is currently offline.",
+                        "offline": True}), 403
+    role = get_gallery_role()
     items = [m for m in _gallery_media(gallery) if m.status != "processing"]
-    return jsonify({"media": [gallery_media_payload(p) for p in items],
-                    "gallery": gallery.name})
+    return jsonify({
+        "media": [gallery_media_payload(p, gallery=gallery, role=role)
+                  for p in items],
+        "gallery": gallery.name, "role": role,
+        "visitor_form_enabled": bool(getattr(gallery, "visitor_form_enabled", False)),
+        "cta": ({"text": gallery.cta_text, "url": gallery.cta_url}
+                if getattr(gallery, "cta_enabled", False)
+                and (gallery.cta_text or "").strip() else None),
+        "theme": getattr(gallery, "theme", "") or "",
+        "gallery_date": getattr(gallery, "gallery_date", None),
+    })
+
+
+@app.post("/api/gallery/<slug>/visitor")
+@gallery_token_required
+def gallery_visitor(slug):
+    gallery = store().get_gallery_by_slug(slug.strip().lower())
+    if not gallery:
+        return jsonify({"error": "Gallery not found"}), 404
+    if not getattr(gallery, "visitor_form_enabled", False):
+        return jsonify({"error": "Visitor form is not enabled."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    name = (data.get("name") or "").strip()[:120]
+    email = (data.get("email") or "").strip().lower()[:160]
+    phone = (data.get("phone") or "").strip()[:32]
+    if not name:
+        return jsonify({"error": "Please enter your name."}), 400
+    if email and not EMAIL_RE.match(email):
+        return jsonify({"error": "Please enter a valid email address."}), 400
+    if phone and not PHONE_RE.match(phone):
+        return jsonify({"error": "Please enter a valid phone number."}), 400
+    visitors = gallery_visitors(gallery)
+    visitors.append({"name": name, "email": email, "phone": phone,
+                     "role": get_gallery_role(),
+                     "at": datetime.now(timezone.utc).isoformat()})
+    gallery.visitors_json = json.dumps(visitors[-500:])
+    store().put_gallery(gallery)
+    return jsonify({"ok": True}), 201
+
+
+@app.post("/api/gallery/<slug>/download-count")
+@gallery_token_required
+def gallery_download_count(slug):
+    gallery = store().get_gallery_by_slug(slug.strip().lower())
+    if not gallery:
+        return jsonify({"error": "Gallery not found"}), 404
+    _bump_gallery_counter(gallery, "downloads")
+    return jsonify({"ok": True})
 
 
 @app.get("/api/og/gallery")
@@ -608,18 +783,42 @@ def me():
 
 
 # ------------------------------------------------- admin: couple's galleries
-def _own_gallery_or_none(gallery_id):
-    gallery = store().get_gallery(str(gallery_id))
-    if gallery is None or gallery.admin_id != request.current_user.id:
+def _gallery_access(gallery):
+    """owner|edit|view|None for current admin user."""
+    if gallery is None:
         return None
-    return gallery
+    if gallery.admin_id == request.current_user.id:
+        return "owner"
+    for c in gallery_collaborators(gallery):
+        if c.get("user_id") == request.current_user.id:
+            return "edit" if c.get("role") == "edit" else "view"
+    return None
+
+
+def _own_gallery_or_none(gallery_id):
+    """Owner or edit-collaborator (mutating endpoints)."""
+    gallery = store().get_gallery(str(gallery_id))
+    return gallery if _gallery_access(gallery) in ("owner", "edit") else None
+
+
+def _accessible_gallery_or_none(gallery_id):
+    gallery = store().get_gallery(str(gallery_id))
+    return gallery if _gallery_access(gallery) else None
 
 
 @app.get("/api/admin/galleries")
 @admin_required("moments")
 def list_galleries():
-    galleries = store().list_galleries_by_admin(request.current_user.id)
-    return jsonify({"galleries": [gallery_payload(g) for g in galleries]})
+    own = store().list_galleries_by_admin(request.current_user.id)
+    seen = {g.id for g in own}
+    out = [gallery_payload(g, "owner") for g in own]
+    for g in store().list_all_galleries():
+        if g.id in seen:
+            continue
+        access = _gallery_access(g)
+        if access:
+            out.append(gallery_payload(g, access))
+    return jsonify({"galleries": out})
 
 
 @app.post("/api/admin/galleries")
@@ -640,9 +839,9 @@ def create_gallery():
 @app.delete("/api/admin/galleries/<gallery_id>")
 @admin_required("moments")
 def delete_gallery(gallery_id):
-    gallery = _own_gallery_or_none(gallery_id)
-    if gallery is None:
-        return jsonify({"error": "Not your gallery."}), 403
+    gallery = store().get_gallery(str(gallery_id))
+    if gallery is None or gallery.admin_id != request.current_user.id:
+        return jsonify({"error": "Only the gallery owner can delete it."}), 403
     for item in _gallery_media(gallery):
         _delete_gallery_media_files(item)
         store().delete_media(item.id)
@@ -657,16 +856,38 @@ def set_gallery_passcode(gallery_id):
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
     data = request.get_json(force=True, silent=True) or {}
-    passcode = (data.get("passcode") or "").strip()
-    if not passcode:
-        gallery.clear_passcode()
-        store().put_gallery(gallery)
-        return jsonify({"has_passcode": False, "gallery_url": _gallery_url(gallery)})
-    if not re.fullmatch(r"\d{4}", passcode):
-        return jsonify({"error": "The PIN must be exactly 4 digits."}), 400
-    gallery.set_passcode(passcode)
+    # Client PIN (legacy field name passcode). Absent = unchanged,
+    # empty string = clear.
+    if "passcode" in data:
+        passcode = (data.get("passcode") or "").strip()
+        if not passcode:
+            gallery.clear_passcode()
+        elif not re.fullmatch(r"\d{4}", passcode):
+            return jsonify({"error": "The PIN must be exactly 4 digits."}), 400
+        else:
+            gallery.set_passcode(passcode)
+    if "guest_pin_enabled" in data and not data["guest_pin_enabled"]:
+        gallery.clear_guest_pin()
+    elif "guest_passcode" in data:
+        guest = (data.get("guest_passcode") or "").strip()
+        if not guest:
+            gallery.clear_guest_pin()
+        elif not re.fullmatch(r"\d{4}", guest):
+            return jsonify({"error": "The guest PIN must be exactly 4 digits."}), 400
+        elif guest == getattr(gallery, "pin_display", None):
+            return jsonify({"error": "Guest PIN must differ from client PIN."}), 400
+        else:
+            gallery.set_guest_pin(guest)
+    elif data.get("guest_pin_enabled") and not gallery.has_guest_pin:
+        return jsonify({"error": "Set a 4-digit guest PIN when turning it on."}), 400
     store().put_gallery(gallery)
-    return jsonify({"has_passcode": True, "gallery_url": _gallery_url(gallery)})
+    return jsonify({"has_passcode": gallery.has_passcode,
+                    "pin_display": gallery.pin_display,
+                    "guest_pin_enabled": gallery.guest_pin_enabled,
+                    "has_guest_pin": gallery.has_guest_pin,
+                    "guest_pin_display": gallery.guest_pin_display,
+                    "gallery_url": _gallery_url(gallery),
+                    "gallery": gallery_payload(gallery, _gallery_access(gallery))})
 
 
 @app.put("/api/admin/galleries/<gallery_id>/cover")
@@ -706,6 +927,160 @@ def rename_gallery(gallery_id):
     gallery.name = name
     store().put_gallery(gallery)
     return jsonify({"gallery": gallery_payload(gallery)})
+
+
+@app.get("/api/admin/galleries/<gallery_id>/settings")
+@admin_required("moments")
+def get_gallery_settings(gallery_id):
+    gallery = _accessible_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    return jsonify({"gallery": gallery_payload(gallery, _gallery_access(gallery)),
+                    "visitors": gallery_visitors(gallery)})
+
+
+@app.patch("/api/admin/galleries/<gallery_id>/settings")
+@admin_required("moments")
+def update_gallery_settings(gallery_id):
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    if "name" in data:
+        name = (data.get("name") or "").strip()
+        if not name or len(name) > 120:
+            return jsonify({"error": "Please enter a valid gallery name."}), 400
+        gallery.name = name
+    for field in ("client_download", "guest_download"):
+        if field in data:
+            if data[field] not in DOWNLOAD_MODES:
+                return jsonify({"error": f"{field} must be originals, optimized or off."}), 400
+            setattr(gallery, field, data[field])
+    if "is_online" in data:
+        gallery.is_online = bool(data["is_online"])
+    for field in ("gallery_date", "expiry_date"):
+        if field in data:
+            value = (data[field] or "").strip() or None
+            if value and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                return jsonify({"error": f"{field} must be YYYY-MM-DD."}), 400
+            setattr(gallery, field, value)
+    if "visitor_form_enabled" in data:
+        gallery.visitor_form_enabled = bool(data["visitor_form_enabled"])
+    if "cta_enabled" in data:
+        gallery.cta_enabled = bool(data["cta_enabled"])
+    if "cta_text" in data:
+        gallery.cta_text = (data.get("cta_text") or "").strip()[:120]
+    if "cta_url" in data:
+        url = (data.get("cta_url") or "").strip()[:500]
+        if url and not re.match(r"^https?://", url):
+            return jsonify({"error": "CTA link must start with http:// or https://"}), 400
+        gallery.cta_url = url
+    if "theme" in data:
+        theme = (data.get("theme") or "").strip()[:60]
+        if theme not in GALLERY_THEMES:
+            return jsonify({"error": "Unknown gallery theme."}), 400
+        gallery.theme = theme
+    if "contact_number" in data:
+        raw = re.sub(r"[\s\-()]", "", str(data.get("contact_number") or ""))
+        if raw and not re.fullmatch(r"\+?\d{7,15}", raw):
+            return jsonify({"error": "Contact number must be digits, e.g. +919876543210."}), 400
+        if raw and not raw.startswith("+") and len(raw) == 10:
+            raw = "+91" + raw
+        gallery.contact_number = raw
+    if "collaborators" in data:
+        if gallery.admin_id != request.current_user.id:
+            return jsonify({"error": "Only the owner can manage collaborators."}), 403
+        collabs = []
+        for entry in data.get("collaborators") or []:
+            if not isinstance(entry, dict):
+                continue
+            email = (entry.get("email") or "").strip().lower()
+            role = entry.get("role") if entry.get("role") in ("view", "edit") else "view"
+            if not email or email == (request.current_user.email or "").lower():
+                continue
+            user = store().get_user_by_email(email, "moments")
+            if user is None or user.role != "admin" or not user.is_active:
+                return jsonify({"error": f"{email} is not an existing Dknott admin account."}), 400
+            collabs.append({"user_id": user.id, "email": email, "role": role})
+        gallery.collaborators_json = json.dumps(collabs[:20])
+    store().put_gallery(gallery)
+    return jsonify({"gallery": gallery_payload(gallery, _gallery_access(gallery))})
+
+
+@app.delete("/api/admin/galleries/<gallery_id>/folder")
+@admin_required("moments")
+def delete_gallery_folder(gallery_id):
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    folder = (data.get("folder") or "").strip()
+    if not folder or (data.get("confirm") or "").strip() != folder:
+        return jsonify({"error": "Type the folder name exactly to delete it."}), 400
+    items = [m for m in _gallery_media(gallery)
+             if _effective_folder(m.folder, m.media_type) == folder]
+    for item in items:
+        if gallery.cover_media_id == item.id:
+            gallery.cover_media_id = None
+        _delete_gallery_media_files(item)
+        store().delete_media(item.id)
+    store().put_gallery(gallery)
+    return jsonify({"ok": True, "deleted": len(items), "folder": folder})
+
+
+@app.post("/api/admin/galleries/<gallery_id>/media/bulk")
+@admin_required("moments")
+def bulk_gallery_media(gallery_id):
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    action = data.get("action")
+    ids = data.get("media_ids") or []
+    if action not in ("delete", "move") or not isinstance(ids, list) or not ids:
+        return jsonify({"error": "Send action delete|move and media_ids."}), 400
+    folder = (data.get("folder") or "").strip()[:80]
+    if action == "move" and not folder:
+        return jsonify({"error": "Choose a folder to move to."}), 400
+    done = 0
+    for media_id in ids[:1000]:
+        item = store().get_media(str(media_id))
+        if item is None or item.gallery_id != gallery.id:
+            continue
+        if action == "delete":
+            if gallery.cover_media_id == item.id:
+                gallery.cover_media_id = None
+            _delete_gallery_media_files(item)
+            store().delete_media(item.id)
+        else:
+            item.folder = _effective_folder(folder, item.media_type)
+            store().put_media(item)
+        done += 1
+    store().put_gallery(gallery)
+    return jsonify({"ok": True, "done": done})
+
+
+@app.put("/api/admin/galleries/<gallery_id>/media/order")
+@admin_required("moments")
+def reorder_gallery_media(gallery_id):
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    ids = data.get("media_ids") or []
+    if not isinstance(ids, list) or not ids:
+        return jsonify({"error": "Send media_ids in the new order."}), 400
+    done = 0
+    for index, media_id in enumerate(ids[:2000], start=1):
+        item = store().get_media(str(media_id))
+        if item is None or item.gallery_id != gallery.id:
+            continue
+        item.sort_order = index
+        store().put_media(item)
+        done += 1
+    return jsonify({"ok": True, "ordered": done,
+                    "media": [gallery_media_payload(p, admin=True)
+                              for p in _gallery_media(gallery)]})
 
 
 # ------------------------------------------------- admin: direct-to-S3 upload
@@ -901,7 +1276,7 @@ def upload_gallery_media(gallery_id):
 @app.get("/api/admin/galleries/<gallery_id>/media")
 @admin_required("moments")
 def list_gallery_media(gallery_id):
-    gallery = _own_gallery_or_none(gallery_id)
+    gallery = _accessible_gallery_or_none(gallery_id)
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
     items = _gallery_media(gallery)
@@ -909,6 +1284,9 @@ def list_gallery_media(gallery_id):
         "media": [gallery_media_payload(p, admin=True) for p in items],
         "gallery_url": _gallery_url(gallery),
         "has_passcode": gallery.has_passcode,
+        "pin_display": getattr(gallery, "pin_display", None),
+        "guest_pin_display": getattr(gallery, "guest_pin_display", None),
+        "gallery": gallery_payload(gallery, _gallery_access(gallery)),
         "cover_media_id": gallery.cover_media_id,
     })
 
@@ -920,7 +1298,7 @@ def delete_gallery_media(media_id):
     if item is None:
         return jsonify({"error": "Media not found."}), 404
     gallery = store().get_gallery(item.gallery_id)
-    if gallery is None or gallery.admin_id != request.current_user.id:
+    if _gallery_access(gallery) not in ("owner", "edit"):
         return jsonify({"error": "Not your gallery."}), 403
     if gallery.cover_media_id == item.id:
         gallery.cover_media_id = None
@@ -935,6 +1313,15 @@ def _parse_wm_position(data, current="left"):
     if pos not in ("left", "right"):
         raise ValueError("Logo position must be left or right.")
     return pos
+
+
+def _parse_logo_override(data, current=""):
+    if "logo_override" not in data:
+        return current or ""
+    value = (data.get("logo_override") or "").strip().lower()
+    if value not in ("", "force", "none"):
+        raise ValueError("logo_override must be force, none or empty.")
+    return value
 
 
 def _parse_wm_size(data):
@@ -960,7 +1347,7 @@ def set_media_watermark(media_id):
     if item is None:
         return jsonify({"error": "Media not found."}), 404
     gallery = store().get_gallery(item.gallery_id)
-    if gallery is None or gallery.admin_id != request.current_user.id:
+    if _gallery_access(gallery) not in ("owner", "edit"):
         return jsonify({"error": "Not your gallery."}), 403
     if (item.media_type or "photo") != "photo":
         return jsonify({"error": "Only photos carry the logo."}), 400
@@ -968,14 +1355,63 @@ def set_media_watermark(media_id):
     try:
         size = _parse_wm_size(data)
         position = _parse_wm_position(data, getattr(item, "wm_position", "left"))
+        override = _parse_logo_override(data, getattr(item, "logo_override", ""))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     old_size, old_pos = item.wm_size, getattr(item, "wm_position", "left")
+    old_override = getattr(item, "logo_override", "")
     item.wm_size, item.wm_position = size, position
+    item.logo_override = override
     try:
         variant = gallery_s3.generate_derivatives(item)
     except GalleryStorageError as exc:
         item.wm_size, item.wm_position = old_size, old_pos
+        item.logo_override = old_override
+        return jsonify({"error": str(exc)}), 502
+    if variant:
+        item.wm_variant = variant
+    item.status = "ready"
+    store().put_media(item)
+    return jsonify({"media": gallery_media_payload(item, admin=True)})
+
+
+@app.put("/api/admin/gallery-media/<media_id>/edit")
+@admin_required("moments")
+def set_media_edit(media_id):
+    """Crop/adjust one photo: regenerates preview/full from the clean
+    original with edit + watermark. Original object never modified.
+    Body {edit:{aspect,zoom,pan_x,pan_y,rotate,brightness,contrast,
+    saturation}, size?, position?}; edit={} resets."""
+    item = store().get_media(str(media_id))
+    if item is None:
+        return jsonify({"error": "Media not found."}), 404
+    gallery = store().get_gallery(item.gallery_id)
+    if _gallery_access(gallery) not in ("owner", "edit"):
+        return jsonify({"error": "Not your gallery."}), 403
+    if (item.media_type or "photo") != "photo":
+        return jsonify({"error": "Only photos can be edited."}), 400
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        size = _parse_wm_size(data) if "size" in data else item.wm_size
+        position = _parse_wm_position(
+            data, getattr(item, "wm_position", "left")) \
+            if "position" in data else (getattr(item, "wm_position", "left") or "left")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    try:
+        override = _parse_logo_override(data, getattr(item, "logo_override", ""))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    edit = gallery_s3.normalize_edit(data.get("edit") or {})
+    old = (item.edit_json, item.wm_size, item.wm_position,
+           getattr(item, "logo_override", ""))
+    item.edit_json = json.dumps(edit)
+    item.wm_size, item.wm_position = size, position
+    item.logo_override = override
+    try:
+        variant = gallery_s3.generate_derivatives(item)
+    except GalleryStorageError as exc:
+        item.edit_json, item.wm_size, item.wm_position, item.logo_override = old
         return jsonify({"error": str(exc)}), 502
     if variant:
         item.wm_variant = variant
@@ -1081,6 +1517,7 @@ def event_payload(event, media=None) -> dict:
         "qr_url": f"{_public_base()}/api/admin/events/{event.id}/qr.png",
         "pin_enabled": bool(event.pin_enabled),
         "has_pin": event.has_pin,
+        "pin_display": getattr(event, "pin_display", None),
         "pin_required": event.pin_required,
         "search_cap": event.search_cap,
         "search_count": event.search_count or 0,

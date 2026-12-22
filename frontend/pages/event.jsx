@@ -13,6 +13,7 @@ import {
   IconX,
 } from "../components/icons";
 import { getEventPublic, searchEventPhotos, resolveUrl } from "../lib/api";
+import ShareSheet from "../components/ShareSheet";
 
 // Guest event flow: QR landing -> selfie -> only-my-photos.
 // Strict gating: no photo URLs are shown before a successful selfie
@@ -56,7 +57,8 @@ function formatEventDate(value) {
 
 export default function EventPage() {
   const router = useRouter();
-  const [phase, setPhase] = useState("loading"); // loading | code | invalid | ready | searching | results
+  const [phase, setPhase] = useState("loading");
+  const [shareOpen, setShareOpen] = useState(false); // loading | code | invalid | ready | searching | results
   const [event, setEvent] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -544,6 +546,14 @@ export default function EventPage() {
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="min-w-0">
                       <p className="eyebrow">Only my photos · {event.name}</p>
+                      <button type="button" onClick={() => setShareOpen(true)}
+                        className="mt-3 inline-flex min-h-[44px] items-center rounded-full border border-hairline bg-white px-5 text-sm font-semibold text-ink">
+                        Share event…
+                      </button>
+                      <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
+                        title={event.name}
+                        url={typeof window !== "undefined" ? window.location.href : ""}
+                        text={`${event.name} — find your event photos with one selfie: ${typeof window !== "undefined" ? window.location.href : ""}`} />
                       <h1 className="mt-2 font-serif text-[34px] leading-[1.12] sm:text-[42px]">
                         {photos.length > 0 ? (
                           <>

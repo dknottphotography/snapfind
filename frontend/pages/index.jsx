@@ -420,7 +420,7 @@ const SOLUTIONS = [
     img: PHOTOS.solStudio,
     alt: "Bride in purple and gold traditional attire",
     title: "Photographer studio",
-    copy: "Create galleries, upload five files at a time, watermark with your logo and manage user access.",
+    copy: "Create galleries, upload ten files at a time, watermark with your logo and manage user access.",
     href: "/login",
     cta: "Photographer login",
   },
@@ -456,7 +456,7 @@ const COMPARISON = [
 const FACTS = [
   ["4", "digit PIN on every gallery"],
   ["9", "folder types, plus your own custom folders"],
-  ["5", "parallel uploads with progress and cancel"],
+  ["10", "parallel uploads with progress and cancel"],
   ["0", "apps for the couple to install"],
 ];
 
@@ -695,8 +695,8 @@ export default function Home() {
                   img: PHOTOS.updUpload,
                   alt: "Couple on a swing decorated with marigold garlands",
                   title: "Upload",
-                  copy: "Drop photos and videos into ceremony folders — five files at a time, with progress and cancel.",
-                  note: "5 parallel uploads",
+                  copy: "Drop photos and videos into ceremony folders — ten files at a time, with progress and cancel.",
+                  note: "10 parallel uploads",
                 },
                 {
                   img: PHOTOS.updProtect,

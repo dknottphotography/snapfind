@@ -4,6 +4,9 @@ import Head from "next/head";
 import { useRouter } from "next/router";
 import StudioHeader from "../components/StudioHeader";
 import UploadDropzone from "../components/UploadDropzone";
+import GallerySettings from "../components/GallerySettings";
+import SearchBar, { matchesQuery } from "../components/SearchBar";
+import ShareSheet from "../components/ShareSheet";
 import { IconRefresh } from "../components/icons";
 import {
   getToken,
@@ -23,6 +26,10 @@ import {
   uploadGalleryMediaProgress,
   listUsers,
   updateUser,
+  bulkGalleryMedia,
+  reorderGalleryMedia,
+  setMediaEdit,
+  deleteGalleryFolder,
 } from "../lib/api";
 
 // Moments Photographer Studio (couple galleries only; Dknott Events
@@ -233,11 +240,24 @@ export default function AdminPage() {
   const [wmPosition, setWmPosition] = useState("left");
   const [wmSaving, setWmSaving] = useState(false);
   const [wmNote, setWmNote] = useState("");
+  const DEFAULT_EDIT = { aspect: "free", zoom: 1, pan_x: 0, pan_y: 0, rotate: 0, brightness: 1, contrast: 1, saturation: 1, filter: "original" };
+  const FILTERS = [["original","Original"],["vivid","Vivid"],["warm","Warm"],["cool","Cool"],["bw","B&W"],["sepia","Sepia"],["fade","Fade"],["golden","Golden"],["rose","Rose"],["moody","Moody"]];
+  const FILTER_CSS = { original:"", vivid:"saturate(1.45) contrast(1.12) brightness(1.02)",
+    warm:"sepia(0.35) saturate(1.15) hue-rotate(-8deg)", cool:"saturate(1.1) hue-rotate(12deg) brightness(1.02)",
+    bw:"grayscale(1) contrast(1.1)", sepia:"sepia(0.75) contrast(1.02)", fade:"saturate(0.72) contrast(0.82) brightness(1.08)",
+    golden:"sepia(0.45) saturate(1.3) hue-rotate(-12deg) brightness(1.04)", rose:"sepia(0.3) hue-rotate(-18deg) saturate(1.2)",
+    moody:"saturate(0.82) contrast(1.22) brightness(0.88)" };
+  const [editParams, setEditParams] = useState(DEFAULT_EDIT);
   const [galleryCopied, setGalleryCopied] = useState(false);
   const [galleryFolder, setGalleryFolder] = useState("General");
   const [galleryFolderCustom, setGalleryFolderCustom] = useState("");
   const [galleryFolderFilter, setGalleryFolderFilter] = useState("All");
   const [viewerIndex, setViewerIndex] = useState(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedMedia, setSelectedMedia] = useState([]);
+  const [bulkFolder, setBulkFolder] = useState("Wedding");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [folderDelete, setFolderDelete] = useState(null); // {name, confirm, busy, error}
   const [menuItem, setMenuItem] = useState(null); // tile settings sheet
   const galleryCancelRef = useRef(false);
   const galleryXhrRef = useRef(new Set());
@@ -245,6 +265,10 @@ export default function AdminPage() {
   const [galleries, setGalleries] = useState([]);
   const [selectedGalleryId, setSelectedGalleryId] = useState(null);
   const [newGalleryName, setNewGalleryName] = useState("");
+  const [gallerySearch, setGallerySearch] = useState("");
+  const [mediaSearch, setMediaSearch] = useState("");
+  const [shareOpen, setShareOpen] = useState(false);
+  const [logoOverride, setLogoOverride] = useState("");
   const [galleryCreating, setGalleryCreating] = useState(false);
 
   // ---- auth guard ----
@@ -345,12 +369,20 @@ export default function AdminPage() {
     galleryFoldersPresent.includes(galleryFolderFilter)
       ? galleryFolderFilter
       : "All";
-  const visibleGalleryMedia =
+  const filteredGalleries = galleries.filter((g) =>
+    matchesQuery(gallerySearch, g.name, g.slug, g.pin_display,
+      g.guest_pin_display));
+  const folderFilteredMedia =
     activeFolderFilter === "All"
       ? galleryMedia
       : galleryMedia.filter(
           (m) => (m.folder || "General") === activeFolderFilter
         );
+  // Media search matches photo filename or its folder name.
+  const visibleGalleryMedia = folderFilteredMedia.filter((m) =>
+    matchesQuery(mediaSearch, m.filename, m.folder || "General"));
+  const searchedFolders = galleryFoldersPresent.filter((f) =>
+    matchesQuery(mediaSearch, f));
   const viewerItem =
     viewerIndex != null ? visibleGalleryMedia[viewerIndex] : null;
   useEffect(() => {
@@ -531,6 +563,7 @@ export default function AdminPage() {
       // only place it exists.
       setSavedPin(data.has_passcode ? pin : "");
       storePin(selectedGalleryId, data.has_passcode ? pin : "");
+      if (data.gallery) setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId ? { ...g, ...data.gallery } : g));
       setPasscodeInput("");
       setPasscodeNote(
         data.has_passcode
@@ -550,7 +583,9 @@ export default function AdminPage() {
     const lines = [
       `Hi! Your private photo gallery is ready: ${gallery.gallery_url}`,
     ];
-    if (savedPin) lines.push("", `Gallery PIN: ${savedPin}`);
+    const pin = gallery.pin_display || savedPin;
+    if (pin) lines.push("", `Gallery PIN: ${pin}`);
+    if (gallery.contact_number) lines.push("", `Contact: ${gallery.contact_number}`);
     lines.push("", `Instagram: ${INSTAGRAM_URL}`, `YouTube: ${YOUTUBE_URL}`);
     return lines.join("\n");
   };
@@ -616,6 +651,8 @@ export default function AdminPage() {
     setWmEditingId(m.id);
     setWmSize(m.wm_size || 9);
     setWmPosition(m.wm_position || "left");
+    setEditParams({ ...DEFAULT_EDIT, ...(m.edit || {}) });
+    setLogoOverride(m.logo_override || "");
     setWmNote("");
     setError("");
   };
@@ -629,7 +666,7 @@ export default function AdminPage() {
       const data =
         scope === "all"
           ? await setGalleryWatermark(selectedGalleryId, wmSize, wmPosition)
-          : await setMediaWatermark(wmEditingId, wmSize, wmPosition);
+          : await setMediaEdit(wmEditingId, editParams, wmSize, wmPosition, logoOverride);
       const updated = scope === "all" ? data.media : [data.media];
       setGalleryMedia((prev) =>
         prev.map((p) => {
@@ -640,7 +677,7 @@ export default function AdminPage() {
       setWmNote(
         scope === "all"
           ? `Logo set to ${wmSize}% on ${updated.length} photo${updated.length === 1 ? "" : "s"}.`
-          : `Logo set to ${wmSize}% on this photo.`
+          : `Edit + logo applied to this photo.`
       );
     } catch (err) {
       setError(err.message);
@@ -655,13 +692,14 @@ export default function AdminPage() {
     setWmNote("");
     setError("");
     try {
-      const data = await setMediaWatermark(wmEditingId, null, "left");
+      const data = await setMediaEdit(wmEditingId, {}, null, "left");
+      setEditParams(DEFAULT_EDIT);
       setGalleryMedia((prev) =>
         prev.map((p) => (p.id === wmEditingId ? data.media : p))
       );
       setWmSize(9);
       setWmPosition("left");
-      setWmNote("Logo reset to the standard size on this photo.");
+      setWmNote("Edit cleared, logo reset to standard on this photo.");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -1032,19 +1070,29 @@ export default function AdminPage() {
             {/* ------- LEFT RAIL: gallery list + create ------- */}
             <div className="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
               <p className="eyebrow eyebrow-grey">Your galleries</p>
+              <SearchBar className="mt-3" id="gallery-search" value={gallerySearch}
+                onChange={setGallerySearch}
+                placeholder="Search name, link or PIN…"
+                resultCount={filteredGalleries.length} totalCount={galleries.length} />
               <div className="mt-3 space-y-1">
+                {galleries.length > 0 && filteredGalleries.length === 0 && (
+                  <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
+                    No gallery matches “{gallerySearch}”.
+                  </p>
+                )}
                 {galleries.length === 0 && (
                   <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
                     No galleries yet. Create the first one below — all it
                     needs is the couple&apos;s name.
                   </p>
                 )}
-                {galleries.map((g) => (
+                {filteredGalleries.map((g) => (
                   <button
                     key={g.id}
                     onClick={() => {
                       setSelectedGalleryId(g.id);
                       setGalleryFolderFilter("All");
+                      setMediaSearch("");
                     }}
                     className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-left text-sm transition"
                     style={{
@@ -1055,7 +1103,14 @@ export default function AdminPage() {
                       fontWeight: g.id === selectedGalleryId ? 600 : 400,
                     }}
                   >
-                    <span className="min-w-0 truncate">{g.name}</span>
+                    <span className="min-w-0">
+                      <span className="block truncate">{g.name}</span>
+                      <span className="block text-xs font-normal" style={{ color: MUTED }}>
+                        {g.pin_display ? `PIN ${g.pin_display}` : g.has_passcode ? "PIN •••• (set once to display)" : "No PIN"}
+                        {g.guest_pin_display ? ` · Guest ${g.guest_pin_display}` : ""}
+                        {g.is_live === false ? " · Offline" : ""}
+                      </span>
+                    </span>
                     <span className="shrink-0 text-xs font-normal" style={{ color: MUTED }}>
                       {g.media_count ?? 0} file{(g.media_count ?? 0) === 1 ? "" : "s"}
                     </span>
@@ -1219,10 +1274,18 @@ export default function AdminPage() {
                             >
                               Preview as couple
                             </a>
+                            <button type="button" onClick={() => setShareOpen(true)}
+                              className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>
+                              Share…
+                            </button>
                           </div>
                         </>
                       )}
 
+                      <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
+                        title={selectedGallery.name} url={selectedGallery.gallery_url}
+                        text={whatsappShareText(selectedGallery)}
+                        qrUrl={galleryQrUrl(selectedGallery.slug)} />
                       <form onSubmit={handleSavePasscode} className="mt-6">
                         <label
                           htmlFor="gallery-passcode"
@@ -1269,6 +1332,13 @@ export default function AdminPage() {
                           </p>
                         )}
                       </form>
+
+                      <GallerySettings
+                        gallery={selectedGallery}
+                        folders={galleryFoldersPresent}
+                        onChanged={(updated) => setGalleries((gs) => gs.map((g) => g.id === updated.id ? { ...g, ...updated } : g))}
+                        onMediaChanged={() => refreshGallery(selectedGalleryId)}
+                      />
 
                       {/* WhatsApp display picture */}
                       <div className="mt-6 border-t border-hairline pt-5">
@@ -1459,11 +1529,29 @@ export default function AdminPage() {
                       )}
                     </div>
 
+                    {galleryMedia.length > 0 && (
+                      <SearchBar className="mt-5 max-w-md" id="media-search"
+                        value={mediaSearch} onChange={setMediaSearch} shortcut={false}
+                        placeholder="Search photos or folders…"
+                        resultCount={visibleGalleryMedia.length}
+                        totalCount={folderFilteredMedia.length} />
+                    )}
+                    {mediaSearch.trim() && searchedFolders.length > 0 && (
+                      <p className="mt-2 text-[13px]" style={{ color: MUTED }}>
+                        Matching folder{searchedFolders.length === 1 ? "" : "s"}:{" "}
+                        {searchedFolders.map((f) => (
+                          <button key={f} type="button"
+                            onClick={() => { setGalleryFolderFilter(f); setMediaSearch(""); }}
+                            className="mr-2 font-semibold underline underline-offset-2"
+                            style={{ color: TEAL }}>{f}</button>
+                        ))}
+                      </p>
+                    )}
                     {galleryMedia.length > 1 && (
                       <div className="mt-5 flex flex-wrap gap-2">
                         {["All", ...galleryFoldersPresent].map((f) => (
+                          <span key={f} className="inline-flex items-center gap-1">
                           <button
-                            key={f}
                             type="button"
                             onClick={() => setGalleryFolderFilter(f)}
                             className="min-h-[44px] rounded-full px-4 py-2 text-[13px] font-semibold transition"
@@ -1485,6 +1573,16 @@ export default function AdminPage() {
                                 ).length}
                             )
                           </button>
+                          {f !== "All" && (
+                            <button type="button" aria-label={`Delete folder ${f}`}
+                              title={`Delete folder ${f}`}
+                              onClick={() => setFolderDelete({ name: f, confirm: "", busy: false, error: "" })}
+                              className="flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold text-[#B32626] transition hover:bg-[#FDF1F1]"
+                              style={{ boxShadow: "inset 0 0 0 1px #E7DFD6", backgroundColor: "#fff" }}>
+                              🗑
+                            </button>
+                          )}
+                          </span>
                         ))}
                       </div>
                     )}
@@ -1501,9 +1599,15 @@ export default function AdminPage() {
                               {/* LEFT: live preview */}
                               <div className="flex items-center justify-center bg-[#FAF7F2]">
                                 {previewSrc ? (
-                                  <div className="relative inline-block max-w-full">
-                                    <img src={previewSrc} alt={editing?.filename || "Photo preview"} className="block max-h-[62vh] w-full object-contain md:max-h-[88vh]" />
-                                    <img src="/dknott-logo.svg" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] transition-all duration-150" style={{ width: `${wmSize}%`, [wmPosition === "right" ? "right" : "left"]: "3%", filter: "invert(1) drop-shadow(0 1px 6px rgba(0,0,0,0.65))" }} />
+                                  <div className="relative inline-block max-w-full overflow-hidden"
+                                    style={editParams.aspect !== "free" ? { aspectRatio: editParams.aspect.replace(":", " / "), width: "min(100%, 70vh)" } : undefined}>
+                                    <img src={previewSrc} alt={editing?.filename || "Photo preview"} className="block max-h-[62vh] w-full object-cover md:max-h-[88vh]"
+                                      style={{
+                                        transform: `scale(${editParams.zoom}) translate(${-editParams.pan_x * 12}%, ${-editParams.pan_y * 12}%) rotate(${editParams.rotate}deg)`,
+                                        filter: `${FILTER_CSS[editParams.filter] || ""} brightness(${editParams.brightness}) contrast(${editParams.contrast}) saturate(${editParams.saturation})`,
+                                      }} />
+                                    {!(logoOverride === "none" || (editing?.has_logo && logoOverride !== "force")) && (
+                                    <img src="/dknott-logo.svg" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] transition-all duration-150" style={{ width: `${wmSize}%`, [wmPosition === "right" ? "right" : "left"]: "3%", filter: "invert(1) drop-shadow(0 1px 6px rgba(0,0,0,0.65))" }} />)}
                                   </div>
                                 ) : <p className="py-16 text-sm text-ivory">Preview unavailable</p>}
                               </div>
@@ -1524,11 +1628,74 @@ export default function AdminPage() {
                                     <button key={value} type="button" onClick={() => setWmPosition(value)} className="min-h-[48px] rounded-full px-4 py-2 text-sm font-semibold" style={wmPosition === value ? { backgroundColor: TEAL, color: "#ffffff" } : { backgroundColor: "#F3E4E7", color: PAPER, boxShadow: "inset 0 0 0 1px #E7DFD6" }}>{label}</button>
                                   ))}
                                 </div>
+                                <div className="mt-8 border-t border-hairline pt-5">
+                                  <p className="text-sm font-semibold">Filter</p>
+                                  <div className="mt-2 flex flex-wrap gap-1.5">
+                                    {FILTERS.map(([value, text]) => (
+                                      <button key={value} type="button"
+                                        onClick={() => setEditParams((e) => ({ ...e, filter: value }))}
+                                        aria-pressed={editParams.filter === value}
+                                        className="min-h-[40px] rounded-full px-3.5 text-[13px] font-semibold"
+                                        style={editParams.filter === value ? { backgroundColor: TEAL, color: "#fff" } : { backgroundColor: "#F3E4E7", color: PAPER }}>
+                                        {text}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  <p className="mt-5 text-sm font-semibold">Logo printing</p>
+                                  {editing?.has_logo && (
+                                    <p className="mt-1 text-[13px] font-medium" style={{ color: "#1F9D63" }}>
+                                      Logo already present in this photo — printing is skipped automatically.
+                                    </p>
+                                  )}
+                                  <div className="mt-2 grid grid-cols-3 gap-2">
+                                    {[["", "Auto"], ["force", "Force logo"], ["none", "No logo"]].map(([value, text]) => (
+                                      <button key={text} type="button" onClick={() => setLogoOverride(value)}
+                                        aria-pressed={logoOverride === value}
+                                        className="min-h-[44px] rounded-full px-3 text-[13px] font-semibold"
+                                        style={logoOverride === value ? { backgroundColor: TEAL, color: "#fff" } : { backgroundColor: "#F3E4E7", color: PAPER }}>
+                                        {text}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                <div className="mt-8 border-t border-hairline pt-5">
+                                  <p className="text-sm font-semibold">Crop &amp; adjust</p>
+                                  <div className="mt-2 flex flex-wrap gap-1.5">
+                                    {["free", "1:1", "4:3", "3:2", "16:9"].map((a) => (
+                                      <button key={a} type="button"
+                                        onClick={() => setEditParams((e) => ({ ...e, aspect: a }))}
+                                        className="min-h-[40px] rounded-full px-3.5 text-[13px] font-semibold"
+                                        style={editParams.aspect === a ? { backgroundColor: TEAL, color: "#fff" } : { backgroundColor: "#F3E4E7", color: PAPER }}>
+                                        {a === "free" ? "Free" : a}
+                                      </button>
+                                    ))}
+                                    <button type="button" className="min-h-[40px] rounded-full px-3.5 text-[13px] font-semibold"
+                                      style={{ backgroundColor: "#F3E4E7", color: PAPER }}
+                                      onClick={() => setEditParams((e) => ({ ...e, rotate: (e.rotate + 90) % 360 }))}>
+                                      Rotate 90° ({editParams.rotate}°)
+                                    </button>
+                                  </div>
+                                  {[["zoom", "Zoom", 1, 3, 0.05], ["pan_x", "Pan left / right", -1, 1, 0.05],
+                                    ["pan_y", "Pan up / down", -1, 1, 0.05], ["brightness", "Brightness", 0.5, 1.5, 0.01],
+                                    ["contrast", "Contrast", 0.5, 1.5, 0.01], ["saturation", "Saturation", 0, 2, 0.01]
+                                  ].map(([key, text, min, max, step]) => (
+                                    <label key={key} className="mt-3 block">
+                                      <span className="flex justify-between text-[13px] font-medium">
+                                        <span>{text}</span><span>{Number(editParams[key]).toFixed(2)}</span>
+                                      </span>
+                                      <input type="range" min={min} max={max} step={step} value={editParams[key]}
+                                        aria-label={text} className="w-full" style={{ accentColor: TEAL }}
+                                        onChange={(e) => setEditParams((p) => ({ ...p, [key]: Number(e.target.value) }))} />
+                                    </label>
+                                  ))}
+                                  <button type="button" className={`${btnOutlineCls} mt-3 px-4 py-2`}
+                                    onClick={() => setEditParams(DEFAULT_EDIT)}>Reset edit</button>
+                                </div>
                                 <div className="mt-8 flex flex-col gap-2.5">
                                   <button onClick={() => handleApplyWatermark("one")} disabled={wmSaving} className={`${btnTealCls} w-full px-4 py-3`} style={{ backgroundColor: TEAL, color: "#ffffff" }}>{wmSaving ? "Saving…" : "Apply to this photo"}</button>
-                                  <button onClick={() => handleApplyWatermark("all")} disabled={wmSaving} className={`${btnOutlineCls} w-full px-4 py-3`} style={{ color: PAPER }}>Apply to all photos</button>
+                                  <button onClick={() => handleApplyWatermark("all")} disabled={wmSaving} className={`${btnOutlineCls} w-full px-4 py-3`} style={{ color: PAPER }}>Apply logo to all photos</button>
                                   <div className="grid grid-cols-2 gap-2.5">
-                                    <button onClick={handleResetWatermark} disabled={wmSaving} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Reset to standard</button>
+                                    <button onClick={handleResetWatermark} disabled={wmSaving} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Reset edit + logo</button>
                                     <button onClick={closeWm} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Close</button>
                                   </div>
                                 </div>
@@ -1540,11 +1707,79 @@ export default function AdminPage() {
                         </div>
                       );
                     })()}
+                    {folderDelete && (
+                      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
+                        role="dialog" aria-modal="true" aria-label={`Delete folder ${folderDelete.name}`}
+                        onClick={() => !folderDelete.busy && setFolderDelete(null)}>
+                        <div className="w-full max-w-md rounded-[24px] bg-ivory p-6 text-center shadow-float"
+                          onClick={(e) => e.stopPropagation()}>
+                          <p className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border-2 border-ink text-xl font-bold">!</p>
+                          <p className="mt-4 text-sm text-ink">
+                            Copy and paste/type <strong>&quot;{folderDelete.name}&quot;</strong> to Permanently Delete.
+                          </p>
+                          <input autoFocus value={folderDelete.confirm}
+                            onChange={(e) => setFolderDelete({ ...folderDelete, confirm: e.target.value, error: "" })}
+                            placeholder={`Type ${folderDelete.name} here`}
+                            aria-label="Type folder name to confirm delete"
+                            className={`${fieldCls} mt-4 w-full text-center`} style={{ color: PAPER }} />
+                          <p className="mt-4 font-serif text-xl text-ink">Delete Album</p>
+                          <p className="mt-1 text-[13px]" style={{ color: MUTED }}>
+                            You cannot undo this action. All your photos in this album will be lost.
+                          </p>
+                          {folderDelete.error && <p className="mt-2 text-[13px] text-[#B32626]">{folderDelete.error}</p>}
+                          <div className="mt-5 flex justify-center gap-2">
+                            <button type="button" className={btnOutlineCls} disabled={folderDelete.busy}
+                              onClick={() => setFolderDelete(null)}>Cancel</button>
+                            <button type="button" disabled={folderDelete.busy || folderDelete.confirm !== folderDelete.name}
+                              className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[#B3261E] px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
+                              onClick={async () => {
+                                setFolderDelete({ ...folderDelete, busy: true, error: "" });
+                                try {
+                                  const d = await deleteGalleryFolder(selectedGalleryId, folderDelete.name, folderDelete.confirm);
+                                  setFolderDelete(null);
+                                  setGalleryFolderFilter("All");
+                                  setGalleryNote(`Deleted folder ${d.folder} (${d.deleted} file(s)).`);
+                                  refreshGallery(selectedGalleryId);
+                                } catch (e) {
+                                  setFolderDelete((fd) => fd && { ...fd, busy: false, error: e.message });
+                                }
+                              }}>
+                              {folderDelete.busy ? "Deleting…" : "Delete"}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                    {galleryMedia.length > 0 && (
+                      <div className="mt-5 flex flex-wrap items-center gap-2">
+                        <button type="button" className={btnOutlineCls}
+                          onClick={() => { setSelectMode(!selectMode); setSelectedMedia([]); }}>
+                          {selectMode ? "Done selecting" : "Select mode"}
+                        </button>
+                        {selectMode && (<>
+                          <span className="text-sm" style={{ color: MUTED }}>{selectedMedia.length} selected</span>
+                          <select className={fieldCls} value={bulkFolder} onChange={(e) => setBulkFolder(e.target.value)} aria-label="Move to folder">
+                            {GALLERY_FOLDERS.filter((f) => f !== "Custom…").map((f) => <option key={f}>{f}</option>)}
+                          </select>
+                          <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length}
+                            onClick={async () => { setBulkBusy(true); try { await bulkGalleryMedia(selectedGalleryId, "move", selectedMedia, bulkFolder); setSelectedMedia([]); refreshGallery(selectedGalleryId); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
+                            Move</button>
+                          <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length}
+                            style={{ color: "#B32626" }}
+                            onClick={async () => { if (!window.confirm(`Delete ${selectedMedia.length} file(s)?`)) return; setBulkBusy(true); try { await bulkGalleryMedia(selectedGalleryId, "delete", selectedMedia); setSelectedMedia([]); refreshGallery(selectedGalleryId); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
+                            Delete selected</button>
+                        </>)}
+                      </div>
+                    )}
                     {galleryLoading ? (
                       <p className="py-10 text-center text-sm" style={{ color: MUTED }}>Loading…</p>
                     ) : galleryMedia.length === 0 ? (
                       <p className="py-10 text-center text-sm" style={{ color: MUTED }}>
                         Nothing here yet — drop the couple&apos;s photos and videos above.
+                      </p>
+                    ) : visibleGalleryMedia.length === 0 ? (
+                      <p className="py-10 text-center text-sm" style={{ color: MUTED }}>
+                        No photo or folder matches “{mediaSearch}”.
                       </p>
                     ) : (
                       <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
@@ -1584,6 +1819,31 @@ export default function AdminPage() {
                                 loading="lazy"
                               />
                             )}
+                            {selectMode && (
+                              <button type="button" aria-label={`Select ${m.filename}`}
+                                onClick={() => setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])}
+                                className="absolute left-2 top-2 z-10 flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold text-white"
+                                style={{ backgroundColor: selectedMedia.includes(m.id) ? TEAL : "rgba(23,18,20,0.55)" }}>
+                                {selectedMedia.includes(m.id) ? "✓" : ""}
+                              </button>
+                            )}
+                            {selectMode && (
+                              <span className="absolute bottom-2 right-2 z-10 flex gap-1">
+                                {[["←", -1], ["→", 1]].map(([arrow, dir]) => (
+                                  <button key={arrow} type="button" aria-label={`Move ${m.filename} ${dir < 0 ? "earlier" : "later"}`}
+                                    className="flex h-9 w-9 items-center justify-center rounded-full text-white"
+                                    style={{ backgroundColor: "rgba(23,18,20,0.55)" }}
+                                    onClick={async () => {
+                                      const ids = visibleGalleryMedia.map((x) => x.id);
+                                      const i = ids.indexOf(m.id); const j = i + dir;
+                                      if (j < 0 || j >= ids.length) return;
+                                      [ids[i], ids[j]] = [ids[j], ids[i]];
+                                      try { const d = await reorderGalleryMedia(selectedGalleryId, ids); if (d.media) setGalleryMedia(d.media); }
+                                      catch (e) { setError(e.message); }
+                                    }}>{arrow}</button>
+                                ))}
+                              </span>
+                            )}
                             {m.status === "processing" && (
                               <span
                                 className="absolute left-2 top-2 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
@@ -1599,6 +1859,13 @@ export default function AdminPage() {
                                 style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
                               >
                                 ▶
+                              </span>
+                            )}
+                            {m.has_logo && (
+                              <span className="absolute bottom-2 right-2 rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
+                                style={{ backgroundColor: "rgba(31,157,99,0.9)" }}
+                                title="DKNOTT logo already present — not printed again">
+                                Logo ✓
                               </span>
                             )}
                             {m.id === selectedGallery.cover_media_id && (

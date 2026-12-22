@@ -112,15 +112,41 @@ class CoupleGallery:
     slug: str = ""
     admin_id: str = ""
     passcode_hash: str = None
+    # Client-requested (ve.ai-style): PIN shown in admin so the
+    # photographer can see/share it from any browser. Stored plain
+    # alongside the hash; ONLY ever returned on admin payloads,
+    # never guest/public. Legacy galleries have None until PIN reset.
+    pin_display: str = None
+    guest_pin_hash: str = None
+    guest_pin_display: str = None
+    guest_pin_enabled: bool = False
+    client_download: str = "optimized"  # originals|optimized|off
+    guest_download: str = "optimized"
+    is_online: bool = True
+    gallery_date: str = None
+    expiry_date: str = None
+    visitor_form_enabled: bool = False
+    cta_enabled: bool = False
+    cta_text: str = ""
+    cta_url: str = ""
+    theme: str = ""
+    contact_number: str = ""  # shown in WhatsApp share text if set
+    collaborators_json: str = "[]"
+    visitors_json: str = "[]"
+    views: int = 0
+    pin_opens: int = 0
+    downloads: int = 0
     cover_media_id: str = None
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
 
     def set_passcode(self, passcode: str) -> None:
         self.passcode_hash = generate_password_hash(passcode)
+        self.pin_display = passcode
 
     def clear_passcode(self) -> None:
         self.passcode_hash = None
+        self.pin_display = None
 
     def check_passcode(self, passcode: str) -> bool:
         if not self.passcode_hash or not passcode:
@@ -130,6 +156,25 @@ class CoupleGallery:
     @property
     def has_passcode(self) -> bool:
         return bool(self.passcode_hash)
+
+    def set_guest_pin(self, pin: str) -> None:
+        self.guest_pin_hash = generate_password_hash(pin)
+        self.guest_pin_display = pin
+        self.guest_pin_enabled = True
+
+    def clear_guest_pin(self) -> None:
+        self.guest_pin_hash = None
+        self.guest_pin_display = None
+        self.guest_pin_enabled = False
+
+    def check_guest_pin(self, pin: str) -> bool:
+        if not self.guest_pin_enabled or not self.guest_pin_hash or not pin:
+            return False
+        return check_password_hash(self.guest_pin_hash, pin)
+
+    @property
+    def has_guest_pin(self) -> bool:
+        return bool(self.guest_pin_enabled and self.guest_pin_hash)
 
 
 @dataclass
@@ -148,6 +193,11 @@ class GalleryMedia:
     wm_size: float = None
     wm_position: str = "left"  # left | right (bottom corner)
     folder: str = ""
+    sort_order: int = 0  # 0 = unordered (newest first); >=1 rearranged
+    edit_json: str = "{}"  # crop/adjust params, original untouched
+    has_logo: bool = False  # DKNOTT logo detected in a bottom corner
+    logo_score: float = 0.0
+    logo_override: str = ""  # "" auto | "force" always print | "none" never
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
 
@@ -167,6 +217,7 @@ class Event:
     event_date: str = None
     pin_enabled: bool = False
     pin_hash: str = None
+    pin_display: str = None  # admin-only display, see CoupleGallery
     search_cap: int = 2000
     search_count: int = 0
     retention_days: int = 60
@@ -177,10 +228,12 @@ class Event:
 
     def set_pin(self, pin: str) -> None:
         self.pin_hash = generate_password_hash(pin)
+        self.pin_display = pin
         self.pin_enabled = True
 
     def clear_pin(self) -> None:
         self.pin_hash = None
+        self.pin_display = None
         self.pin_enabled = False
 
     def check_pin(self, pin: str) -> bool:
@@ -219,6 +272,8 @@ class EventMedia:
     face_ids: list = field(default_factory=list)
     index_error: str = None
     wm_variant: str = None
+    has_logo: bool = False
+    logo_score: float = 0.0
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
 
@@ -255,6 +310,16 @@ def _from_item(kind: str, item: dict):
     # Ignore unknown attributes (forward compatibility).
     allowed = set(cls.__dataclass_fields__)
     return cls(**{k: v for k, v in kwargs.items() if k in allowed})
+
+
+def _sort_gallery_media(rows):
+    """Rearranged photos (sort_order>=1) first in that order, then
+    the rest newest-first (legacy behaviour when nothing rearranged)."""
+    ordered = sorted([r for r in rows if (r.sort_order or 0) >= 1],
+                     key=lambda r: r.sort_order)
+    rest = sorted([r for r in rows if not (r.sort_order or 0) >= 1],
+                  key=lambda r: r.created_at, reverse=True)
+    return ordered + rest
 
 
 # ------------------------------------------------------------------- stores
@@ -307,13 +372,16 @@ class MemoryStore:
         rows = self._find("galleries", "admin_id", admin_id)
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def delete_gallery(self, gid): self._delete("galleries", gid)
+    def list_all_galleries(self):
+        return sorted(self._data["galleries"].values(),
+                      key=lambda r: r.created_at, reverse=True)
 
     # media
     def put_media(self, m): return self._put("media", m)
     def get_media(self, mid): return self._get("media", mid)
     def list_media_by_gallery(self, gallery_id):
         rows = self._find("media", "gallery_id", gallery_id)
-        return sorted(rows, key=lambda r: r.created_at, reverse=True)
+        return _sort_gallery_media(rows)
     def delete_media(self, mid): self._delete("media", mid)
 
     # events
@@ -437,13 +505,17 @@ class DynamoStore:
         rows = self._query("galleries", "admin-index", "admin_id", admin_id)
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def delete_gallery(self, gid): self._delete("galleries", gid)
+    def list_all_galleries(self):
+        resp = self._table("galleries").scan()
+        rows = [_from_item("galleries", i) for i in resp.get("Items", [])]
+        return sorted(rows, key=lambda r: r.created_at, reverse=True)
 
     # media
     def put_media(self, m): return self._put("media", m)
     def get_media(self, mid): return self._get("media", mid)
     def list_media_by_gallery(self, gallery_id):
         rows = self._query("media", "gallery-index", "gallery_id", gallery_id)
-        return sorted(rows, key=lambda r: r.created_at, reverse=True)
+        return _sort_gallery_media(rows)
     def delete_media(self, mid): self._delete("media", mid)
 
     # events
