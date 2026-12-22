@@ -4,7 +4,7 @@ import SearchBar, { matchesQuery } from "./SearchBar";
 import ShareSheet from "./ShareSheet";
 import Dropdown from "./Dropdown";
 import ConfirmDialog from "./ConfirmDialog";
-import { IconCopy, IconDownload, IconLock, IconRefresh } from "./icons";
+import { IconCopy, IconDownload, IconLock, IconRefresh, IconShare } from "./icons";
 import {
   createEvent,
   deleteEvent,
@@ -709,7 +709,7 @@ export default function AdminEvents({ demoMode = false }) {
                         Preview guest page
                       </a>
                       <button type="button" onClick={() => setShareOpen(true)}
-                        className={btnOutlineCls}>Share…</button>
+                        className={btnOutlineCls}><span className="inline-flex items-center gap-2"><IconShare size={16} /> Share…</span></button>
                       <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
                         title={selected.name} url={joinUrl}
                         text={`Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${joinUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`}

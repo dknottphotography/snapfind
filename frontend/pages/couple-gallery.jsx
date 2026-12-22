@@ -8,6 +8,7 @@ import {
 } from "../components/galleryThemes";
 import SearchBar, { matchesQuery } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
+import { IconShare } from "../components/icons";
 import {
   getGalleryPublic,
   unlockGallery,
@@ -807,10 +808,7 @@ export default function CoupleGallery() {
                   {copied ? (
                     <span aria-hidden="true" className="text-base font-bold">✓</span>
                   ) : (
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <rect x="9" y="9" width="11.5" height="11.5" rx="2" />
-                      <path d="M5.5 15H4.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1" />
-                    </svg>
+<IconShare size={18} />
                   )}
                 </button>
               </div>

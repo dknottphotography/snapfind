@@ -10,6 +10,7 @@ import {
   IconLock,
   IconRefresh,
   IconSearch,
+  IconShare,
   IconX,
 } from "../components/icons";
 import { getEventPublic, searchEventPhotos, resolveUrl } from "../lib/api";
@@ -548,7 +549,7 @@ export default function EventPage() {
                       <p className="eyebrow">Only my photos · {event.name}</p>
                       <button type="button" onClick={() => setShareOpen(true)}
                         className="mt-3 inline-flex min-h-[44px] items-center rounded-full border border-hairline bg-white px-5 text-sm font-semibold text-ink">
-                        Share event…
+                        <span className="inline-flex items-center gap-2"><IconShare size={16} /> Share event…</span>
                       </button>
                       <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
                         title={event.name}
