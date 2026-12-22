@@ -51,6 +51,54 @@ def store():
     return get_store()
 
 
+# Event/gallery date: auto-filled with the creation day in IST
+# (photographer + clients are in India; Lambda runs UTC, so a plain
+# UTC date would be yesterday between 00:00-05:30 IST). Stored
+# values: "YYYY-MM-DD" = set, "" = admin explicitly cleared it,
+# None = legacy record created before auto-fill (payloads fall back
+# to the creation day so old galleries/events also show a date).
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _today_ist() -> str:
+    return datetime.now(IST).date().isoformat()
+
+
+def _created_date_ist(created_at) -> str:
+    try:
+        created = datetime.fromisoformat(str(created_at))
+        if created.tzinfo is None:  # store writes naive UTC
+            created = created.replace(tzinfo=timezone.utc)
+        return created.astimezone(IST).date().isoformat()
+    except (TypeError, ValueError):
+        return _today_ist()
+
+
+def _effective_date(value, created_at):
+    """Date to show: stored date, creation day for legacy None,
+    None when the admin cleared it ("")."""
+    if value is None:
+        return _created_date_ist(created_at)
+    return value or None
+
+
+def _parse_date_field(value, field, default_today=False):
+    """(stored_value, error). None/absent -> today if default_today
+    else None; "" -> "" (explicitly cleared, stays cleared)."""
+    if value is None:
+        return (_today_ist() if default_today else None), None
+    if not isinstance(value, str):
+        return None, f"{field} must be YYYY-MM-DD."
+    value = value.strip()
+    if not value:
+        return "", None
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        return None, f"{field} must be a valid YYYY-MM-DD date."
+    return parsed.isoformat(), None
+
+
 # ---------------------------------------------------------------- auth helpers
 # Moments and Events are separate products on one domain/backend: each
 # account belongs to one product, tokens carry that product scope, and
@@ -312,6 +360,70 @@ def _gallery_url(gallery) -> str:
     return f"{_frontend_base()}/couple-gallery?gallery={gallery.slug}"
 
 
+def _gallery_share_url(gallery) -> str:
+    """WhatsApp/copy share link: backend OG page (per-gallery preview
+    image) that redirects humans to the gallery. The static
+    couple-gallery page cannot carry per-gallery og:image, and a
+    presigned cover URL expires (1h) so WhatsApp drops the image."""
+    return f"{_public_base()}/api/gallery/{gallery.slug}/share"
+
+
+def _event_share_url(event) -> str:
+    return f"{_public_base()}/api/events/{event.slug}/share"
+
+
+_CRAWLER_RE = re.compile(
+    r"whatsapp|facebookexternalhit|facebot|twitterbot|linkedinbot|"
+    r"slackbot|telegrambot|discordbot|pinterest|googlebot|bingbot|"
+    r"applebot|skypeuripreview", re.I)
+
+
+def _share_page(title, desc, share_url, image_url, target_url):
+    """OG HTML for crawlers; humans are redirected to the real page."""
+    import html as _html
+    from flask import redirect as _redirect
+    if not _CRAWLER_RE.search(request.headers.get("User-Agent", "")):
+        return _redirect(target_url, code=302)
+    t = _html.escape(title, quote=True)
+    d = _html.escape(desc, quote=True)
+    u = _html.escape(share_url, quote=True)
+    i = _html.escape(image_url, quote=True)
+    target = _html.escape(target_url, quote=True)
+    page = f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+<title>{t}</title>
+<meta property="og:title" content="{t}" />
+<meta property="og:description" content="{d}" />
+<meta property="og:type" content="website" />
+<meta property="og:url" content="{u}" />
+<meta property="og:image" content="{i}" />
+<meta property="og:image:type" content="image/jpeg" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="{t}" />
+<meta name="twitter:description" content="{d}" />
+<meta name="twitter:image" content="{i}" />
+</head><body><a href="{target}">Open</a></body></html>"""
+    return page, 200, {"Content-Type": "text/html; charset=utf-8",
+                       "Cache-Control": "public, max-age=300"}
+
+
+def _share_image_response(preview_key):
+    data = gallery_s3.share_image_jpeg(
+        gallery_s3.get_object_bytes(preview_key))
+    return data, 200, {"Content-Type": "image/jpeg",
+                       "Content-Length": str(len(data)),
+                       "Cache-Control": "public, max-age=86400"}
+
+
+def _normalize_contact(raw):
+    """(normalized, error) — same rules as gallery contact_number."""
+    raw = re.sub(r"[\s\-()]", "", str(raw or ""))
+    if raw and not re.fullmatch(r"\+?\d{7,15}", raw):
+        return None, "Contact number must be digits, e.g. +919876543210."
+    if raw and not raw.startswith("+") and len(raw) == 10:
+        raw = "+91" + raw
+    return raw, None
+
+
 def _gallery_media(gallery):
     return store().list_media_by_gallery(gallery.id)
 
@@ -404,6 +516,7 @@ def gallery_payload(gallery, access="owner") -> dict:
         "name": gallery.name,
         "slug": gallery.slug,
         "gallery_url": _gallery_url(gallery),
+        "share_url": _gallery_share_url(gallery),
         "qr_url": f"{_public_base()}/api/gallery/{gallery.slug}/qr.png",
         "has_passcode": gallery.has_passcode,
         "pin_display": getattr(gallery, "pin_display", None),
@@ -414,7 +527,8 @@ def gallery_payload(gallery, access="owner") -> dict:
         "guest_download": getattr(gallery, "guest_download", None) or "optimized",
         "is_online": bool(getattr(gallery, "is_online", True)),
         "is_live": gallery_is_live(gallery),
-        "gallery_date": getattr(gallery, "gallery_date", None),
+        "gallery_date": _effective_date(
+            getattr(gallery, "gallery_date", None), gallery.created_at),
         "expiry_date": getattr(gallery, "expiry_date", None),
         "visitor_form_enabled": bool(getattr(gallery, "visitor_form_enabled", False)),
         "cta_enabled": bool(getattr(gallery, "cta_enabled", False)),
@@ -589,7 +703,8 @@ def gallery_public(slug):
         "name": gallery.name,
         "slug": gallery.slug,
         "is_online": gallery_is_live(gallery),
-        "gallery_date": getattr(gallery, "gallery_date", None),
+        "gallery_date": _effective_date(
+            getattr(gallery, "gallery_date", None), gallery.created_at),
         "theme": getattr(gallery, "theme", "") or "",
         "visitor_form_enabled": bool(getattr(gallery, "visitor_form_enabled", False)),
         "media_count": _gallery_media_count(gallery),
@@ -644,6 +759,31 @@ def gallery_qr(slug):
                      download_name=f"{gallery.slug}-gallery-qr.png")
 
 
+@app.get("/api/gallery/<slug>/share")
+def gallery_share(slug):
+    gallery = store().get_gallery_by_slug(slug.strip().lower())
+    if not gallery:
+        return jsonify({"error": "Gallery not found"}), 404
+    return _share_page(
+        f"{gallery.name or 'Private Gallery'} — Dknott",
+        "Your private photo gallery from Dknott Photography. "
+        "Open it with the PIN from your photographer.",
+        _gallery_share_url(gallery),
+        f"{_public_base()}/api/gallery/{gallery.slug}/share.jpg",
+        _gallery_url(gallery))
+
+
+@app.get("/api/gallery/<slug>/share.jpg")
+def gallery_share_image(slug):
+    gallery = store().get_gallery_by_slug(slug.strip().lower())
+    if not gallery:
+        return jsonify({"error": "Gallery not found"}), 404
+    cover = _gallery_cover_media(gallery)
+    # Watermarked preview only, never the clean original.
+    return _share_image_response(
+        cover.s3_preview_key if cover else None)
+
+
 @app.get("/api/gallery/<slug>/media")
 @gallery_token_required
 def gallery_media(slug):
@@ -668,7 +808,8 @@ def gallery_media(slug):
                 if getattr(gallery, "cta_enabled", False)
                 and (gallery.cta_text or "").strip() else None),
         "theme": getattr(gallery, "theme", "") or "",
-        "gallery_date": getattr(gallery, "gallery_date", None),
+        "gallery_date": _effective_date(
+            getattr(gallery, "gallery_date", None), gallery.created_at),
     })
 
 
@@ -723,8 +864,8 @@ def gallery_og():
     gallery = store().get_gallery_by_slug(slug) if slug else None
     if gallery is None:
         abort(404)
-    # Client request: WhatsApp preview shows gallery DP/cover photo.
-    cover_url = _gallery_cover_url(gallery) or f"{_frontend_base()}/dknott-logo-round.svg"
+    # Stable share.jpg (never expiring presigned URL / SVG).
+    cover_url = f"{_public_base()}/api/gallery/{gallery.slug}/share.jpg"
     name = _html.escape(gallery.name or "Private Gallery", quote=True)
     url = _html.escape(_gallery_url(gallery), quote=True)
     image = _html.escape(cover_url, quote=True)
@@ -824,6 +965,26 @@ def me():
     return jsonify({"user": u})
 
 
+@app.patch("/api/auth/me")
+@login_required
+def update_me():
+    """Account settings: default WhatsApp contact number (used in
+    share text when a gallery has no contact of its own)."""
+    data = request.get_json(force=True, silent=True) or {}
+    if "default_contact_number" not in data:
+        return jsonify({"error": "Nothing to update."}), 400
+    raw, error = _normalize_contact(data.get("default_contact_number"))
+    if error:
+        return jsonify({"error": error}), 400
+    request.current_user.default_contact_number = raw
+    store().put_user(request.current_user)
+    u = request.current_user.to_dict()
+    u["product"] = request.current_product
+    u["scope"] = request.current_scope
+    u["is_owner"] = is_owner(request.current_user, request.current_product)
+    return jsonify({"user": u})
+
+
 # ------------------------------------------------- admin: couple's galleries
 def _gallery_access(gallery):
     """owner|edit|view|None for current admin user."""
@@ -870,9 +1031,14 @@ def create_gallery():
     name = (data.get("name") or "").strip()
     if not name:
         return jsonify({"error": "Please enter the couple's name."}), 400
+    gallery_date, error = _parse_date_field(
+        data.get("gallery_date"), "gallery_date", default_today=True)
+    if error:
+        return jsonify({"error": error}), 400
     gallery = CoupleGallery(
         name=name, slug=make_gallery_slug(name),
         admin_id=request.current_user.id,
+        gallery_date=gallery_date,
     )
     store().put_gallery(gallery)
     return jsonify({"gallery": gallery_payload(gallery)}), 201
@@ -1002,9 +1168,13 @@ def update_gallery_settings(gallery_id):
         gallery.is_online = bool(data["is_online"])
     for field in ("gallery_date", "expiry_date"):
         if field in data:
-            value = (data[field] or "").strip() or None
-            if value and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-                return jsonify({"error": f"{field} must be YYYY-MM-DD."}), 400
+            value, error = _parse_date_field(data[field], field)
+            if error:
+                return jsonify({"error": error}), 400
+            # gallery_date "" = cleared on purpose (stays cleared);
+            # expiry keeps its legacy None = never expires.
+            if field == "expiry_date" and value == "":
+                value = None
             setattr(gallery, field, value)
     if "visitor_form_enabled" in data:
         gallery.visitor_form_enabled = bool(data["visitor_form_enabled"])
@@ -1023,11 +1193,9 @@ def update_gallery_settings(gallery_id):
             return jsonify({"error": "Unknown gallery theme."}), 400
         gallery.theme = theme
     if "contact_number" in data:
-        raw = re.sub(r"[\s\-()]", "", str(data.get("contact_number") or ""))
-        if raw and not re.fullmatch(r"\+?\d{7,15}", raw):
-            return jsonify({"error": "Contact number must be digits, e.g. +919876543210."}), 400
-        if raw and not raw.startswith("+") and len(raw) == 10:
-            raw = "+91" + raw
+        raw, error = _normalize_contact(data.get("contact_number"))
+        if error:
+            return jsonify({"error": error}), 400
         gallery.contact_number = raw
     if "collaborators" in data:
         if gallery.admin_id != request.current_user.id:
@@ -1592,8 +1760,9 @@ def event_payload(event, media=None) -> dict:
         "id": event.id,
         "name": event.name,
         "slug": event.slug,
-        "event_date": event.event_date,
+        "event_date": _effective_date(event.event_date, event.created_at),
         "join_url": _event_url(event),
+        "share_url": _event_share_url(event),
         "qr_url": f"{_public_base()}/api/admin/events/{event.id}/qr.png",
         "pin_enabled": bool(event.pin_enabled),
         "has_pin": event.has_pin,
@@ -1693,10 +1862,14 @@ def create_event():
             app.config["EVENTS_RETENTION_DAYS_DEFAULT"], 1, 365)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+    event_date, error = _parse_date_field(
+        data.get("event_date"), "event_date", default_today=True)
+    if error:
+        return jsonify({"error": error}), 400
     event = Event(
         name=name, slug=make_event_slug(name),
         admin_id=request.current_user.id,
-        event_date=(data.get("event_date") or None),
+        event_date=event_date,
         search_cap=search_cap, retention_days=retention_days,
     )
     try:
@@ -1741,7 +1914,11 @@ def update_event(event_id):
                 return jsonify({"error": "Please enter a valid event name."}), 400
             event.name = name
         if "event_date" in data:
-            event.event_date = data.get("event_date") or None
+            event_date, error = _parse_date_field(
+                data["event_date"], "event_date")
+            if error:
+                raise ValueError(error)
+            event.event_date = event_date
         if "search_cap" in data:
             event.search_cap = _parse_event_int(
                 data, "search_cap", event.search_cap, 1, 100000)
@@ -2008,6 +2185,32 @@ def _guest_pin_ok(event, supplied_pin) -> bool:
     return _event_token_ok(event)
 
 
+@app.get("/api/events/<slug>/share")
+def event_share(slug):
+    event = store().get_event_by_slug(slug.strip().lower())
+    if event is None:
+        return jsonify({"error": "Event not found"}), 404
+    return _share_page(
+        f"{event.name or 'Event'} — Dknott Events",
+        "Your event photos from Dknott Photography. Open the link, "
+        "take one selfie, and get only the photos you are in.",
+        _event_share_url(event),
+        f"{_public_base()}/api/events/{event.slug}/share.jpg",
+        _event_url(event))
+
+
+@app.get("/api/events/<slug>/share.jpg")
+def event_share_image(slug):
+    event = store().get_event_by_slug(slug.strip().lower())
+    if event is None:
+        return jsonify({"error": "Event not found"}), 404
+    ready = [m for m in _event_media(event)
+             if (m.status or "ready") == "ready" and m.s3_preview_key]
+    # Oldest ready photo = stable cover; watermarked preview only.
+    return _share_image_response(
+        ready[-1].s3_preview_key if ready else None)
+
+
 @app.get("/api/events/<slug>")
 def event_public(slug):
     event, error = _guest_event_or_error(slug)
@@ -2017,7 +2220,7 @@ def event_public(slug):
     return jsonify({"event": {
         "name": event.name,
         "slug": event.slug,
-        "event_date": event.event_date,
+        "event_date": _effective_date(event.event_date, event.created_at),
         "pin_required": event.pin_required,
         "photo_count": len([m for m in media if m.status == "ready"]),
         "expires_at": event.expires_at,
@@ -2205,16 +2408,22 @@ def update_user(user_id):
     return jsonify({"user": d})
 
 
-def _gallery_cover_url(gallery):
+def _gallery_cover_media(gallery):
     cover = None
     if gallery.cover_media_id:
         cover = store().get_media(str(gallery.cover_media_id))
         if cover is not None and cover.gallery_id != gallery.id:
             cover = None
-    items = _gallery_media(gallery)  # newest first
     if cover is None:
-        photos = [m for m in items if m.media_type == "photo"]
+        items = _gallery_media(gallery)  # newest first
+        photos = [m for m in items if m.media_type == "photo"
+                  and (m.status or "ready") == "ready"]
         cover = (photos[-1] if photos else (items[-1] if items else None))
+    return cover
+
+
+def _gallery_cover_url(gallery):
+    cover = _gallery_cover_media(gallery)
     if not cover:
         return None
     try:

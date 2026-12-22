@@ -25,6 +25,9 @@ import {
   listGalleryMedia,
   deleteGalleryMedia,
   galleryQrUrl,
+  galleryShareUrl,
+  updateMe,
+  DEFAULT_CONTACT_NUMBER,
   uploadGalleryMediaProgress,
   listUsers,
   updateUser,
@@ -114,6 +117,8 @@ export default function AdminPage() {
   const [demoAdmin, setDemoAdmin] = useState(false);
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(false);
+  const [defaultContactInput, setDefaultContactInput] = useState(null);
+  const [defaultContactNote, setDefaultContactNote] = useState("");
 
   // ---- couple's gallery ----
   const [galleryMedia, setGalleryMedia] = useState([]);
@@ -523,13 +528,18 @@ export default function AdminPage() {
 
   // WhatsApp share message: gallery link + the PIN remembered for this
   // gallery on this browser (if any) + Dknott's Instagram and YouTube.
+  // Share link (OG preview image) — direct gallery link shows no
+  // picture on WhatsApp. Contact: gallery's own, else account default.
+  const shareUrlFor = (gallery) =>
+    gallery.share_url || galleryShareUrl(gallery.slug);
   const whatsappShareText = (gallery) => {
     const lines = [
-      `Hi! Your private photo gallery is ready: ${gallery.gallery_url}`,
+      `Hi! Your private photo gallery is ready: ${shareUrlFor(gallery)}`,
     ];
     const pin = gallery.pin_display || savedPin;
     if (pin) lines.push("", `Gallery PIN: ${pin}`);
-    if (gallery.contact_number) lines.push("", `Contact: ${gallery.contact_number}`);
+    const contact = gallery.contact_number || me?.default_contact_number || DEFAULT_CONTACT_NUMBER;
+    if (contact) lines.push("", `Contact: ${contact}`);
     lines.push("", `Instagram: ${INSTAGRAM_URL}`, `YouTube: ${YOUTUBE_URL}`);
     return lines.join("\n");
   };
@@ -1268,10 +1278,10 @@ export default function AdminPage() {
                           </p>
                           <div className="mt-1.5 flex gap-2">
                             <p className="min-w-0 flex-1 truncate rounded-[14px] border border-hairline bg-ivory px-3.5 py-3 text-sm" style={{ color: PAPER }}>
-                              {selectedGallery.gallery_url}
+                              {shareUrlFor(selectedGallery)}
                             </p>
                             <button
-                              onClick={() => copyGalleryLink(selectedGallery.gallery_url)}
+                              onClick={() => copyGalleryLink(shareUrlFor(selectedGallery))}
                               className={`${btnOutlineCls} shrink-0 px-4 py-2.5`}
                               style={{ color: PAPER }}
                             >
@@ -1306,7 +1316,7 @@ export default function AdminPage() {
                       )}
 
                       <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
-                        title={selectedGallery.name} url={selectedGallery.gallery_url}
+                        title={selectedGallery.name} url={shareUrlFor(selectedGallery)}
                         text={whatsappShareText(selectedGallery)}
                         qrUrl={galleryQrUrl(selectedGallery.slug)} />
                       <form onSubmit={handleSavePasscode} className="mt-6">
@@ -1451,6 +1461,7 @@ export default function AdminPage() {
 
                   <GallerySettings
                     gallery={selectedGallery}
+                    defaultContactNumber={me?.default_contact_number || DEFAULT_CONTACT_NUMBER}
                     folders={galleryFoldersPresent}
                     onChanged={(updated) => setGalleries((gs) => gs.map((g) => g.id === updated.id ? { ...g, ...updated } : g))}
                     onMediaChanged={() => refreshGallery(selectedGalleryId)}
@@ -2250,6 +2261,44 @@ export default function AdminPage() {
           )}
 
           {tab === "users" && (
+            <>
+            <div className="mt-6 rounded-[20px] p-6" style={panelStyle}>
+              <h2 className="font-semibold" style={{ color: PAPER }}>Account settings</h2>
+              <p className="mt-1 text-sm" style={{ color: MUTED }}>
+                Default contact number for WhatsApp share messages. Used
+                for every gallery unless that gallery has its own contact
+                number in Gallery settings.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <input type="tel" placeholder="+91 98765 43210"
+                  aria-label="Default contact number"
+                  className={`${fieldCls} min-w-0 flex-1 sm:max-w-sm`}
+                  value={defaultContactInput ?? me?.default_contact_number ?? ""}
+                  onChange={(e) => setDefaultContactInput(e.target.value)} />
+                <button type="button" className={`${btnTealCls} px-4 py-2`}
+                  style={{ backgroundColor: TEAL, color: "#ffffff" }}
+                  onClick={async () => {
+                    try {
+                      const data = await updateMe({
+                        default_contact_number:
+                          (defaultContactInput ?? "").trim(),
+                      }, "moments");
+                      setMe((m) => ({ ...m, ...data.user }));
+                      setDefaultContactInput(null);
+                      setDefaultContactNote(data.user.default_contact_number
+                        ? `Saved — WhatsApp messages will include Contact: ${data.user.default_contact_number}`
+                        : "Cleared — no contact number in WhatsApp messages.");
+                    } catch (err) { setError(err.message); }
+                  }}>Save</button>
+              </div>
+              {defaultContactNote && (
+                <p className="mt-2 text-[13px]" style={{ color: TEAL_BRIGHT }}>{defaultContactNote}</p>)}
+              {!me?.default_contact_number && !defaultContactNote && (
+                <p className="mt-2 text-[13px] font-medium" style={{ color: "#8A5A12" }}>
+                  Using seeded default {DEFAULT_CONTACT_NUMBER} — save a
+                  different number above to change it.
+                </p>)}
+            </div>
             <div className="mt-6 rounded-[20px] p-6" style={panelStyle}>
               <div className="flex items-center justify-between">
                 <h2 className="font-semibold" style={{ color: PAPER }}>User access control</h2>
@@ -2370,6 +2419,7 @@ export default function AdminPage() {
                 )}
               </div>
             </div>
+            </>
           )}
           </main>
         </div>

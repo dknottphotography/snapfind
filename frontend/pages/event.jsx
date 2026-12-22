@@ -13,7 +13,7 @@ import {
   IconShare,
   IconX,
 } from "../components/icons";
-import { getEventPublic, searchEventPhotos, resolveUrl } from "../lib/api";
+import { getEventPublic, searchEventPhotos, resolveUrl, eventShareUrl } from "../lib/api";
 import ShareSheet from "../components/ShareSheet";
 
 // Guest event flow: QR landing -> selfie -> only-my-photos.
@@ -47,7 +47,7 @@ async function resizeSelfie(file) {
 
 function formatEventDate(value) {
   if (!value) return null;
-  const d = new Date(value);
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
   if (Number.isNaN(d.getTime())) return null;
   return d.toLocaleDateString("en-IN", {
     day: "numeric",
@@ -553,8 +553,8 @@ export default function EventPage() {
                       </button>
                       <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
                         title={event.name}
-                        url={typeof window !== "undefined" ? window.location.href : ""}
-                        text={`${event.name} — find your event photos with one selfie: ${typeof window !== "undefined" ? window.location.href : ""}`} />
+                        url={eventShareUrl(event.slug)}
+                        text={`${event.name} — find your event photos with one selfie: ${eventShareUrl(event.slug)}`} />
                       <h1 className="mt-2 font-serif text-[34px] leading-[1.12] sm:text-[42px]">
                         {photos.length > 0 ? (
                           <>

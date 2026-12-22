@@ -82,6 +82,8 @@ class User:
     # Bumped on password/role/active changes to revoke issued JWTs.
     # Legacy records without the attribute default to 0.
     token_version: int = 0
+    # Account-level WhatsApp contact; gallery contact_number overrides.
+    default_contact_number: str = "+919110708256"  # seeded studio number
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
 
@@ -99,6 +101,8 @@ class User:
             "name": self.name,
             "email": self.email,
             "phone": self.phone,
+            # Seeded fallback: legacy/empty records still share a contact.
+            "default_contact_number": getattr(self, "default_contact_number", "") or "+919110708256",
             "role": self.role,
             "product": user_product(self),
             "is_active": bool(self.is_active),

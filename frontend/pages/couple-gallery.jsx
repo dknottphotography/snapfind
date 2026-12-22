@@ -18,6 +18,7 @@ import {
   clearGalleryToken,
   submitGalleryVisitor,
   countGalleryDownload,
+  galleryShareUrl,
 } from "../lib/api";
 
 // STANDALONE PAGE — the couple's private gallery.
@@ -119,6 +120,15 @@ function PinBoxes({ value, onChange, disabled }) {
       ))}
     </div>
   );
+}
+
+function formatGalleryDate(value) {
+  if (!value) return null;
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString("en-IN", {
+    day: "numeric", month: "long", year: "numeric",
+  });
 }
 
 export default function CoupleGallery() {
@@ -658,6 +668,11 @@ export default function CoupleGallery() {
               <p className="mt-3 text-[13px] font-semibold uppercase tracking-[0.18em] text-[rgba(250,247,242,0.85)]">
                 by Dknott Photography
               </p>
+              {formatGalleryDate(eventInfo.gallery_date) && (
+                <p className="mt-2 text-[15px] font-medium text-[rgba(250,247,242,0.92)]">
+                  {formatGalleryDate(eventInfo.gallery_date)}
+                </p>
+              )}
               <button
                 onClick={() => setView("pin")}
                 className="btn-primary mt-8 !px-10"
@@ -731,6 +746,8 @@ export default function CoupleGallery() {
                 </h1>
                 <p className="mt-2 text-sm text-warmgrey">
                   by Dknott Photography · Private gallery
+                  {formatGalleryDate(eventInfo.gallery_date)
+                    ? ` · ${formatGalleryDate(eventInfo.gallery_date)}` : ""}
                 </p>
 
                 <p className="mt-9 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey">
@@ -816,8 +833,8 @@ export default function CoupleGallery() {
 
             <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
               title={eventInfo.name}
-              url={typeof window !== "undefined" ? window.location.href : ""}
-              text={`${eventInfo.name} — private gallery by Dknott Photography: ${typeof window !== "undefined" ? window.location.href : ""}`} />
+              url={galleryShareUrl(slug)}
+              text={`${eventInfo.name} — private gallery by Dknott Photography: ${galleryShareUrl(slug)}`} />
             {/* hero cover — kept in frame, no black block */}
             {cover && (
               <img
@@ -842,6 +859,12 @@ export default function CoupleGallery() {
               {eventInfo.name}
             </h1>
 
+            {formatGalleryDate(galleryMeta?.gallery_date || eventInfo.gallery_date) && (
+              <p className="mt-3 text-center text-[15px] font-medium"
+                style={{ color: theme.muted }}>
+                {formatGalleryDate(galleryMeta?.gallery_date || eventInfo.gallery_date)}
+              </p>
+            )}
             {galleryMeta?.cta?.text && (
               <p className="mt-5 text-center">
                 <a href={galleryMeta.cta.url || "#"} target="_blank" rel="noreferrer"

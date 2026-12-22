@@ -14,7 +14,24 @@
           "value": "(?<slug>[^&]+)"
         }
       ],
-      "destination": "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com/api/og/gallery?gallery=:slug",
+      "destination": "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com/api/gallery/:slug/share",
+      "permanent": false
+    },
+    {
+      "source": "/event",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Ww][Hh][Aa][Tt][Ss][Aa][Pp][Pp]|[Ff][Aa][Cc][Ee][Bb][Oo][Oo][Kk][Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll][Hh][Ii][Tt]|[Tt][Ww][Ii][Tt][Tt][Ee][Rr][Bb][Oo][Tt]|[Ll][Ii][Nn][Kk][Ee][Dd][Ii][Nn][Bb][Oo][Tt]|[Ss][Ll][Aa][Cc][Kk][Bb][Oo][Tt]|[Tt][Ee][Ll][Ee][Gg][Rr][Aa][Mm][Bb][Oo][Tt]|[Dd][Ii][Ss][Cc][Oo][Rr][Dd][Bb][Oo][Tt]).*"
+        },
+        {
+          "type": "query",
+          "key": "slug",
+          "value": "(?<slug>[^&]+)"
+        }
+      ],
+      "destination": "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com/api/events/:slug/share",
       "permanent": false
     }
   ],

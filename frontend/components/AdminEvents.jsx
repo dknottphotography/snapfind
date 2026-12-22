@@ -15,6 +15,7 @@ import {
   resolveUrl,
   updateEvent,
   uploadEventPhotosProgress,
+  eventShareUrl,
 } from "../lib/api";
 import { DEMO_ADMIN_EVENTS, DEMO_ADMIN_MEDIA, isApiUnreachable } from "../lib/events-demo";
 import { qrPngDataUrl, qrSvg } from "../lib/qrcode";
@@ -35,9 +36,17 @@ const btnPrimaryCls =
 const btnOutlineCls =
   "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-hairline bg-white px-5 py-2.5 text-sm font-semibold text-ink transition hover:border-[#CFC2B2] disabled:opacity-50";
 
+function todayIST() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+}
+
 function formatDate(value) {
   if (!value) return null;
-  const d = new Date(value);
+  // Date-only values parse as UTC midnight; pin to local midnight so
+  // the shown day never shifts.
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
   if (Number.isNaN(d.getTime())) return value;
   return d.toLocaleDateString("en-IN", {
     day: "numeric",
@@ -64,7 +73,8 @@ export default function AdminEvents({ demoMode = false }) {
 
   // Create form.
   const [name, setName] = useState("");
-  const [date, setDate] = useState("");
+  // Auto-filled with today (IST); admin can change or clear it.
+  const [date, setDate] = useState(todayIST);
   const [retentionDays, setRetentionDays] = useState(60);
   const [pinEnabled, setPinEnabled] = useState(false);
   const [pin, setPin] = useState("");
@@ -75,6 +85,7 @@ export default function AdminEvents({ demoMode = false }) {
   const [progress, setProgress] = useState(null);
   const [copied, setCopied] = useState(false);
   const [pinSaving, setPinSaving] = useState(false);
+  const [dateSaving, setDateSaving] = useState(false);
   const [newPin, setNewPin] = useState("");
   const [media, setMedia] = useState([]);
   const [mediaLoading, setMediaLoading] = useState(false);
@@ -90,6 +101,10 @@ export default function AdminEvents({ demoMode = false }) {
   const visibleMedia = media.filter((item) =>
     matchesQuery(mediaSearch, item.filename));
 
+  const shareUrl = useMemo(
+    () => (selected && !demo
+      ? selected.share_url || eventShareUrl(selected.slug) : ""),
+    [selected, demo]);
   const joinUrl = useMemo(() => {
     if (!selected) return "";
     if (selected.join_url && !demo) return selected.join_url;
@@ -250,7 +265,7 @@ export default function AdminEvents({ demoMode = false }) {
         setNote("Event created. Upload photos, then print or share its QR code.");
       }
       setName("");
-      setDate("");
+      setDate(todayIST());
       setRetentionDays(60);
       setPinEnabled(false);
       setPin("");
@@ -391,9 +406,27 @@ export default function AdminEvents({ demoMode = false }) {
     }
   };
 
+  const handleDateChange = async (value) => {
+    if (!selected || dateSaving) return;
+    setDateSaving(true);
+    setError("");
+    try {
+      if (demo) {
+        setEvents((prev) => prev.map((ev) =>
+          ev.id === selected.id ? { ...ev, date: value || null } : ev));
+      } else {
+        const { event } = await updateEvent(selected.id, { event_date: value });
+        setEvents((prev) => prev.map((ev) =>
+          ev.id === selected.id ? event : ev));
+      }
+      setNote(value ? "Event date updated." : "Event date cleared.");
+    } catch (err) { setError(err.message); }
+    finally { setDateSaving(false); }
+  };
+
   const copyJoinLink = async () => {
     try {
-      await navigator.clipboard.writeText(joinUrl);
+      await navigator.clipboard.writeText(shareUrl || joinUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -499,7 +532,7 @@ export default function AdminEvents({ demoMode = false }) {
               className={`${fieldCls} mt-1.5 w-full`}
             />
             <label className="mt-4 block text-[13px] font-semibold text-ink" htmlFor="event-date">
-              Event date <span className="font-normal text-warmgrey">(optional)</span>
+              Event date
             </label>
             <input
               id="event-date"
@@ -508,6 +541,18 @@ export default function AdminEvents({ demoMode = false }) {
               onChange={(e) => setDate(e.target.value)}
               className={`${fieldCls} mt-1.5 w-full`}
             />
+            <p className="mt-1.5 text-[12.5px] leading-relaxed text-warmgrey">
+              Filled automatically with today — change it if the event is
+              on another day, or clear it to show no date.
+              {date !== todayIST() && (
+                <button type="button"
+                  className="ml-2 font-bold text-wine underline underline-offset-2"
+                  onClick={() => setDate(todayIST())}>Use today</button>)}
+              {date && (
+                <button type="button"
+                  className="ml-2 font-bold text-wine underline underline-offset-2"
+                  onClick={() => setDate("")}>Clear</button>)}
+            </p>
             <label className="mt-4 block text-[13px] font-semibold text-ink" htmlFor="event-retention">
               Keep photos for (days)
             </label>
@@ -711,9 +756,36 @@ export default function AdminEvents({ demoMode = false }) {
                       <button type="button" onClick={() => setShareOpen(true)}
                         className={btnOutlineCls}><span className="inline-flex items-center gap-2"><IconShare size={16} /> Share…</span></button>
                       <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
-                        title={selected.name} url={joinUrl}
+                        title={selected.name} url={shareUrl || joinUrl}
                         text={`Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${joinUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`}
                         qrUrl={qrPngDataUrl(joinUrl, 1024)} />
+                    </div>
+
+                    {/* Event date — auto-filled on creation, editable */}
+                    <div className="mt-7 border-t border-hairline pt-5">
+                      <label className="block text-[13px] font-semibold text-ink" htmlFor="selected-event-date">
+                        Event date
+                      </label>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <input id="selected-event-date" type="date"
+                          value={selected.date || ""} disabled={dateSaving}
+                          onChange={(e) => handleDateChange(e.target.value)}
+                          className={`${fieldCls} w-[190px]`} />
+                        {selected.date !== todayIST() && (
+                          <button type="button" disabled={dateSaving}
+                            className={btnOutlineCls}
+                            onClick={() => handleDateChange(todayIST())}>
+                            Use today</button>)}
+                        {selected.date && (
+                          <button type="button" disabled={dateSaving}
+                            className={btnOutlineCls}
+                            onClick={() => handleDateChange("")}>
+                            Clear date</button>)}
+                      </div>
+                      <p className="mt-1.5 text-[12.5px] leading-relaxed text-warmgrey">
+                        Set automatically to the day the event was created.
+                        Guests see this date on the event page.
+                      </p>
                     </div>
 
                     {/* PIN management */}

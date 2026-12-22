@@ -252,6 +252,51 @@ class EventsApiTest(unittest.TestCase):
         self.assertFalse(resp.get_json()["event"]["pin_required"])
         self.assertNotIn("url", str(resp.get_json()["event"].keys()))
 
+    def test_event_date_auto_today_edit_clear_legacy(self):
+        import app as app_module
+        ev = self._event()  # created without a date
+        self.assertEqual(ev["event_date"], app_module._today_ist())
+        public = self.client.get(f"/api/events/{ev['slug']}").get_json()
+        self.assertEqual(public["event"]["event_date"],
+                         app_module._today_ist())
+        # Explicit date on create wins; explicit "" stays cleared.
+        r = self.client.post("/api/admin/events",
+                             json={"name": "Dated",
+                                   "event_date": "2026-12-25"},
+                             headers=self.h)
+        self.assertEqual(r.get_json()["event"]["event_date"], "2026-12-25")
+        r = self.client.post("/api/admin/events",
+                             json={"name": "No Date", "event_date": ""},
+                             headers=self.h)
+        self.assertIsNone(r.get_json()["event"]["event_date"])
+        # Edit then clear via PATCH.
+        r = self.client.patch(f"/api/admin/events/{ev['id']}",
+                              json={"event_date": "2027-01-01"},
+                              headers=self.h)
+        self.assertEqual(r.get_json()["event"]["event_date"], "2027-01-01")
+        r = self.client.patch(f"/api/admin/events/{ev['id']}",
+                              json={"event_date": ""}, headers=self.h)
+        self.assertIsNone(r.get_json()["event"]["event_date"])
+        public = self.client.get(f"/api/events/{ev['slug']}").get_json()
+        self.assertIsNone(public["event"]["event_date"])
+        # Legacy event (no date stored) shows creation day in IST.
+        legacy = self.store.get_event(ev["id"])
+        legacy.event_date = None
+        legacy.created_at = "2026-12-19T20:00:00"  # 01:30 IST next day
+        self.store.put_event(legacy)
+        public = self.client.get(f"/api/events/{ev['slug']}").get_json()
+        self.assertEqual(public["event"]["event_date"], "2026-12-20")
+        # Invalid dates rejected.
+        bad = self.client.post("/api/admin/events",
+                               json={"name": "Bad",
+                                     "event_date": "2026-02-30"},
+                               headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+        bad = self.client.patch(f"/api/admin/events/{ev['id']}",
+                                json={"event_date": "25/12/2026"},
+                                headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+
     def test_admin_auth_required(self):
         for method, path in [("post", "/api/admin/events"),
                              ("get", "/api/admin/events"),
