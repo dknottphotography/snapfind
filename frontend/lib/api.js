@@ -333,6 +333,11 @@ export const eventShareUrl = (slug) =>
 export const galleryQrUrl = (slug) =>
   `${API_URL}/api/gallery/${encodeURIComponent(slug)}/qr.png`;
 
+// Stable watermarked cover image for a gallery (branded card when the
+// gallery has no photo yet) — same image WhatsApp previews use.
+export const galleryCoverUrl = (slug) =>
+  `${API_URL}/api/gallery/${encodeURIComponent(slug)}/share.jpg`;
+
 /**
  * Upload gallery photos/videos directly to S3, 10 files in parallel
  * with aggregate progress. Flow per batch of files:

@@ -133,3 +133,4 @@ export const IconPhone = wrap(<path d="M5 3.5h4l1.5 5L8 10.5a13 13 0 0 0 5.5 5.5
 export const IconShield = wrap(<><path d="M12 3l7 2.5v6c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5v-6z"/><path d="M9 12l2 2 4-4.5"/></>);
 export const IconLink = wrap(<><path d="M10 14a4 4 0 0 0 6 0l3-3a4.24 4.24 0 1 0-6-6l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4.24 4.24 0 1 0 6 6l1.5-1.5"/></>);
 export const IconSliders = wrap(<><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></>);
+export const IconChevronRight = wrap(<path d="M9 5.5l6.5 6.5L9 18.5" />);
