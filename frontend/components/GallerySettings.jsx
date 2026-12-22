@@ -5,7 +5,7 @@ import {
 import { GALLERY_THEMES } from "./galleryThemes";
 import {
   IconLock, IconDownload, IconEye, IconPalette, IconUsers,
-  IconChart, IconShield, IconPhone, IconCheck,
+  IconChart, IconShield, IconPhone, IconCheck, IconChevronDown,
 } from "./icons";
 
 // Gallery settings — editorial section cards. Every change saves
@@ -35,7 +35,9 @@ function Section({ icon: Icon, title, sub, children, danger = false }) {
           <span className="block font-serif text-[22px] leading-tight text-ink">{title}</span>
           {sub && <span className={`block ${help}`}>{sub}</span>}
         </span>
-        <span aria-hidden="true" className={`mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ivory text-lg leading-none text-wine transition-transform ${open ? "rotate-180" : ""}`}>⌄</span>
+        <span aria-hidden="true" className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-hairline bg-wine-soft text-wine transition-transform duration-300 ${open ? "rotate-180" : ""}`}>
+          <IconChevronDown size={18} />
+        </span>
       </button>
       {open && <div className="px-4 pb-5 pt-4 sm:px-6 sm:pb-6 sm:pt-5">{children}</div>}
     </section>
