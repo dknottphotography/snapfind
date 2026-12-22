@@ -204,12 +204,13 @@ function AuthShell({ product, cfg, mode, children }) {
         </div>
 
         {/* ---- photo panel (exact 4:3 on mobile, full height on desktop) ---- */}
-        <div className="relative flex aspect-[4/3] shrink-0 flex-col justify-end overflow-hidden lg:aspect-auto lg:h-auto lg:flex-1">
+        <div className="relative flex aspect-[4/3] shrink-0 flex-col justify-end overflow-hidden bg-[linear-gradient(150deg,#521324,#8a3b52_55%,#d9a7a0)] lg:aspect-auto lg:h-auto lg:flex-1">
           <picture>
             <source media="(max-width: 1023px)" srcSet={photoMobile} />
             <img
               src={photo}
-              alt={cfg.photoAlt}
+              alt=""
+              onError={(e) => { e.currentTarget.style.display = "none"; }}
               className="absolute inset-0 h-full w-full object-cover"
             />
           </picture>

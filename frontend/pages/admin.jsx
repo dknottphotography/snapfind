@@ -7,6 +7,8 @@ import UploadDropzone from "../components/UploadDropzone";
 import GallerySettings from "../components/GallerySettings";
 import SearchBar, { matchesQuery } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
+import Dropdown from "../components/Dropdown";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield } from "../components/icons";
 import {
   getToken,
@@ -74,127 +76,29 @@ function videoThumbSrc(item) {
 }
 
 
-// Custom folder menu replacing the native <select>: a styled button +
-// popover list in the site's own look, with keyboard support and
-// close-on-outside-click. "Custom…" stays the last item, separated
-// by a divider, and still reveals the custom-name input.
-function FolderMenu({ value, options, onChange }) {
-  const [open, setOpen] = useState(false);
-  const [focusIdx, setFocusIdx] = useState(0);
-  const wrapRef = useRef(null);
-  const buttonRef = useRef(null);
-  const itemRefs = useRef([]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open ]);
-
-  const openMenu = (idx) => {
-    setFocusIdx(idx ?? options.indexOf(value));
-    setOpen(true);
-  };
-  const choose = (opt) => {
-    onChange(opt);
-    setOpen(false);
-    buttonRef.current?.focus();
-  };
-  const onButtonKeyDown = (e) => {
-    if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      openMenu(e.key === "ArrowDown" ? 0 : undefined);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      openMenu(options.length - 1);
-    }
-  };
-  const onItemKeyDown = (e, idx) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      const next = (idx + 1) % options.length;
-      setFocusIdx(next);
-      itemRefs.current[next]?.focus();
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      const prev = (idx - 1 + options.length) % options.length;
-      setFocusIdx(prev);
-      itemRefs.current[prev]?.focus();
-    } else if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      choose(options[idx]);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      setOpen(false);
-      buttonRef.current?.focus();
-    } else if (e.key === "Tab") {
-      setOpen(false);
-    }
-  };
-
+// QR image with a graceful fallback instead of broken-image alt text.
+function QrImage({ src, alt }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="flex h-40 w-40 items-center justify-center rounded-[16px] border border-dashed border-hairline bg-ivory p-4 text-center text-[12.5px] font-medium text-warmgrey">
+        QR preview unavailable — use Download QR or copy the gallery link.
+      </div>
+    );
+  }
   return (
-    <div ref={wrapRef} className="relative">
-      <button
-        type="button"
-        ref={buttonRef}
-        id="gallery-folder-menu-button"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => (open ? setOpen(false) : openMenu())}
-        onKeyDown={onButtonKeyDown}
-        className="flex min-h-[44px] min-w-[11rem] items-center justify-between gap-3 rounded-full border border-hairline bg-white px-4 py-2 text-sm"
-        style={{ color: PAPER }}
-      >
-        <span className="font-medium">{value}</span>
-        <span
-          aria-hidden="true"
-          className={`text-xs transition-transform ${open ? "rotate-180" : ""}`}
-          style={{ color: MUTED }}
-        >
-          ▾
-        </span>
-      </button>
-      {open && (
-        <ul
-          role="listbox"
-          aria-label="Upload into folder"
-          className="scrollbar-hide absolute left-0 z-30 mt-1 max-h-72 w-full min-w-[11rem] overflow-auto rounded-[16px] border border-hairline py-1 shadow-soft"
-          style={{ backgroundColor: PANEL }}
-        >
-          {options.map((opt, idx) => (
-            <li
-              key={opt}
-              role="presentation"
-              className={opt === "Custom…" ? "border-t border-hairline" : ""}
-            >
-              <button
-                type="button"
-                role="option"
-                aria-selected={opt === value}
-                ref={(el) => (itemRefs.current[idx] = el)}
-                onClick={() => choose(opt)}
-                onKeyDown={(e) => onItemKeyDown(e, idx)}
-                onMouseEnter={() => setFocusIdx(idx)}
-                className={`flex min-h-[44px] w-full items-center justify-between gap-3 px-4 py-2 text-left text-sm transition ${
-                  opt === value ? "font-semibold" : ""
-                }`}
-                style={{
-                  color: opt === value ? TEAL_BRIGHT : PAPER,
-                  backgroundColor:
-                    focusIdx === idx ? "#FAF7F2" : "transparent",
-                }}
-              >
-                <span>{opt}</span>
-                {opt === value && <span aria-hidden="true">✓</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <img src={src} alt={alt} loading="lazy" onError={() => setFailed(true)}
+      className="h-40 w-40 rounded-[16px] border border-hairline bg-white p-2" />
+  );
+}
+
+// Upload-folder picker: shared custom Dropdown (no native <select>).
+function FolderMenu({ value, options, onChange }) {
+  return (
+    <Dropdown value={value} options={options} onChange={onChange}
+      id="gallery-folder-menu-button" ariaLabel="Upload into folder"
+      dividerBefore="Custom…" className="min-w-[11rem]"
+      buttonClassName="rounded-full" />
   );
 }
 
@@ -261,7 +165,12 @@ export default function AdminPage() {
   const [newFolderName, setNewFolderName] = useState("");
   const [folderCreating, setFolderCreating] = useState(false);
   const [dragMediaId, setDragMediaId] = useState(null);
-  const [previewFallback, setPreviewFallback] = useState("");
+  const [previewSrc, setPreviewSrc] = useState("");
+  const [previewStatus, setPreviewStatus] = useState("idle"); // loading|ready|error
+  const [previewNote, setPreviewNote] = useState("");
+  const [confirmDialog, setConfirmDialog] = useState(null);
+  const previewQueueRef = useRef([]);
+  const wmEditingIdRef = useRef(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [folderDelete, setFolderDelete] = useState(null); // {name, confirm, busy, error}
   const [menuItem, setMenuItem] = useState(null); // tile settings sheet
@@ -683,7 +592,6 @@ export default function AdminPage() {
   // Logo size editor: open it for one photo, then apply the slider
   // value to that photo alone or to every photo in the gallery.
   const openWatermarkEditor = (m) => {
-    setPreviewFallback("");
     setWmEditingId(m.id);
     setWmSize(m.wm_size || 9);
     setWmPosition(m.wm_position || "left");
@@ -691,6 +599,67 @@ export default function AdminPage() {
     setLogoOverride(m.logo_override || "");
     setWmNote("");
     setError("");
+  };
+
+  // Editor preview: show the already-cached delivered photo FIRST so
+  // the pane is never blank, then upgrade to the clean original in the
+  // background (clean_url is a 15-min presigned original — slow, and
+  // expired by the time a photographer opens the editor after browsing).
+  // Any load failure walks the candidate chain; total failure shows a
+  // retry that refetches fresh presigned URLs.
+  const startPreview = (m) => {
+    if (!m) { setPreviewSrc(""); setPreviewStatus("error"); return; }
+    const thumb = m.display_url || m.url || m.preview_url || "";
+    const clean = m.clean_url || "";
+    const chain = [...new Set([thumb, m.url, m.preview_url, clean].filter(Boolean))];
+    previewQueueRef.current = chain.slice(1);
+    setPreviewNote("");
+    if (!chain.length) { setPreviewSrc(""); setPreviewStatus("error"); return; }
+    setPreviewSrc(chain[0]);
+    setPreviewStatus("loading");
+    if (clean && clean !== chain[0]) {
+      const img = new window.Image();
+      img.onload = () => {
+        if (wmEditingIdRef.current !== m.id) return;
+        previewQueueRef.current = [];
+        setPreviewSrc(clean);
+        setPreviewStatus("ready");
+        setPreviewNote("Previewing the clean original photo.");
+      };
+      img.onerror = () => {
+        if (wmEditingIdRef.current !== m.id) return;
+        setPreviewNote("Clean original could not load — previewing the delivered photo instead. Editing still applies to the original.");
+      };
+      img.src = clean;
+    } else if (!clean) {
+      setPreviewNote("Previewing the delivered photo. Editing still applies to the original.");
+    }
+  };
+  useEffect(() => {
+    wmEditingIdRef.current = wmEditingId;
+    if (!wmEditingId) return;
+    startPreview(galleryMedia.find((x) => x.id === wmEditingId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wmEditingId]);
+  const onPreviewError = () => {
+    const next = previewQueueRef.current.shift();
+    if (next) { setPreviewSrc(next); setPreviewStatus("loading"); }
+    else setPreviewStatus("error");
+  };
+  const retryPreview = async () => {
+    setPreviewStatus("loading");
+    if (demoAdmin || !selectedGalleryId) {
+      startPreview(galleryMedia.find((x) => x.id === wmEditingId));
+      return;
+    }
+    try {
+      const data = await listGalleryMedia(selectedGalleryId);
+      const media = data.media || [];
+      setGalleryMedia(media);
+      startPreview(media.find((x) => x.id === wmEditingId));
+    } catch {
+      setPreviewStatus("error");
+    }
   };
 
   const handleApplyWatermark = async (scope) => {
@@ -822,8 +791,19 @@ export default function AdminPage() {
     }
   };
 
-  const handleDeleteGalleryItem = async (item) => {
-    if (!window.confirm(`Delete "${item.filename}" from the couple's gallery?`)) return;
+  const handleDeleteGalleryItem = (item) => {
+    setConfirmDialog({
+      title: "Delete this photo?",
+      body: `"${item.filename}" will be permanently removed from the couple's gallery.`,
+      confirmLabel: "Delete photo",
+      onConfirm: async () => {
+        setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
+        try { await deleteGalleryItemNow(item); setConfirmDialog(null); }
+        catch (err) { setConfirmDialog((d) => d && { ...d, busy: false, error: err.message }); }
+      },
+    });
+  };
+  const deleteGalleryItemNow = async (item) => {
     setError("");
     try {
       await deleteGalleryMedia(item.id);
@@ -842,7 +822,7 @@ export default function AdminPage() {
         )
       );
     } catch (err) {
-      setError(err.message);
+      throw err;
     }
   };
 
@@ -874,22 +854,29 @@ export default function AdminPage() {
     }
   };
 
-  const handleToggleRole = async (u) => {
+  const handleToggleRole = (u) => {
     const toAdmin = u.role !== "admin";
-    if (
-      !window.confirm(
-        toAdmin
-          ? `Make ${u.name} (${u.email}) an admin? They'll be able to manage galleries and users.`
-          : `Remove admin access from ${u.name} (${u.email})? They'll become a regular guest.`
-      )
-    )
-      return;
+    setConfirmDialog({
+      title: toAdmin ? "Make this person an admin?" : "Remove admin access?",
+      body: toAdmin
+        ? `${u.name} (${u.email}) will be able to manage galleries and users.`
+        : `${u.name} (${u.email}) will become a regular guest.`,
+      confirmLabel: toAdmin ? "Make admin" : "Remove admin",
+      danger: !toAdmin,
+      onConfirm: async () => {
+        setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
+        try { await toggleRoleNow(u, toAdmin); setConfirmDialog(null); }
+        catch (err) { setConfirmDialog((d) => d && { ...d, busy: false, error: err.message }); }
+      },
+    });
+  };
+  const toggleRoleNow = async (u, toAdmin) => {
     setError("");
     try {
       const data = await updateUser(u.id, { role: toAdmin ? "admin" : "guest" });
       setUsers((prev) => prev.map((x) => (x.id === u.id ? data.user : x)));
     } catch (err) {
-      setError(err.message);
+      throw err;
     }
   };
 
@@ -1108,7 +1095,7 @@ export default function AdminPage() {
               <p className="eyebrow eyebrow-grey">Your galleries</p>
               <SearchBar className="mt-3" id="gallery-search" value={gallerySearch}
                 onChange={setGallerySearch}
-                placeholder="Search name, link or PIN…"
+                placeholder="Search galleries"
                 resultCount={filteredGalleries.length} totalCount={galleries.length} />
               <div className="mt-3 space-y-1">
                 {galleries.length > 0 && filteredGalleries.length === 0 && (
@@ -1447,13 +1434,8 @@ export default function AdminPage() {
                       <span className="absolute -right-3 top-1/2 h-6 w-6 -translate-y-1/2 rounded-full sm:hidden" style={{ backgroundColor: INK }} />
                       {selectedGallery.gallery_url ? (
                         <>
-                          <img
-                            src={galleryQrUrl(selectedGallery.slug)}
-                            alt={`QR code for ${selectedGallery.name} gallery`}
-                            className="h-40 w-40 rounded-[16px] border border-hairline p-2"
-                            style={{ backgroundColor: "#ffffff" }}
-                            loading="lazy"
-                          />
+                          <QrImage src={galleryQrUrl(selectedGallery.slug)}
+                            alt={`QR code for ${selectedGallery.name} gallery`} />
                           <a
                             href={galleryQrUrl(selectedGallery.slug)}
                             download={`${selectedGallery.slug}-gallery-qr.png`}
@@ -1651,21 +1633,21 @@ export default function AdminPage() {
 
                     {wmEditingId && (() => {
                       const editing = galleryMedia.find((p) => p.id === wmEditingId);
-                      const previewSrc = previewFallback || editing?.clean_url || editing?.display_url || editing?.url || editing?.preview_url;
                       const closeWm = () => { setWmEditingId(null); setWmNote(""); };
                       return (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-3 sm:p-6" onClick={closeWm} role="dialog" aria-modal="true" aria-label="Logo settings">
-                          <div className="relative max-h-[94vh] w-full max-w-4xl overflow-y-auto rounded-[24px] bg-ivory shadow-float" onClick={(e) => e.stopPropagation()}>
-                            <button type="button" onClick={closeWm} aria-label="Close logo settings" className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white text-2xl leading-none text-ink shadow-float">×</button>
-                            <div className="grid md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-                              {/* LEFT: live preview */}
-                              <div className="flex items-center justify-center bg-[#FAF7F2]">
-                                {previewSrc ? (
-                                  <div className="relative block w-full max-w-full overflow-hidden"
-                                    style={editParams.aspect !== "free" ? { aspectRatio: editParams.aspect.replace(":", " / "), width: "min(100%, 70vh)" } : { width: "min(100%, 70vh)" }}>
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-3 sm:p-6" onClick={closeWm} role="dialog" aria-modal="true" aria-label="Photo editor">
+                          <div className="relative flex h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-[24px] bg-ivory shadow-float md:h-[92vh]" onClick={(e) => e.stopPropagation()}>
+                            <button type="button" onClick={closeWm} aria-label="Close photo editor" className="absolute right-4 top-4 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-white text-2xl leading-none text-ink shadow-float">×</button>
+                            <div className="grid min-h-0 flex-1 grid-rows-[minmax(220px,36vh)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] md:grid-rows-1">
+                              {/* LEFT/TOP: preview — always visible, never scrolls away */}
+                              <div className="relative flex min-h-0 items-center justify-center overflow-hidden bg-[#F1E9DE] p-4">
+                                {previewSrc && previewStatus !== "error" ? (
+                                  <div className="relative flex h-full max-h-full w-full items-center justify-center overflow-hidden"
+                                    style={editParams.aspect !== "free" ? { aspectRatio: editParams.aspect.replace(":", " / "), width: "min(100%, 72vh)", maxHeight: "100%" } : { width: "fit-content", maxWidth: "100%", maxHeight: "100%" }}>
                                     <img key={previewSrc} src={previewSrc} alt={editing?.filename || "Photo preview"}
-                                      onError={() => { const fb = editing?.display_url || editing?.url; if (fb && fb !== previewSrc) setPreviewFallback(fb); }}
-                                      className="block h-auto max-h-[62vh] min-h-[240px] w-full object-contain md:max-h-[88vh]"
+                                      onLoad={() => setPreviewStatus("ready")}
+                                      onError={onPreviewError}
+                                      className={`mx-auto block h-auto max-h-full w-auto max-w-full object-contain transition-opacity duration-200 ${previewStatus === "loading" ? "opacity-40" : "opacity-100"}`}
                                       style={{
                                         transform: `scale(${editParams.zoom}) translate(${-editParams.pan_x * 12}%, ${-editParams.pan_y * 12}%) rotate(${editParams.rotate}deg)`,
                                         filter: `${FILTER_CSS[editParams.filter] || ""} brightness(${editParams.brightness}) contrast(${editParams.contrast}) saturate(${editParams.saturation})`,
@@ -1673,13 +1655,31 @@ export default function AdminPage() {
                                     {!(logoOverride === "none" || (editing?.has_logo && logoOverride !== "force")) && (
                                     <img src="/dknott-logo.svg" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] transition-all duration-150" style={{ width: `${wmSize}%`, [wmPosition === "right" ? "right" : "left"]: "3%", filter: "invert(1) drop-shadow(0 1px 6px rgba(0,0,0,0.65))" }} />)}
                                   </div>
-                                ) : <p className="py-16 text-sm text-ivory">Preview unavailable</p>}
+                                ) : null}
+                                {previewStatus === "loading" && (
+                                  <p className="absolute inset-x-0 bottom-4 text-center text-[13px] font-semibold text-wine" role="status">
+                                    <span className="inline-block animate-pulse rounded-full bg-white/90 px-4 py-1.5 shadow-soft">Loading photo preview…</span>
+                                  </p>
+                                )}
+                                {previewStatus === "error" && (
+                                  <div className="px-6 text-center">
+                                    <p className="font-serif text-[22px] text-ink">Preview could not load</p>
+                                    <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-warmgrey">
+                                      The photo link may have expired. Retry fetches a fresh link — your edit settings are kept.
+                                    </p>
+                                    <button type="button" onClick={retryPreview}
+                                      className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-full bg-wine px-6 text-sm font-semibold text-ivory">
+                                      Retry preview
+                                    </button>
+                                  </div>
+                                )}
                               </div>
-                              {/* RIGHT: controls */}
-                              <div className="p-6 sm:p-8">
-                                <p className="eyebrow">Photo editor</p>
+                              {/* RIGHT/BOTTOM: controls scroll, action bar is a fixed footer */}
+                              <div className="flex min-h-0 flex-col">
+                                <div className="min-h-0 flex-1 overflow-y-auto p-6 pb-8 sm:p-8 sm:pb-8">
+                                  <p className="eyebrow">Photo editor</p>
                                 <h2 className="mt-2 break-all font-serif text-[26px] leading-tight">{editing?.filename || "Photo"}</h2>
-                                <p className="mt-2 text-sm leading-relaxed text-warmgrey">Crop, filter and logo — everything previews live on the clean photo. Original stays untouched.</p>
+                                <p className="mt-2 text-sm leading-relaxed text-warmgrey">Crop, filter and logo — everything previews live. Original stays untouched.</p>
                                 <div className="mt-6 flex items-end justify-between">
                                   <span className="text-sm font-semibold">Logo size</span>
                                   <span className="font-serif text-[44px] leading-none text-wine">{wmSize}%</span>
@@ -1756,22 +1756,27 @@ export default function AdminPage() {
                                   <button type="button" className={`${btnOutlineCls} mt-3 px-4 py-2`}
                                     onClick={() => setEditParams(DEFAULT_EDIT)}>Reset edit</button>
                                 </div>
-                                <div className="sticky bottom-0 -mx-6 mt-8 flex flex-col gap-2.5 border-t border-hairline bg-[rgba(250,247,242,0.95)] px-6 py-4 backdrop-blur sm:-mx-8 sm:px-8">
-                                  <button onClick={() => handleApplyWatermark("one")} disabled={wmSaving} className={`${btnTealCls} w-full px-4 py-3`} style={{ backgroundColor: TEAL, color: "#ffffff" }}>{wmSaving ? "Saving…" : "Apply to this photo"}</button>
-                                  <button onClick={() => handleApplyWatermark("all")} disabled={wmSaving} className={`${btnOutlineCls} w-full px-4 py-3`} style={{ color: PAPER }}>Apply logo to all photos</button>
-                                  <div className="grid grid-cols-2 gap-2.5">
-                                    <button onClick={handleResetWatermark} disabled={wmSaving} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Reset edit + logo</button>
-                                    <button onClick={closeWm} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Close</button>
+                                  {previewNote && <p className="mt-5 rounded-[14px] bg-wine-soft px-4 py-3 text-[12.5px] font-medium leading-relaxed text-wine">{previewNote}</p>}
+                                  <p className="mt-4 text-xs leading-relaxed text-warmgrey">Everything previews live and updates as you change it. Applying re-renders the delivered photo; the original file stays untouched.</p>
+                                </div>
+                                <div className="shrink-0 border-t border-hairline bg-[rgba(250,247,242,0.97)] px-6 py-4 sm:px-8">
+                                  {wmNote && <p className="mb-3 text-[13px] font-semibold" style={{ color: "#1F9D63" }} role="status">{wmNote}</p>}
+                                  <div className="flex flex-col gap-2.5">
+                                    <button onClick={() => handleApplyWatermark("one")} disabled={wmSaving} className={`${btnTealCls} w-full px-4 py-3`} style={{ backgroundColor: TEAL, color: "#ffffff" }}>{wmSaving ? "Saving…" : "Apply to this photo"}</button>
+                                    <button onClick={() => handleApplyWatermark("all")} disabled={wmSaving} className={`${btnOutlineCls} w-full px-4 py-3`} style={{ color: PAPER }}>Apply logo to all photos</button>
+                                    <div className="grid grid-cols-2 gap-2.5">
+                                      <button onClick={handleResetWatermark} disabled={wmSaving} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Reset edit + logo</button>
+                                      <button onClick={closeWm} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Close</button>
+                                    </div>
                                   </div>
                                 </div>
-                                {wmNote && <p className="mt-4 text-[13px] font-medium" style={{ color: "#1F9D63" }}>{wmNote}</p>}
-                                <p className="mt-4 text-xs leading-relaxed text-warmgrey">Preview is on the clean photo with one logo, updating live. Applying re-renders the delivered photo with this logo.</p>
                               </div>
                             </div>
                           </div>
                         </div>
                       );
                     })()}
+                    <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
                     {folderDelete && (
                       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
                         role="dialog" aria-modal="true" aria-label={`Delete folder ${folderDelete.name}`}
@@ -1830,18 +1835,28 @@ export default function AdminPage() {
                             <IconCheck size={13} /> {selectedMedia.length} selected
                           </span>
                           <span className="hidden text-[12.5px] text-warmgrey lg:inline">Tap photos to select · drag or use ← → to rearrange</span>
-                          <select className={fieldCls} value={bulkFolder}
-                            onFocus={() => { if (!bulkFolder) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : (galleryMedia.find((m) => selectedMedia.includes(m.id))?.folder || "General")); }}
-                            onChange={(e) => setBulkFolder(e.target.value)} aria-label="Move to folder">
-                            <option value="">Move to… choose folder</option>
-                            {[...new Set([...GALLERY_FOLDERS.filter((f) => f !== "Custom…"), ...galleryFoldersPresent])].map((f) => <option key={f} value={f}>{f}</option>)}
-                          </select>
+                          <Dropdown value={bulkFolder} ariaLabel="Move to folder"
+                            placeholder="Move to… choose folder" className="min-w-[13rem]"
+                            options={[...new Set([...GALLERY_FOLDERS.filter((f) => f !== "Custom…"), ...galleryFoldersPresent])]}
+                            onChange={(v) => setBulkFolder(v)} />
                           <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length || !bulkFolder}
                             onClick={async () => { setBulkBusy(true); try { await bulkGalleryMedia(selectedGalleryId, "move", selectedMedia, bulkFolder); setSelectedMedia([]); refreshGallery(selectedGalleryId); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
                             Move</button>
+                          {!bulkFolder && <span className="text-[12.5px] text-warmgrey">Choose a folder to enable Move</span>}
                           <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length}
                             style={{ color: "#B32626" }}
-                            onClick={async () => { if (!window.confirm(`Delete ${selectedMedia.length} file(s)?`)) return; setBulkBusy(true); try { await bulkGalleryMedia(selectedGalleryId, "delete", selectedMedia); setSelectedMedia([]); refreshGallery(selectedGalleryId); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
+                            onClick={() => setConfirmDialog({
+                              title: `Delete ${selectedMedia.length} file${selectedMedia.length === 1 ? "" : "s"}?`,
+                              body: "The selected photos/videos will be permanently removed from this gallery.",
+                              confirmLabel: "Delete selected",
+                              onConfirm: async () => {
+                                setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
+                                setBulkBusy(true);
+                                try { await bulkGalleryMedia(selectedGalleryId, "delete", selectedMedia); setSelectedMedia([]); refreshGallery(selectedGalleryId); setConfirmDialog(null); }
+                                catch (e) { setConfirmDialog((d) => d && { ...d, busy: false, error: e.message }); }
+                                finally { setBulkBusy(false); }
+                              },
+                            })}>
                             Delete selected</button>
                         </>)}
                       </div>
@@ -1892,7 +1907,9 @@ export default function AdminPage() {
                               </div>
                             ) : m.media_type === "video" ? (
                               <video
-                                onClick={() => setViewerIndex(mediaIdx)}
+                                onClick={() => selectMode
+                                  ? setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])
+                                  : setViewerIndex(mediaIdx)}
                                 src={videoThumbSrc(m)}
                                 poster={videoPoster(m)}
                                 preload="metadata"
@@ -1902,7 +1919,9 @@ export default function AdminPage() {
                               />
                             ) : (
                               <img
-                                onClick={() => setViewerIndex(mediaIdx)}
+                                onClick={() => selectMode
+                                  ? setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])
+                                  : setViewerIndex(mediaIdx)}
                                 src={m.display_url || m.url}
                                 alt={m.filename}
                                 className="aspect-square w-full cursor-pointer object-cover"

@@ -806,7 +806,11 @@ export default function EventPage() {
                   photos[viewerIndex].filename ||
                   "Your matched event photo"
                 }
-                className="max-h-full max-w-full rounded-[12px] object-contain"
+                onError={(e) => {
+                  const fb = resolveUrl(photos[viewerIndex].thumb_url || photos[viewerIndex].preview_url || photos[viewerIndex].display_url);
+                  if (fb && e.currentTarget.src !== fb) e.currentTarget.src = fb;
+                }}
+                className="max-h-full max-w-full rounded-[12px] bg-[rgba(250,247,242,0.08)] object-contain"
               />
               <button
                 type="button"
