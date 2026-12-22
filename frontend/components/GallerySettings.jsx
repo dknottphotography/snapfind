@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import {
   getGallerySettings, updateGallerySettings, setGalleryPasscode,
-  deleteGalleryFolder,
 } from "../lib/api";
 import { GALLERY_THEMES } from "./galleryThemes";
 import {
   IconLock, IconDownload, IconEye, IconPalette, IconUsers,
-  IconChart, IconTrash, IconShield, IconPhone, IconCheck,
+  IconChart, IconShield, IconPhone, IconCheck,
 } from "./icons";
 
 // Gallery settings — editorial section cards. Every change saves
@@ -112,8 +111,6 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
   const [guestPin, setGuestPin] = useState("");
   const [collabEmail, setCollabEmail] = useState("");
   const [collabRole, setCollabRole] = useState("view");
-  const [folderToDelete, setFolderToDelete] = useState("");
-  const [folderConfirm, setFolderConfirm] = useState("");
   const readOnly = g.access === "view";
 
   useEffect(() => { setG(gallery); }, [gallery]);
@@ -169,7 +166,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
               </div>
               <p className={`${help} mt-2.5`}>
                 {g.has_passcode && !g.pin_display
-                  ? "Set the PIN once above and it will show here."
+                  ? "Re-set the PIN once in the gallery header and it will show here."
                   : "Full access, including downloads you allow below."}
               </p>
             </div>
@@ -194,6 +191,8 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                         setGuestPin(""); setNote("Guest PIN set.");
                       } catch (e) { setNote(e.message); } finally { setBusy(false); }
                     }}>Set</button>
+                  {guestPin.length > 0 && guestPin.length !== 4 && (
+                    <span className="self-center text-[12px] font-medium text-warmgrey">{4 - guestPin.length} more digit{guestPin.length === 3 ? "" : "s"}</span>)}
                   {g.guest_pin_enabled && (
                     <button className={btnGhost} disabled={busy}
                       onClick={async () => {
@@ -229,12 +228,20 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
             <label className="block"><span className={label}>Wedding / gallery date</span>
               <input type="date" className={`${field} mt-1.5`} value={g.gallery_date || ""}
                 disabled={readOnly}
-                onChange={(e) => save({ gallery_date: e.target.value })} /></label>
+                onChange={(e) => save({ gallery_date: e.target.value })} />
+              <span className={help}>Optional — shown to the couple in their gallery.</span></label>
             <label className="block"><span className={label}>Expiry date</span>
               <input type="date" className={`${field} mt-1.5`} value={g.expiry_date || ""}
                 disabled={readOnly}
                 onChange={(e) => save({ expiry_date: e.target.value })} />
-              <span className={help}>Gallery goes offline automatically after this date.</span>
+              <span className={help}>{g.expiry_date
+                ? "Gallery goes offline automatically after this date."
+                : "Optional — leave blank and the gallery never expires."}
+                {g.expiry_date && !readOnly && (
+                  <button type="button" className="ml-2 font-bold text-wine underline underline-offset-2"
+                    onClick={() => save({ expiry_date: "" }, "Expiry removed — gallery stays online.")}>
+                    Clear expiry</button>)}
+              </span>
             </label>
           </div>
           {!g.is_live && (
@@ -393,48 +400,13 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                   { email: collabEmail.trim(), role: collabRole }] }, "Collaborator added.")
                   .then(() => setCollabEmail(""))}>Add</button>
             </div>
-            <p className={help}>They must already have a Dknott admin account with this email.</p>
+            <p className={help}>{collabEmail.trim() ? "They must already have a Dknott admin account with this email." : "Type a teammate's email to enable Add. They must already have a Dknott admin account."}</p>
           </Section>)}
 
-        {/* Danger zone */}
-        {!readOnly && folders?.length > 0 && (
-          <Section icon={IconTrash} danger title="Delete a folder"
-            sub="Permanently removes the folder and every photo inside it. This cannot be undone.">
-            <div className="grid gap-3 sm:grid-cols-[180px_1fr_auto]">
-              <label className="block"><span className={label}>1 · Choose folder</span>
-                <select className={`${field} mt-1.5`} value={folderToDelete}
-                  onChange={(e) => { setFolderToDelete(e.target.value); setFolderConfirm(""); }}>
-                  <option value="">Choose…</option>
-                  {folders.map((f) => <option key={f} value={f}>{f}</option>)}
-                </select></label>
-              <label className="block">
-                <span className={label}>
-                  2 · Type {folderToDelete ? `“${folderToDelete}”` : "the folder name"} to confirm
-                </span>
-                <input className={`${field} mt-1.5`}
-                  placeholder={folderToDelete ? `Type ${folderToDelete} here` : "Pick a folder first"}
-                  value={folderConfirm} disabled={!folderToDelete}
-                  onChange={(e) => setFolderConfirm(e.target.value)} /></label>
-              <div className="flex items-end">
-                <button className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#B3261E] px-6 text-sm font-semibold text-white transition disabled:opacity-35 sm:w-auto"
-                  disabled={busy || !folderToDelete || folderConfirm !== folderToDelete}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      const d = await deleteGalleryFolder(g.id, folderToDelete, folderConfirm);
-                      setNote(`Deleted ${d.deleted} file(s) from ${d.folder}.`);
-                      setFolderToDelete(""); setFolderConfirm("");
-                      onMediaChanged && onMediaChanged();
-                    } catch (e) { setNote(e.message); } finally { setBusy(false); }
-                  }}>
-                  <IconTrash size={16} /> Delete folder</button>
-              </div>
-            </div>
-          </Section>)}
       </div>
 
       {/* Sticky status bar */}
-      <div className="sticky bottom-3 z-20 mt-4 flex items-center gap-3 rounded-full border border-hairline bg-[rgba(250,247,242,0.92)] px-4 py-2.5 shadow-float backdrop-blur">
+      <div className="mt-4 flex items-center gap-3 rounded-full border border-hairline bg-[rgba(250,247,242,0.92)] px-4 py-2.5 shadow-float backdrop-blur">
         <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-gold" : g.is_live ? "bg-success" : "bg-danger"}`} />
         <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink" role="status">
           {busy ? "Saving…" : note || (g.is_live

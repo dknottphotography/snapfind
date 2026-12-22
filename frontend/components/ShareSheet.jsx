@@ -7,9 +7,10 @@ import { IconShare, IconLink, IconQr, IconX, IconCheck } from "./icons";
 export default function ShareSheet({ open, onClose, title, url, text, qrUrl }) {
   const [copied, setCopied] = useState(false);
   const [note, setNote] = useState("");
+  const [qrFailed, setQrFailed] = useState(false);
   useEffect(() => {
     if (!open) return;
-    setCopied(false); setNote("");
+    setCopied(false); setNote(""); setQrFailed(false);
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -46,7 +47,7 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl }) {
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="eyebrow">Share gallery</p>
+            <p className="eyebrow">Share</p>
             <h2 className="mt-1 truncate font-serif text-[26px] leading-tight text-ink">{title}</h2>
             <p className="mt-1 text-[13px] text-warmgrey">Send the link, or print the QR for the venue.</p>
           </div>
@@ -69,8 +70,15 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl }) {
           {qrUrl && (
             <>
               <div className="rounded-[20px] border border-hairline bg-white p-4 text-center">
-                <img src={qrUrl} alt={`QR code for ${title}`}
-                  className="mx-auto h-44 w-44" />
+                {qrFailed ? (
+                  <p className="mx-auto flex h-44 w-44 items-center justify-center rounded-[14px] bg-ivory p-4 text-[12.5px] font-medium text-warmgrey">
+                    QR preview unavailable — copy the link above instead.
+                  </p>
+                ) : (
+                  <img src={qrUrl} alt={`QR code for ${title}`}
+                    onError={() => setQrFailed(true)}
+                    className="mx-auto h-44 w-44" />
+                )}
                 <p className="mt-2 font-serif text-lg text-ink">{title}</p>
                 <p className="text-[12px] text-warmgrey">Scan to open the gallery</p>
               </div>

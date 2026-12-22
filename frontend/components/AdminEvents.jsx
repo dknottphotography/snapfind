@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import UploadDropzone from "./UploadDropzone";
 import SearchBar, { matchesQuery } from "./SearchBar";
 import ShareSheet from "./ShareSheet";
+import Dropdown from "./Dropdown";
+import ConfirmDialog from "./ConfirmDialog";
 import { IconCopy, IconDownload, IconLock, IconRefresh } from "./icons";
 import {
   createEvent,
@@ -77,6 +79,7 @@ export default function AdminEvents({ demoMode = false }) {
   const [media, setMedia] = useState([]);
   const [mediaLoading, setMediaLoading] = useState(false);
   const [mediaBusyId, setMediaBusyId] = useState(null);
+  const [confirmDialog, setConfirmDialog] = useState(null);
   const [eventSearch, setEventSearch] = useState("");
   const [mediaSearch, setMediaSearch] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
@@ -161,8 +164,19 @@ export default function AdminEvents({ demoMode = false }) {
     /* eslint-disable-next-line */
   }, [media, selectedId, demo]);
 
-  const handleDeleteMedia = async (item) => {
-    if (!window.confirm(`Delete "${item.filename}" from this event?`)) return;
+  const handleDeleteMedia = (item) => {
+    setConfirmDialog({
+      title: "Delete this photo?",
+      body: `"${item.filename}" will be permanently removed from this event, including its face-matching data.`,
+      confirmLabel: "Delete photo",
+      onConfirm: async () => {
+        setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
+        try { await deleteMediaNow(item); setConfirmDialog(null); }
+        catch (err) { setConfirmDialog((d) => d && { ...d, busy: false, error: err.message }); }
+      },
+    });
+  };
+  const deleteMediaNow = async (item) => {
     setMediaBusyId(item.id); setError("");
     try {
       if (!demo) await deleteEventMedia(item.id);
@@ -170,7 +184,7 @@ export default function AdminEvents({ demoMode = false }) {
       setEvents((prev) => prev.map((ev) => ev.id === selectedId
         ? { ...ev, photo_count: Math.max(0, (ev.photo_count || 1) - 1) } : ev));
       setNote("Photo deleted.");
-    } catch (err) { setError(err.message); }
+    } catch (err) { throw err; }
     finally { setMediaBusyId(null); }
   };
 
@@ -316,12 +330,21 @@ export default function AdminEvents({ demoMode = false }) {
     }
   };
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
     if (!selected) return;
-    const ok = window.confirm(
-      `Delete "${selected.name}"? This removes its photos, face-matching data and QR link permanently.`
-    );
-    if (!ok) return;
+    setConfirmDialog({
+      title: `Delete "${selected.name}"?`,
+      body: "This removes its photos, face-matching data and QR link permanently. Guests will no longer be able to open it.",
+      confirmLabel: "Delete event",
+      onConfirm: async () => {
+        setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
+        try { await deleteEventNow(); setConfirmDialog(null); }
+        catch (err) { setConfirmDialog((d) => d && { ...d, busy: false, error: err.message }); }
+      },
+    });
+  };
+  const deleteEventNow = async () => {
+    if (!selected) return;
     setError("");
     setNote("");
     try {
@@ -331,7 +354,7 @@ export default function AdminEvents({ demoMode = false }) {
       setSelectedId(rest[0]?.id || null);
       setNote(demo ? "Demo event removed locally." : "Event deleted.");
     } catch (err) {
-      setError(err.message);
+      throw err;
     }
   };
 
@@ -410,13 +433,8 @@ export default function AdminEvents({ demoMode = false }) {
     <div className="mt-8">
       <div className="flex flex-wrap items-center gap-3">
         <h2 style={serif} className="text-[32px] font-normal leading-tight">
-          Dknott <em className="text-wine">Events</em>
+          All <em className="text-wine">events</em>
         </h2>
-        {demo && (
-          <span className="rounded-full bg-peach px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-wine">
-            Demo preview
-          </span>
-        )}
         <button
           type="button"
           onClick={load}
@@ -459,6 +477,7 @@ export default function AdminEvents({ demoMode = false }) {
         </div>
       )}
 
+      <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
       <div className="mt-8 grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
         {/* ------- left: create + list ------- */}
         <div className="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
@@ -492,15 +511,10 @@ export default function AdminEvents({ demoMode = false }) {
             <label className="mt-4 block text-[13px] font-semibold text-ink" htmlFor="event-retention">
               Keep photos for (days)
             </label>
-            <input
-              id="event-retention"
-              type="number"
-              min={1}
-              max={365}
-              value={retentionDays}
-              onChange={(e) => setRetentionDays(e.target.value)}
-              className={`${fieldCls} mt-1.5 w-full`}
-            />
+            <Dropdown id="event-retention" className="mt-1.5" ariaLabel="Keep photos for (days)"
+              value={String(retentionDays)}
+              options={[30, 60, 90, 180, 365].map((d) => ({ value: String(d), label: `${d} days` }))}
+              onChange={(v) => setRetentionDays(Number(v))} />
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-warmgrey">
               Default 60 days, then photos and face data are deleted
               automatically.
@@ -547,6 +561,12 @@ export default function AdminEvents({ demoMode = false }) {
             >
               {creating ? "Creating…" : "Create event"}
             </button>
+            {!name.trim() && (
+              <p className="mt-2 text-center text-[12.5px] text-warmgrey">Type an event name to enable Create.</p>
+            )}
+            {pinEnabled && pin.length > 0 && pin.length !== 4 && (
+              <p className="mt-2 text-center text-[12.5px] font-medium text-warmgrey">PIN needs {4 - pin.length} more digit{pin.length === 3 ? "" : "s"}.</p>
+            )}
           </form>
 
           <p className="eyebrow eyebrow-grey mt-8">Your events</p>
@@ -581,7 +601,8 @@ export default function AdminEvents({ demoMode = false }) {
                   <img
                     src={resolveUrl(ev.cover_url)}
                     alt=""
-                    className="aspect-[4/3] w-14 shrink-0 rounded-[10px] object-cover"
+                    onError={(e) => { e.currentTarget.style.display = "none"; }}
+                    className="aspect-[4/3] w-14 shrink-0 rounded-[10px] bg-blush object-cover"
                     loading="lazy"
                   />
                 ) : (
@@ -671,7 +692,7 @@ export default function AdminEvents({ demoMode = false }) {
                     <div className="mt-3 flex flex-wrap gap-2.5">
                       <a
                         href={`https://wa.me/?text=${encodeURIComponent(
-                          `Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${joinUrl}`
+                          `Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${joinUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`
                         )}`}
                         target="_blank"
                         rel="noreferrer"
@@ -732,6 +753,9 @@ export default function AdminEvents({ demoMode = false }) {
                           >
                             {pinSaving ? "Saving…" : "Turn PIN on"}
                           </button>
+                          <span className="text-[12.5px] text-warmgrey">
+                            {newPin.length === 4 ? "Ready — guests will need this PIN." : `Type a 4-digit PIN to enable (${newPin.length}/4).`}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -758,10 +782,10 @@ export default function AdminEvents({ demoMode = false }) {
                       Dknott Events
                     </p>
                     <div className="mt-4 flex flex-col gap-2">
-                      <button type="button" onClick={downloadQrPng} className={btnPrimaryCls}>
+                      <button type="button" onClick={downloadQrPng} className={`${btnPrimaryCls} whitespace-nowrap px-4 text-[13px]`}>
                         <IconDownload size={15} /> Download QR (PNG)
                       </button>
-                      <button type="button" onClick={downloadQrSvg} className={btnOutlineCls}>
+                      <button type="button" onClick={downloadQrSvg} className={`${btnOutlineCls} whitespace-nowrap px-4 text-[13px]`}>
                         <IconDownload size={15} /> Download QR (SVG)
                       </button>
                     </div>

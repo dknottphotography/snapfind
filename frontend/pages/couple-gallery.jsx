@@ -1146,9 +1146,13 @@ export default function CoupleGallery() {
               ) : (
                 <img
                   key={viewer.item.id}
-                  src={viewer.item.url}
+                  src={viewer.item.url || viewer.item.display_url}
                   alt={viewer.item.filename}
-                  className="max-h-full max-w-full rounded-[12px] object-contain"
+                  onError={(e) => {
+                    const fb = viewer.item.display_url;
+                    if (fb && e.currentTarget.src !== fb) e.currentTarget.src = fb;
+                  }}
+                  className="max-h-full max-w-full rounded-[12px] bg-[rgba(250,247,242,0.08)] object-contain"
                 />
               )}
             </div>
@@ -1202,7 +1206,7 @@ export default function CoupleGallery() {
         {toast && (
           <div
             role="status"
-            className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 whitespace-nowrap rounded-full bg-ink px-5 py-3 text-sm font-semibold text-ivory shadow-float"
+            className="fixed bottom-6 left-1/2 z-[60] w-max max-w-[92vw] -translate-x-1/2 rounded-full bg-ink px-5 py-3 text-center text-sm font-semibold text-ivory shadow-float"
           >
             {toast}
           </div>
