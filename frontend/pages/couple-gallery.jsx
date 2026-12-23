@@ -8,6 +8,7 @@ import {
 } from "../components/galleryThemes";
 import SearchBar, { matchesQuery } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
+import CoverImage from "../components/CoverImage";
 import { IconShare } from "../components/icons";
 import {
   getGalleryPublic,
@@ -537,7 +538,7 @@ export default function CoupleGallery() {
               <img
                 src={ENTRY_PHOTO}
                 alt="Couple in traditional wedding attire"
-                className="absolute inset-0 h-full w-full object-cover object-[center_10%] lg:object-[center_28%]"
+                className="absolute inset-0 h-full w-full object-cover object-[center_8%] lg:object-[center_18%]"
               />
               <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.38)]" />
               <div className="relative px-6 pb-10 sm:px-10 lg:pb-14">
@@ -646,7 +647,7 @@ export default function CoupleGallery() {
               <img
                 src={cover}
                 alt={eventInfo.name}
-                className="absolute inset-0 h-full w-full object-cover object-[center_28%]"
+                className="absolute inset-0 h-full w-full object-cover object-[center_18%]"
               />
             ) : (
               <div className="absolute inset-0 bg-wine" aria-hidden="true" />
@@ -692,13 +693,13 @@ export default function CoupleGallery() {
                 <img
                   src={cover}
                   alt={eventInfo.name}
-                  className="absolute inset-0 h-full w-full object-cover object-[center_15%] lg:object-[center_28%]"
+                  className="absolute inset-0 h-full w-full object-cover object-[center_12%] lg:object-[center_18%]"
                 />
               ) : (
                 <img
                   src={ENTRY_PHOTO}
                   alt="Couple in traditional wedding attire"
-                  className="absolute inset-0 h-full w-full object-cover object-[center_15%] lg:object-[center_28%]"
+                  className="absolute inset-0 h-full w-full object-cover object-[center_12%] lg:object-[center_18%]"
                 />
               )}
               <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.35)]" />
@@ -837,11 +838,10 @@ export default function CoupleGallery() {
               text={`${eventInfo.name} — private gallery by Dknott Photography: ${galleryShareUrl(slug)}`} />
             {/* hero cover — kept in frame, no black block */}
             {cover && (
-              <img
-                src={cover}
-                alt={eventInfo.name}
-                className="h-[44vh] w-full rounded-[24px] object-cover object-[center_26%] sm:h-[56vh]"
-              />
+              <span className="relative block h-[44vh] w-full overflow-hidden rounded-[24px] sm:h-[56vh]"
+                style={{ backgroundColor: theme.card }}>
+                <CoverImage src={cover} alt={eventInfo.name} />
+              </span>
             )}
             <p
               className="mt-8 text-center text-[11px] font-bold uppercase tracking-[0.22em]"

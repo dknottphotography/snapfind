@@ -430,7 +430,7 @@ export default function EventPage() {
                       <img
                         src={resolveUrl(event.cover_url)}
                         alt={`Cover photo for ${event.name}`}
-                        className="aspect-[4/3] w-full object-cover"
+                        className="aspect-[4/3] w-full object-cover object-[center_18%]"
                       />
                       <span className="absolute left-4 top-4 rounded-full bg-ivory px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-wine">
                         You&apos;re invited

@@ -9,6 +9,7 @@ import SearchBar, { matchesQuery } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
+import CoverImage from "../components/CoverImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
 import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX } from "../components/icons";
 import {
@@ -1238,13 +1239,7 @@ export default function AdminPage() {
                       )}
                       <span className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:h-16 sm:w-24 sm:rounded-[16px]">
                         <span style={serif} className="text-lg text-ivory">{galleryInitials(g.name)}</span>
-                        <img
-                          src={g.cover_url || galleryCoverUrl(g.slug)}
-                          alt=""
-                          loading="lazy"
-                          onError={(e) => { e.currentTarget.style.display = "none"; }}
-                          className="absolute inset-0 h-full w-full object-cover"
-                        />
+                        <CoverImage src={g.cover_url || galleryCoverUrl(g.slug)} />
                       </span>
 
                       <span className="min-w-0 flex-1">
@@ -1545,15 +1540,14 @@ export default function AdminPage() {
                                 preload="metadata"
                                 muted
                                 playsInline
-                                className="h-16 w-16 shrink-0 rounded-[14px] object-cover ring-1 ring-hairline"
+                                className="h-16 w-24 shrink-0 rounded-[14px] object-cover object-[center_18%] ring-1 ring-hairline"
                               />
                             ) : dpMedia.media_type !== "video" &&
                               (dpMedia.display_url || dpMedia.url) ? (
-                              <img
-                                src={dpMedia.display_url || dpMedia.url}
-                                alt="Display picture for the WhatsApp preview"
-                                className="h-16 w-16 shrink-0 rounded-[14px] object-cover ring-1 ring-hairline"
-                              />
+                              <span className="relative block h-16 w-24 shrink-0 overflow-hidden rounded-[14px] ring-1 ring-hairline">
+                                <CoverImage src={dpMedia.display_url || dpMedia.url}
+                                  alt="Display picture for the WhatsApp preview" />
+                              </span>
                             ) : (
                               <div
                                 className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[14px] text-center text-[11px] ring-1 ring-hairline"
@@ -1637,9 +1631,7 @@ export default function AdminPage() {
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
                       <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ws-soft)] font-serif text-lg">
                         {galleryInitials(selectedGallery.name)}
-                        <img src={selectedGallery.cover_url || galleryCoverUrl(selectedGallery.slug)} alt="" loading="lazy"
-                          onError={(e)=>{e.currentTarget.style.display="none";}}
-                          className="absolute inset-0 h-full w-full object-cover" />
+                        <CoverImage fit="cover-top" src={selectedGallery.cover_url || galleryCoverUrl(selectedGallery.slug)} />
                       </span>
                       <div className="min-w-[170px] flex-1">
                         <h2 style={serif} className="truncate text-[24px] font-normal leading-tight sm:text-[28px]">{selectedGallery.name}</h2>
@@ -1692,7 +1684,7 @@ export default function AdminPage() {
                                 onClick={() => { setGalleryFolderFilter(f); if (f !== "All") setGalleryFolder(f); }}
                                 className={`block w-[132px] overflow-hidden rounded-[16px] text-left transition sm:w-[150px] ${active ? "ring-[3px] ring-[#7ED3A6]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
                                 <span className="relative block h-[74px] [background:var(--ws-btn)]">
-                                  {cover && <img src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} alt="" loading="lazy" onError={(e) => { if (cover.clean_url && e.currentTarget.src !== cover.clean_url) e.currentTarget.src = cover.clean_url; else e.currentTarget.style.display = "none"; }} className="absolute inset-0 h-full w-full object-cover" />}
+                                  {cover && <CoverImage src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} fallbackSrc={cover.clean_url || null} />}
                                   <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(23,18,20,0.72))] px-2.5 pb-1.5 pt-5">
                                     <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-white">{f === "All" ? "All photos" : f}</span>
                                     <span className="block text-[11px] text-[rgba(255,255,255,0.85)]">{items.length} photo{items.length === 1 ? "" : "s"}</span>

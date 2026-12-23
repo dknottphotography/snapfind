@@ -647,7 +647,7 @@ export default function AdminEvents({ demoMode = false }) {
                     src={resolveUrl(ev.cover_url)}
                     alt=""
                     onError={(e) => { e.currentTarget.style.display = "none"; }}
-                    className="aspect-[4/3] w-14 shrink-0 rounded-[10px] bg-blush object-cover"
+                    className="aspect-[4/3] w-14 shrink-0 rounded-[10px] bg-blush object-cover object-[center_18%]"
                     loading="lazy"
                   />
                 ) : (
