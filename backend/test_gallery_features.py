@@ -228,6 +228,21 @@ class GalleryFeaturesTest(unittest.TestCase):
             json={"edit": {}}, headers=self.h)
         self.assertEqual(reset.get_json()["media"]["edit"], {})
 
+    def test_incorrect_pin_attempts_counted(self):
+        self._pins()  # client 4021, guest 2468
+        for pin in ("0000", "1111", "9999"):
+            self.assertEqual(self._unlock(pin).status_code, 401)
+        self.assertEqual(self._unlock("2468").status_code, 200)  # guest ok
+        self.assertEqual(self._unlock("4021").status_code, 200)  # client ok
+        settings = self.client.get(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            headers=self.h).get_json()
+        self.assertEqual(
+            settings["gallery"]["insights"]["incorrect_pin_attempts"], 3)
+        # Never exposed to guests/public.
+        public = self.client.get(f"/api/gallery/{self.g['slug']}").get_json()
+        self.assertNotIn("incorrect_pin_attempts", str(public))
+
     def test_visitor_cta_insights_collaborator(self):
         self._pins()
         self.client.patch(f"/api/admin/galleries/{self.g['id']}/settings",

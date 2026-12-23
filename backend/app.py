@@ -511,6 +511,14 @@ def _bump_gallery_counter(gallery, field):
         pass  # insights must never break guest access
 
 
+def _bump_event_counter(event, field):
+    try:
+        setattr(event, field, int(getattr(event, field, 0) or 0) + 1)
+        store().put_event(event)
+    except Exception:
+        pass  # insights must never break guest access
+
+
 def gallery_payload(gallery, access="owner") -> dict:
     """Admin payload ONLY (list/detail/settings). pin_display fields
     live here and nowhere guest-facing."""
@@ -544,6 +552,8 @@ def gallery_payload(gallery, access="owner") -> dict:
         "insights": {
             "views": int(getattr(gallery, "views", 0) or 0),
             "pin_opens": int(getattr(gallery, "pin_opens", 0) or 0),
+            "incorrect_pin_attempts": int(
+                getattr(gallery, "incorrect_pin_attempts", 0) or 0),
             "downloads": int(getattr(gallery, "downloads", 0) or 0),
             "visitors": len(gallery_visitors(gallery)),
         },
@@ -747,6 +757,7 @@ def gallery_unlock(slug):
         role = "guest"
     else:
         _record_failure(key)
+        _bump_gallery_counter(gallery, "incorrect_pin_attempts")
         return jsonify({"error": "Wrong passcode — ask your photographer for the gallery passcode."}), 401
     _clear_failures(key)
     _bump_gallery_counter(gallery, "pin_opens")
@@ -1812,6 +1823,8 @@ def _event_stats(event, media=None) -> dict:
                               if m.index_status == "failed"]),
         "faces": sum(m.face_count or 0 for m in media),
         "searches": event.search_count or 0,
+        "incorrect_pin_attempts": int(
+            getattr(event, "incorrect_pin_attempts", 0) or 0),
         "search_cap": event.search_cap,
         "searches_remaining": max(
             0, (event.search_cap or 0) - (event.search_count or 0)),
@@ -1833,6 +1846,8 @@ def event_payload(event, media=None) -> dict:
         "pin_required": event.pin_required,
         "search_cap": event.search_cap,
         "search_count": event.search_count or 0,
+        "incorrect_pin_attempts": int(
+            getattr(event, "incorrect_pin_attempts", 0) or 0),
         "retention_days": event.retention_days,
         "expires_at": event.expires_at,
         "status": event.status,
@@ -2306,6 +2321,7 @@ def event_unlock(slug):
     pin = str(data.get("pin") or data.get("passcode") or "").strip()
     if not event.check_pin(pin):
         _record_failure(key)
+        _bump_event_counter(event, "incorrect_pin_attempts")
         return jsonify({"error": "Wrong PIN — ask your photographer "
                                  "for the event PIN."}), 401
     _clear_failures(key)
@@ -2356,6 +2372,7 @@ def event_search(slug):
         if not _guest_pin_ok(event, supplied_pin):
             if supplied_pin:
                 _record_failure(pin_key)
+                _bump_event_counter(event, "incorrect_pin_attempts")
             return jsonify({"error": "This event needs its PIN.",
                             "pin_required": True}), 401
         if supplied_pin:
