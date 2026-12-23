@@ -361,15 +361,18 @@ def _gallery_url(gallery) -> str:
 
 
 def _gallery_share_url(gallery) -> str:
-    """WhatsApp/copy share link: backend OG page (per-gallery preview
-    image) that redirects humans to the gallery. The static
-    couple-gallery page cannot carry per-gallery og:image, and a
-    presigned cover URL expires (1h) so WhatsApp drops the image."""
-    return f"{_public_base()}/api/gallery/{gallery.slug}/share"
+    """WhatsApp/copy share link on the pretty frontend domain:
+    /g/<slug> is rewritten by Vercel (frontend/vercel.json) to the
+    backend OG page /api/gallery/<slug>/share — crawlers get the
+    per-gallery preview image, humans are redirected to the gallery.
+    Never expose the raw execute-api host in a shared link."""
+    return f"{_frontend_base()}/g/{gallery.slug}"
 
 
 def _event_share_url(event) -> str:
-    return f"{_public_base()}/api/events/{event.slug}/share"
+    """Pretty /e/<slug> share link; Vercel rewrites it to the backend
+    OG page /api/events/<slug>/share (see _gallery_share_url)."""
+    return f"{_frontend_base()}/e/{event.slug}"
 
 
 _CRAWLER_RE = re.compile(
@@ -878,7 +881,7 @@ def gallery_og():
     # Stable share.jpg (never expiring presigned URL / SVG).
     cover_url = f"{_public_base()}/api/gallery/{gallery.slug}/share.jpg"
     name = _html.escape(gallery.name or "Private Gallery", quote=True)
-    url = _html.escape(_gallery_url(gallery), quote=True)
+    url = _html.escape(_gallery_share_url(gallery), quote=True)
     image = _html.escape(cover_url, quote=True)
     desc = ("Your private photo gallery from Dknott Photography. "
             "Open it with the PIN from your photographer.")

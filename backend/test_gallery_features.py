@@ -324,8 +324,11 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.s3.objects[self.media[0].s3_preview_key] = (
             buf.getvalue(), "image/jpeg")
         slug = self.g["slug"]
-        self.assertTrue(self.g["share_url"].endswith(
-            f"/api/gallery/{slug}/share"))
+        # Pretty frontend-domain share link, never the execute-api host.
+        self.assertTrue(self.g["share_url"].endswith(f"/g/{slug}"),
+                        self.g["share_url"])
+        self.assertNotIn("execute-api", self.g["share_url"])
+        self.assertNotIn("/api/", self.g["share_url"])
         # WhatsApp crawler gets OG tags pointing at stable share.jpg.
         r = self.client.get(f"/api/gallery/{slug}/share", headers={
             "User-Agent": "WhatsApp/2.23.20.0"})
@@ -333,6 +336,8 @@ class GalleryFeaturesTest(unittest.TestCase):
         html = r.get_data(as_text=True)
         self.assertIn("og:title", html)
         self.assertIn(f"/api/gallery/{slug}/share.jpg", html)
+        self.assertIn(f'property="og:url" content="https://'
+                      f'dknott.dknottphotography.in/g/{slug}"', html)
         self.assertNotIn("originals/", html)
         # Human browser is redirected to the gallery page.
         r = self.client.get(f"/api/gallery/{slug}/share", headers={
