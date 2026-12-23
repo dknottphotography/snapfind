@@ -42,15 +42,15 @@ export default function UploadDropzone({
         }}
         className={`flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-[16px] border border-dashed text-center transition ${compact ? "flex-row px-4 py-3.5" : "flex-col px-5 py-8 sm:px-6 sm:py-10"} ${
           dragOver
-            ? "border-wine bg-blush"
-            : "border-[#D8CEC0] bg-ivory hover:border-wine"
+            ? "border-[var(--ws-accent,#521324)] bg-[var(--ws-soft,#F7E8E4)]"
+            : "border-[var(--ws-line,#D8CEC0)] bg-[var(--ws-soft2,#FAF7F2)] hover:border-[var(--ws-accent,#521324)]"
         }`}
       >
-        <span className="text-wine">
+        <span className="text-[var(--ws-accent,#521324)]">
           <IconUpload size={32} />
         </span>
-        <p className="text-[15px] font-semibold leading-snug text-ink">{label}</p>
-        <p className="text-[13px] leading-relaxed text-warmgrey">{hint}</p>
+        <p className="text-[15px] font-semibold leading-snug">{label}</p>
+        <p className="text-[13px] leading-relaxed opacity-70">{hint}</p>
       </div>
 
       <input

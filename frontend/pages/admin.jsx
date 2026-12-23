@@ -9,6 +9,7 @@ import SearchBar, { matchesQuery } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
+import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
 import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch } from "../components/icons";
 import {
   getToken,
@@ -240,7 +241,7 @@ export default function AdminPage() {
       }));
       setGalleries([
         { id: "demo-gallery-3", name: "Ashruth & Ramya", slug: "ashruth-ramya", media_count: 1, has_passcode: true, pin_display: "1234", gallery_date: "2026-12-22", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ashruth-ramya", cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939889/DKN_6119.jpg" },
-        { id: "demo-gallery", name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, has_passcode: true, pin_display: "4021", guest_pin_display: "2468", gallery_date: "2026-12-20", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", cover_media_id: "demo-media-1", folders: ["Pre-Wedding","Haldi","Wedding","Reception"], cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939947/DSC_5088.jpg" },
+        { id: "demo-gallery", theme: (typeof router.query.theme === "string" ? router.query.theme : "wine-rose"), name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, has_passcode: true, pin_display: "4021", guest_pin_display: "2468", gallery_date: "2026-12-20", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", cover_media_id: "demo-media-1", folders: ["Pre-Wedding","Haldi","Wedding","Reception"], cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939947/DSC_5088.jpg" },
         { id: "demo-gallery-2", name: "Kavya & Goutham", slug: "kavya-goutham", media_count: 42, has_passcode: true, pin_display: "1357", gallery_date: "2026-12-14", is_online: false, is_live: false, gallery_url: "/couple-gallery?gallery=kavya-goutham", cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939963/DKN_2843.jpg" },
       ]);
       setSelectedGalleryId("demo-gallery");
@@ -282,6 +283,17 @@ export default function AdminPage() {
 
   const selectedGallery =
     galleries.find((g) => g.id === selectedGalleryId) || null;
+  const wsTheme = resolveGalleryTheme(selectedGallery?.theme) || GALLERY_THEMES.find((t)=>t.id==="wine");
+  const wsVars = {
+    backgroundColor: wsTheme.ground, backgroundImage: wsTheme.gradient, color: wsTheme.text,
+    transition: "background-color .45s ease, color .45s ease",
+    "--ws-text": wsTheme.text, "--ws-muted": wsTheme.muted, "--ws-line": wsTheme.line,
+    "--ws-card": wsTheme.card, "--ws-accent": wsTheme.accent,
+    "--ws-on-accent": wsTheme.onAccent || wsTheme.ground,
+    "--ws-btn": wsTheme.buttonGradient || wsTheme.accent,
+    "--ws-soft": wsTheme.dark ? "rgba(255,255,255,0.14)" : "rgba(23,18,20,0.07)",
+    "--ws-soft2": wsTheme.dark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.55)",
+  };
 
   // Gallery folders: chosen at upload time, used to organise the grid.
   const GALLERY_FOLDERS = [
@@ -1601,9 +1613,9 @@ export default function AdminPage() {
                   />
 
                   {/* photos & videos — ve.ai-inspired album workspace, wine/ivory */}
-                  <div id="gallery-photos" className="mt-10 scroll-mt-24 overflow-hidden rounded-[28px] bg-wine p-4 text-ivory shadow-float sm:p-6">
+                  <div id="gallery-photos" data-theme={wsTheme.id} style={wsVars} className="mt-10 scroll-mt-24 overflow-hidden rounded-[28px] p-4 shadow-float sm:p-6">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
-                      <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[rgba(250,247,242,0.16)] font-serif text-lg">
+                      <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ws-soft)] font-serif text-lg">
                         {galleryInitials(selectedGallery.name)}
                         <img src={selectedGallery.cover_url || galleryCoverUrl(selectedGallery.slug)} alt="" loading="lazy"
                           onError={(e)=>{e.currentTarget.style.display="none";}}
@@ -1611,21 +1623,21 @@ export default function AdminPage() {
                       </span>
                       <div className="min-w-[170px] flex-1">
                         <h2 style={serif} className="truncate text-[24px] font-normal leading-tight sm:text-[28px]">{selectedGallery.name}</h2>
-                        <p className="text-[12.5px] text-[rgba(250,247,242,0.72)]">
+                        <p className="text-[12.5px] text-[var(--ws-muted)]">
                           {galleryMedia.length} item{galleryMedia.length === 1 ? "" : "s"}{formatGalleryDate(selectedGallery.gallery_date) ? ` · ${formatGalleryDate(selectedGallery.gallery_date)}` : ""} · Photos &amp; videos
                         </p>
                       </div>
                       <button type="button" onClick={() => { setRenameInput(selectedGallery.name); setRenameEditing(true); document.getElementById("gallery-share")?.scrollIntoView({behavior:"smooth"}); }}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-ivory transition hover:bg-[rgba(250,247,242,0.14)]">
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
                         <IconSliders size={16}/> Edit</button>
                       <button type="button" onClick={() => setShareOpen(true)}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-ivory transition hover:bg-[rgba(250,247,242,0.14)]">
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
                         <IconShare size={16}/> Share</button>
-                      <span className="inline-flex items-center gap-2 rounded-full border border-[rgba(250,247,242,0.3)] py-1.5 pl-3.5 pr-1.5 text-[13px] font-bold">
+                      <span className="inline-flex items-center gap-2 rounded-full border border-[var(--ws-line)] py-1.5 pl-3.5 pr-1.5 text-[13px] font-bold">
                         Gallery {selectedGallery.is_online === false ? "Offline" : "Online"}
                         <button type="button" role="switch" aria-checked={selectedGallery.is_online !== false}
                           aria-label="Gallery online" disabled={onlineBusy} onClick={toggleGalleryOnline}
-                          className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-50 ${selectedGallery.is_online === false ? "bg-[rgba(250,247,242,0.35)]" : "bg-[#1F9D63]"}`}>
+                          className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-50 ${selectedGallery.is_online === false ? "bg-[var(--ws-soft)]" : "bg-[#1F9D63]"}`}>
                           <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${selectedGallery.is_online === false ? "left-1" : "left-[24px]"}`} />
                         </button>
                       </span>
@@ -1638,13 +1650,13 @@ export default function AdminPage() {
                         totalCount={folderFilteredMedia.length} />
                     )}
                     {mediaSearch.trim() && searchedFolders.length > 0 && (
-                      <p className="mt-2 text-[13px] text-[rgba(250,247,242,0.8)]">
+                      <p className="mt-2 text-[13px] text-[var(--ws-muted)]">
                         Matching folder{searchedFolders.length === 1 ? "" : "s"}:{" "}
                         {searchedFolders.map((f) => (
                           <button key={f} type="button"
                             onClick={() => { setGalleryFolderFilter(f); setMediaSearch(""); }}
                             className="mr-2 font-semibold underline underline-offset-2"
-                            style={{ color: TEAL }}>{f}</button>
+                            style={{ color: "var(--ws-accent)" }}>{f}</button>
                         ))}
                       </p>
                     )}
@@ -1658,8 +1670,8 @@ export default function AdminPage() {
                             <span key={f} className="relative shrink-0">
                               <button type="button" aria-pressed={active}
                                 onClick={() => { setGalleryFolderFilter(f); if (f !== "All") setGalleryFolder(f); }}
-                                className={`block w-[132px] overflow-hidden rounded-[16px] text-left transition sm:w-[150px] ${active ? "ring-[3px] ring-[#7ED3A6]" : "ring-1 ring-[rgba(250,247,242,0.35)] hover:ring-[rgba(250,247,242,0.7)]"}`}>
-                                <span className="relative block h-[74px] bg-[linear-gradient(135deg,#8A4B5E,#521324)]">
+                                className={`block w-[132px] overflow-hidden rounded-[16px] text-left transition sm:w-[150px] ${active ? "ring-[3px] ring-[#7ED3A6]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
+                                <span className="relative block h-[74px] [background:var(--ws-btn)]">
                                   {cover && <img src={cover.display_url || cover.url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />}
                                   <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(23,18,20,0.72))] px-2.5 pb-1.5 pt-5">
                                     <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-white">{f === "All" ? "All photos" : f}</span>
@@ -1679,7 +1691,7 @@ export default function AdminPage() {
                         })}
                         <button type="button"
                           onClick={() => document.getElementById("new-album-name")?.focus()}
-                          className="flex w-[110px] shrink-0 flex-col items-center justify-center gap-1 rounded-[16px] border border-dashed border-[rgba(250,247,242,0.5)] text-[12.5px] font-bold text-ivory transition hover:bg-[rgba(250,247,242,0.1)]">
+                          className="flex w-[110px] shrink-0 flex-col items-center justify-center gap-1 rounded-[16px] border border-dashed border-[var(--ws-line)] text-[12.5px] font-bold transition hover:bg-[var(--ws-soft)]">
                           <IconPlus size={18}/> Create album
                         </button>
                       </div>
@@ -1689,10 +1701,10 @@ export default function AdminPage() {
                         onChange={(e) => setNewFolderName(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreateFolder(newFolderName); } }}
                         placeholder="New album name" aria-label="New empty folder name"
-                        className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[rgba(250,247,242,0.35)] bg-[rgba(250,247,242,0.1)] px-4 text-sm text-ivory outline-none placeholder:text-[rgba(250,247,242,0.6)] focus:border-ivory sm:max-w-[240px]" />
+                        className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--ws-line)] bg-[var(--ws-soft2)] px-4 text-sm outline-none placeholder:text-[var(--ws-muted)] focus:border-[var(--ws-accent)] sm:max-w-[240px]" />
                       <button type="button" disabled={folderCreating || !newFolderName.trim()}
                         onClick={() => handleCreateFolder(newFolderName)}
-                        className="min-h-[44px] rounded-full bg-ivory px-4 text-sm font-bold text-wine transition disabled:opacity-40">
+                        className="min-h-[44px] rounded-full px-4 text-sm font-bold text-[var(--ws-on-accent)] [background:var(--ws-btn)] transition disabled:opacity-40">
                         {folderCreating ? "Creating…" : "+ Create album"}</button>
                     </div>
 
@@ -1890,8 +1902,8 @@ export default function AdminPage() {
                       </div>
                     )}
                     {galleryMedia.length > 0 && (
-                      <div className={`mt-4 flex flex-wrap items-center gap-x-1 gap-y-2 ${selectMode ? "sticky top-3 z-30 rounded-[20px] bg-[rgba(250,247,242,0.97)] p-3 text-ink shadow-float backdrop-blur" : ""}`}>
-                        {(() => { const tb = selectMode ? "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-ink transition hover:bg-wine-soft" : "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-ivory transition hover:bg-[rgba(250,247,242,0.14)]";
+                      <div className={`mt-4 flex flex-wrap items-center gap-x-1 gap-y-2 ${selectMode ? "sticky top-3 z-30 rounded-[20px] bg-[var(--ws-card)] p-3 backdrop-blur-xl shadow-float backdrop-blur" : ""}`}>
+                        {(() => { const tb = selectMode ? "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]" : "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]";
                           const toggleSelect = () => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); };
                           return (<>
                         <button type="button" className={tb} aria-pressed={selectMode} onClick={toggleSelect}>
@@ -1906,7 +1918,7 @@ export default function AdminPage() {
                         <button type="button" className={tb} onClick={() => document.querySelector("#gallery-detail .eyebrow")?.scrollIntoView({behavior:"smooth"})}>
                           <IconEye size={15}/> Album Settings
                         </button>
-                        <span className={`ml-auto inline-flex items-center gap-2 text-[13px] font-bold ${selectMode ? "text-ink" : "text-ivory"}`}>
+                        <span className={`ml-auto inline-flex items-center gap-2 text-[13px] font-bold `}>
                           Album {selectedGallery.is_online === false ? "Offline" : "Online"}
                           <button type="button" role="switch" aria-checked={selectedGallery.is_online !== false}
                             aria-label="Album online" title="Same switch as Gallery Online — folders share the gallery's online state"
@@ -1917,10 +1929,10 @@ export default function AdminPage() {
                         </span>
                           </>); })()}
                         {selectMode && (<>
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-wine px-3 py-1.5 text-[12.5px] font-bold text-ivory">
+                          <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12.5px] font-bold text-[var(--ws-on-accent)] [background:var(--ws-btn)]">
                             <IconCheck size={13} /> {selectedMedia.length} selected
                           </span>
-                          <span className="hidden w-full text-[12.5px] text-warmgrey lg:inline">Tap photos to select · drag or use ← → to rearrange</span>
+                          <span className="hidden w-full text-[12.5px] text-[var(--ws-muted)] lg:inline">Tap photos to select · drag or use ← → to rearrange</span>
                           <Dropdown value={bulkFolder} ariaLabel="Move to folder"
                             placeholder="Move to… choose folder" className="min-w-[13rem]"
                             options={[...new Set([...GALLERY_FOLDERS.filter((f) => f !== "Custom…"), ...galleryFoldersPresent])]}
@@ -1928,7 +1940,7 @@ export default function AdminPage() {
                           <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length || !bulkFolder}
                             onClick={async () => { setBulkBusy(true); try { await bulkGalleryMedia(selectedGalleryId, "move", selectedMedia, bulkFolder); setSelectedMedia([]); refreshGallery(selectedGalleryId); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
                             Move</button>
-                          {!bulkFolder && <span className="text-[12.5px] text-warmgrey">Choose a folder to enable Move</span>}
+                          {!bulkFolder && <span className="text-[12.5px] text-[var(--ws-muted)]">Choose a folder to enable Move</span>}
                           <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length}
                             style={{ color: "#B32626" }}
                             onClick={() => setConfirmDialog({
@@ -1948,13 +1960,13 @@ export default function AdminPage() {
                       </div>
                     )}
                     {galleryLoading ? (
-                      <p className="py-10 text-center text-sm text-[rgba(250,247,242,0.8)]">Loading…</p>
+                      <p className="py-10 text-center text-sm text-[var(--ws-muted)]">Loading…</p>
                     ) : galleryMedia.length === 0 ? (
-                      <p className="py-10 text-center text-sm text-[rgba(250,247,242,0.8)]">
+                      <p className="py-10 text-center text-sm text-[var(--ws-muted)]">
                         Nothing here yet — drop the couple&apos;s photos and videos below.
                       </p>
                     ) : visibleGalleryMedia.length === 0 ? (
-                      <p className="py-10 text-center text-sm text-[rgba(250,247,242,0.8)]">
+                      <p className="py-10 text-center text-sm text-[var(--ws-muted)]">
                         {mediaSearch.trim()
                           ? `No photo or folder matches “${mediaSearch}”.`
                           : `Folder "${activeFolderFilter}" is empty — upload into it below.`}
@@ -1963,10 +1975,10 @@ export default function AdminPage() {
                       <div className="mt-4 columns-2 gap-2.5 sm:columns-3 sm:gap-3 lg:columns-4 2xl:columns-5 [&>*]:mb-2.5 sm:[&>*]:mb-3">
                         <button type="button"
                           onClick={() => document.querySelector("#gallery-photos [data-upload-drop]")?.click()}
-                          className="flex aspect-[4/5] w-full break-inside-avoid flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-[rgba(250,247,242,0.55)] bg-[rgba(250,247,242,0.08)] p-4 text-center text-ivory transition hover:bg-[rgba(250,247,242,0.16)]">
+                          className="flex aspect-[4/5] w-full break-inside-avoid flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-[var(--ws-line)] bg-[var(--ws-soft2)] p-4 text-center transition hover:bg-[var(--ws-soft)]">
                           <IconPlus size={26}/>
                           <span className="text-sm font-bold">Add Photos</span>
-                          <span className="text-[12px] leading-snug text-[rgba(250,247,242,0.75)]">into {activeFolderFilter === "All" ? "this gallery" : activeFolderFilter}</span>
+                          <span className="text-[12px] leading-snug text-[var(--ws-muted)]">into {activeFolderFilter === "All" ? "this gallery" : activeFolderFilter}</span>
                         </button>
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
@@ -1991,10 +2003,10 @@ export default function AdminPage() {
                                 className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-1 rounded-[10px] px-3 text-center"
                                 style={{ backgroundColor: "#FAF7F2" }}
                               >
-                                <span className="text-sm font-medium" style={{ color: PAPER }}>
+                                <span className="text-sm font-medium" style={{ color: "var(--ws-text)" }}>
                                   Processing…
                                 </span>
-                                <span className="max-w-full truncate text-xs" style={{ color: MUTED }}>
+                                <span className="max-w-full truncate text-xs" style={{ color: "var(--ws-muted)" }}>
                                   {m.filename}
                                 </span>
                               </div>
@@ -2025,7 +2037,7 @@ export default function AdminPage() {
                               <button type="button" aria-label={`Select ${m.filename}`}
                                 onClick={() => setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])}
                                 className="absolute left-3 top-3 z-10 flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-white"
-                                style={{ backgroundColor: selectedMedia.includes(m.id) ? TEAL : "rgba(23,18,20,0.55)" }}>
+                                style={{ backgroundColor: selectedMedia.includes(m.id) ? "var(--ws-accent)" : "rgba(23,18,20,0.55)" }}>
                                 {selectedMedia.includes(m.id) ? "✓" : ""}
                               </button>
                             )}
@@ -2034,7 +2046,7 @@ export default function AdminPage() {
                                 {[["←", -1], ["→", 1]].map(([arrow, dir]) => (
                                   <button key={arrow} type="button" aria-label={`Move ${m.filename} ${dir < 0 ? "earlier" : "later"}`}
                                     className="flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold text-white shadow-float"
-                                    style={{ backgroundColor: TEAL }}
+                                    style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}
                                     onClick={async () => {
                                       const ids = visibleGalleryMedia.map((x) => x.id);
                                       const i = ids.indexOf(m.id); const j = i + dir;
@@ -2073,7 +2085,7 @@ export default function AdminPage() {
                             {m.id === selectedGallery.cover_media_id && (
                               <span
                                 className="absolute bottom-2 left-2 rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
-                                style={{ backgroundColor: TEAL }}
+                                style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}
                               >
                                 DP ✓
                               </span>
@@ -2083,7 +2095,7 @@ export default function AdminPage() {
                               onClick={() => setMenuItem(m)}
                               aria-label={`Settings for ${m.filename}`}
                               title="Photo settings"
-                              className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:bg-wine focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                              className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:opacity-90 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
                               style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
                             >
                               ⋯
@@ -2092,14 +2104,14 @@ export default function AdminPage() {
                         ))}
                       </div>
                     )}
-                    <div className="sticky bottom-3 z-30 mt-6 rounded-[22px] border border-[rgba(250,247,242,0.25)] bg-[rgba(250,247,242,0.97)] p-3 shadow-float backdrop-blur sm:p-4">
-                      <p className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-bold text-wine"><IconUpload size={16}/> Add photos to {activeFolderFilter === "All" ? "this gallery" : activeFolderFilter}</p>
+                    <div className="sticky bottom-3 z-30 mt-6 rounded-[22px] border border-[var(--ws-line)] bg-[var(--ws-card)] backdrop-blur-xl p-3 shadow-float backdrop-blur sm:p-4">
+                      <p className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-bold"><IconUpload size={16}/> Add photos to {activeFolderFilter === "All" ? "this gallery" : activeFolderFilter}</p>
                     <div>
                       <div className="mb-3 flex flex-wrap items-center gap-2 [&>*]:max-w-full">
                         <label
                           htmlFor="gallery-folder-menu-button"
                           className="w-full text-sm font-medium sm:w-auto"
-                          style={{ color: PAPER }}
+                          style={{ color: "var(--ws-text)" }}
                         >
                           Upload into folder
                         </label>
@@ -2118,12 +2130,12 @@ export default function AdminPage() {
                             }
                             placeholder="Folder name, e.g. Bride Entry"
                             className={`${fieldCls} px-3 py-2`}
-                            style={{ color: PAPER }}
+                            style={{ color: "var(--ws-text)" }}
                           />
                           <button type="button" disabled={folderCreating || !galleryFolderCustom.trim()}
                             onClick={() => handleCreateFolder(galleryFolderCustom)}
                             className={`${btnTealCls} px-4 py-2`}
-                            style={{ backgroundColor: TEAL, color: "#fff" }}>
+                            style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}>
                             {folderCreating ? "Creating…" : "Create folder"}
                           </button>
                           </>
@@ -2141,28 +2153,28 @@ export default function AdminPage() {
                         const frac = p.totalBytes > 0 ? p.loadedBytes / p.totalBytes : p.total > 0 ? p.done / p.total : 0;
                         const pct = Math.min(100, Math.round(frac * 100));
                         return (
-                          <div className="mt-4 rounded-[16px] border border-hairline bg-white p-4">
+                          <div className="mt-4 rounded-[16px] border border-[var(--ws-line)] bg-[var(--ws-card)] p-4">
                             <div className="flex items-baseline justify-between gap-2">
-                              <p className="text-sm font-semibold" style={{ color: PAPER }}>
+                              <p className="text-sm font-semibold" style={{ color: "var(--ws-text)" }}>
                                 {p.done} of {p.total} files uploaded
                               </p>
-                              <p className="text-sm font-bold" style={{ color: TEAL_BRIGHT }}>{pct}%</p>
+                              <p className="text-sm font-bold" style={{ color: "var(--ws-accent)" }}>{pct}%</p>
                             </div>
-                            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-hairline">
+                            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--ws-soft)]">
                               <div
                                 className="h-full rounded-full transition-[width] duration-300 ease-out"
                                 style={{
                                   width: `${pct}%`,
                                   backgroundImage:
                                     "linear-gradient(45deg, rgba(255,255,255,.25) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.25) 50%, rgba(255,255,255,.25) 75%, transparent 75%)",
-                                  backgroundColor: "#521324",
+                                  background: "var(--ws-btn)",
                                   backgroundSize: "40px 40px",
                                   animation: "moments-stripes 0.8s linear infinite",
                                 }}
                               />
                             </div>
                             {p.fileName && (
-                              <p className="mt-2 truncate text-center text-xs" style={{ color: MUTED }}>
+                              <p className="mt-2 truncate text-center text-xs" style={{ color: "var(--ws-muted)" }}>
                                 Uploading: {p.fileName}
                               </p>
                             )}
