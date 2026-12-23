@@ -7,6 +7,7 @@ export default function UploadDropzone({
   accept = "image/*",
   label = "Drop images here or click to browse",
   hint = "PNG, JPG, JPEG, WEBP",
+  compact = false,
 }) {
   const inputRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
@@ -27,6 +28,7 @@ export default function UploadDropzone({
   return (
     <div>
       <div
+        data-upload-drop=""
         onClick={() => inputRef.current?.click()}
         onDragOver={(e) => {
           e.preventDefault();
@@ -38,7 +40,7 @@ export default function UploadDropzone({
           setDragOver(false);
           pick(e.dataTransfer.files);
         }}
-        className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-2 rounded-[20px] border border-dashed px-5 py-8 sm:px-6 sm:py-10 text-center transition ${
+        className={`flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-[16px] border border-dashed text-center transition ${compact ? "flex-row px-4 py-3.5" : "flex-col px-5 py-8 sm:px-6 sm:py-10"} ${
           dragOver
             ? "border-wine bg-blush"
             : "border-[#D8CEC0] bg-ivory hover:border-wine"
