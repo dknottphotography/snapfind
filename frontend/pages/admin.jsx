@@ -1949,21 +1949,31 @@ export default function AdminPage() {
                           </button>
                         </span>
                           </>); })()}
-                        {selectMode && (<>
+                        {selectMode && (
+                        <div className="flex w-full flex-col gap-2.5 pt-1">
+                          <div className="flex flex-wrap items-center gap-2">
                           <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12.5px] font-bold text-[var(--ws-on-accent)] [background:var(--ws-btn)]">
                             <IconCheck size={13} /> {selectedMedia.length} selected
                           </span>
-                          <span className="hidden w-full text-[12.5px] text-[var(--ws-muted)] lg:inline">Tap photos to select · drag or use ← → to rearrange</span>
+                          <span className="hidden text-[12.5px] text-[var(--ws-muted)] lg:inline">Tap photos to select · drag or use ← → to rearrange</span>
+                          </div>
                           <Dropdown value={bulkFolder} ariaLabel="Move to folder"
-                            placeholder="Move to… choose folder" className="min-w-[13rem]"
+                            placeholder="Move to… choose folder" className="w-full sm:max-w-[20rem]"
                             options={[...new Set([...GALLERY_FOLDERS.filter((f) => f !== "Custom…"), ...galleryFoldersPresent])]}
                             onChange={(v) => setBulkFolder(v)} />
-                          <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length || !bulkFolder}
+                          <div className="flex w-full gap-2.5">
+                          <button type="button" aria-describedby="bulk-action-hint"
+                            className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-full border px-5 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed"
+                            style={(bulkBusy || !selectedMedia.length || !bulkFolder)
+                              ? { background: "var(--ws-soft2)", color: "var(--ws-muted)", borderColor: "var(--ws-line)" }
+                              : { background: "var(--ws-btn)", color: "var(--ws-on-accent)", borderColor: "transparent" }}
+                            disabled={bulkBusy || !selectedMedia.length || !bulkFolder}
                             onClick={async () => { setBulkBusy(true); try { await bulkGalleryMedia(selectedGalleryId, "move", selectedMedia, bulkFolder); setSelectedMedia([]); refreshGallery(selectedGalleryId); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
                             Move</button>
-                          {!bulkFolder && <span className="text-[12.5px] text-[var(--ws-muted)]">Choose a folder to enable Move</span>}
-                          <button type="button" className={btnOutlineCls} disabled={bulkBusy || !selectedMedia.length}
-                            style={{ color: "#B32626" }}
+                          <button type="button" aria-describedby="bulk-action-hint"
+                            className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-full border px-5 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed"
+                            disabled={bulkBusy || !selectedMedia.length}
+                            style={{ background: "var(--ws-soft2)", color: wsTheme.dark ? "#FF9A94" : "#B32626", borderColor: wsTheme.dark ? "rgba(255,154,148,0.45)" : "rgba(179,38,38,0.35)" }}
                             onClick={() => setConfirmDialog({
                               title: `Delete ${selectedMedia.length} file${selectedMedia.length === 1 ? "" : "s"}?`,
                               body: "The selected photos/videos will be permanently removed from this gallery.",
@@ -1977,7 +1987,11 @@ export default function AdminPage() {
                               },
                             })}>
                             Delete selected</button>
-                        </>)}
+                          </div>
+                          <p id="bulk-action-hint" className="text-[12.5px] leading-snug text-[var(--ws-muted)]">
+                            {!selectedMedia.length ? "Tap photos to select them, then choose a folder to Move or Delete selected." : !bulkFolder ? "Choose a folder above to enable Move." : `Ready — Move ${selectedMedia.length} selected to ${bulkFolder}, or Delete selected.`}
+                          </p>
+                        </div>)}
                       </div>
                     )}
                     {galleryLoading ? (
