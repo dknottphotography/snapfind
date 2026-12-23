@@ -2040,7 +2040,7 @@ export default function AdminPage() {
                                 preload="metadata"
                                 muted
                                 playsInline
-                                className="h-auto w-full cursor-pointer rounded-[10px] object-cover"
+                                className="aspect-[4/3] h-auto min-h-[120px] w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover"
                               />
                             ) : (
                               <img
@@ -2050,7 +2050,7 @@ export default function AdminPage() {
                                 src={brokenPreviewIds.has(m.id) && m.clean_url ? m.clean_url : (m.display_url || m.url)}
                                 alt={m.filename}
                                 onError={() => setBrokenPreviewIds((s) => new Set(s).add(m.id))}
-                                className="h-auto w-full cursor-pointer rounded-[10px] object-cover"
+                                className={`w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[120px]" : "h-auto min-h-[120px]"}`}
                                 loading="lazy"
                               />
                             )}
@@ -2088,8 +2088,8 @@ export default function AdminPage() {
                               </span>
                             )}
                             {m.media_type !== "video" && (brokenPreviewIds.has(m.id) || m.preview_fallback === "original") && (
-                              <span className="absolute bottom-2 left-2 z-20 flex items-center gap-1.5">
-                                <span className="rounded-full bg-[#B32626] px-2 py-0.5 text-[11px] font-bold text-white" title={m.processing_error || "Watermarked preview missing — showing original"}>
+                              <span className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-1.5">
+                                <span className="max-w-full truncate rounded-full bg-[#B32626] px-2 py-0.5 text-[10px] font-bold text-white" title={m.processing_error || "Watermarked preview missing — showing original"}>
                                   {m.status === "failed" ? "Failed · original" : "Preview missing · original"}
                                 </span>
                                 <button type="button" disabled={reprocessingId === m.id} onClick={() => handleReprocess(m)}
