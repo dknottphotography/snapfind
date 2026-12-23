@@ -1,4 +1,5 @@
 import Link from "next/link";
+import InstallApp from "./InstallApp";
 
 // Clean studio header for logged-in admin pages (/admin,
 // /events-admin). No public navbar links, no product toggle —
@@ -16,13 +17,16 @@ export default function StudioHeader({ studioName, homeHref, onLogout }) {
             </span>
           </span>
         </Link>
-        <button
-          type="button"
-          onClick={onLogout}
-          className="ml-auto inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-hairline bg-white px-4 py-2 text-sm font-semibold text-ink transition hover:border-[#CFC2B2]"
-        >
-          Logout
-        </button>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <InstallApp variant="header" />
+          <button
+            type="button"
+            onClick={onLogout}
+            className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-hairline bg-white px-4 py-2 text-sm font-semibold text-ink transition hover:border-[#CFC2B2]"
+          >
+            Logout
+          </button>
+        </div>
       </div>
     </header>
   );

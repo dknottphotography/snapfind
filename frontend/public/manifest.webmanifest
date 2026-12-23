@@ -1,0 +1,66 @@
+{
+    "background_color": "#FAF7F2",
+    "categories": [
+        "photo",
+        "productivity"
+    ],
+    "description": "Dknott photographer studio by Dknott Photography \u2014 private couple galleries and events.",
+    "dir": "ltr",
+    "display": "standalone",
+    "icons": [
+        {
+            "purpose": "any",
+            "sizes": "192x192",
+            "src": "/icons/icon-192.png",
+            "type": "image/png"
+        },
+        {
+            "purpose": "any",
+            "sizes": "512x512",
+            "src": "/icons/icon-512.png",
+            "type": "image/png"
+        },
+        {
+            "purpose": "maskable",
+            "sizes": "512x512",
+            "src": "/icons/icon-maskable-512.png",
+            "type": "image/png"
+        }
+    ],
+    "id": "/admin",
+    "lang": "en",
+    "name": "Dknott",
+    "orientation": "any",
+    "scope": "/",
+    "short_name": "Dknott",
+    "shortcuts": [
+        {
+            "description": "Couple galleries studio",
+            "icons": [
+                {
+                    "sizes": "192x192",
+                    "src": "/icons/icon-192.png",
+                    "type": "image/png"
+                }
+            ],
+            "name": "Dknott Studio",
+            "short_name": "Studio",
+            "url": "/admin"
+        },
+        {
+            "description": "Events studio",
+            "icons": [
+                {
+                    "sizes": "192x192",
+                    "src": "/icons/icon-192.png",
+                    "type": "image/png"
+                }
+            ],
+            "name": "Dknott Events Studio",
+            "short_name": "Events",
+            "url": "/events-admin"
+        }
+    ],
+    "start_url": "/admin",
+    "theme_color": "#FAF7F2"
+}

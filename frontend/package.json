@@ -12,7 +12,7 @@
   "name": "moments-frontend",
   "private": true,
   "scripts": {
-    "build": "next build",
+    "build": "node scripts/generate-pwa-icons.js && next build",
     "dev": "next dev",
     "start": "next start",
     "audit": "npm audit --omit=dev"

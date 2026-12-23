@@ -10,6 +10,7 @@ import {
   getUser,
 } from "../lib/api";
 import ProductToggle from "./ProductToggle";
+import InstallApp from "./InstallApp";
 
 // Shared photographer login / signup design, one product at a time.
 // Moments (/login, /signup) and Dknott Events (/events-login,
@@ -181,6 +182,8 @@ function AuthShell({ product, cfg, mode, children }) {
           </div>
 
           {children}
+
+          <InstallApp variant="card" />
 
           <p className="mx-auto w-full max-w-[400px] pb-2 text-center text-[12px] leading-relaxed text-warmgrey">
             {cfg.footer} ·{" "}

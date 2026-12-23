@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#FAF7F2" />
+    <title>Dknott</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #faf7f2;
+        color: #171214;
+        font-family: Manrope, system-ui, -apple-system, "Segoe UI", sans-serif;
+        padding: 24px;
+      }
+      .card {
+        max-width: 420px;
+        width: 100%;
+        text-align: center;
+        background: #ffffff;
+        border: 1px solid #e7dfd6;
+        border-radius: 24px;
+        padding: 40px 32px;
+        box-shadow: 0 10px 36px -16px rgba(23, 18, 20, 0.18);
+      }
+      .logo {
+        width: 72px;
+        height: 72px;
+        border-radius: 9999px;
+        border: 1px solid #e7dfd6;
+        object-fit: cover;
+      }
+      .eyebrow {
+        margin: 20px 0 0;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #521324;
+      }
+      h1 {
+        margin: 10px 0 0;
+        font-family: "Instrument Serif", Georgia, "Times New Roman", serif;
+        font-weight: 400;
+        font-size: 38px;
+        line-height: 1.1;
+      }
+      h1 em { color: #521324; }
+      p {
+        margin: 12px 0 0;
+        font-size: 15px;
+        line-height: 1.6;
+        color: #6f6a64;
+      }
+      button {
+        margin-top: 26px;
+        min-height: 48px;
+        padding: 0.8rem 1.9rem;
+        border: 0;
+        border-radius: 9999px;
+        background: #521324;
+        color: #faf7f2;
+        font: inherit;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover { background: #3e0e1c; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img class="logo" src="/dknott-logo-round.svg" alt="" />
+      <p class="eyebrow">Dknott</p>
+      <h1>You&rsquo;re <em>offline</em></h1>
+      <p>
+        Dknott needs internet to load your studio and galleries.
+        Reconnect, then try again — nothing is lost.
+      </p>
+      <button type="button" onclick="window.location.reload()">
+        Try again
+      </button>
+    </main>
+    <script>
+      window.addEventListener("online", function () {
+        window.location.reload();
+      });
+    </script>
+  </body>
+</html>
