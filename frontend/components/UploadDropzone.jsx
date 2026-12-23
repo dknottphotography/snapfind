@@ -1,6 +1,10 @@
 import { useRef, useState } from "react";
-import { IconUpload } from "./icons";
+import { IconUpload, IconCheck } from "./icons";
 
+// "Photo tray" dropzone: film-frame corner brackets, a wine medallion
+// that lifts while dragging, and a release-to-add state. Themed via the
+// workspace CSS variables (--ws-*) with wine/ivory fallbacks, so it
+// recolours with the gallery style and still looks right in Events.
 export default function UploadDropzone({
   onFiles,
   multiple = true,
@@ -8,8 +12,11 @@ export default function UploadDropzone({
   label = "Drop images here or click to browse",
   hint = "PNG, JPG, JPEG, WEBP",
   compact = false,
+  folderName = "",
+  uploading = false,
 }) {
   const inputRef = useRef(null);
+  const dragDepth = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const [files, setFiles] = useState([]);
 
@@ -25,32 +32,99 @@ export default function UploadDropzone({
     if (inputRef.current) inputRef.current.value = "";
   };
 
+  const corner = "pointer-events-none absolute h-5 w-5 transition-all duration-300";
+  const cornerStyle = { borderColor: "var(--ws-accent,#521324)" };
+
   return (
     <div>
       <div
         data-upload-drop=""
+        role="button"
+        tabIndex={0}
+        aria-label={label}
         onClick={() => inputRef.current?.click()}
-        onDragOver={(e) => {
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            inputRef.current?.click();
+          }
+        }}
+        onDragEnter={(e) => {
           e.preventDefault();
+          dragDepth.current += 1;
           setDragOver(true);
         }}
-        onDragLeave={() => setDragOver(false)}
+        onDragOver={(e) => e.preventDefault()}
+        onDragLeave={() => {
+          dragDepth.current = Math.max(0, dragDepth.current - 1);
+          if (!dragDepth.current) setDragOver(false);
+        }}
         onDrop={(e) => {
           e.preventDefault();
+          dragDepth.current = 0;
           setDragOver(false);
           pick(e.dataTransfer.files);
         }}
-        className={`flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-[16px] border border-dashed text-center transition ${compact ? "flex-row px-4 py-3.5" : "flex-col px-5 py-8 sm:px-6 sm:py-10"} ${
-          dragOver
-            ? "border-[var(--ws-accent,#521324)] bg-[var(--ws-soft,#F7E8E4)]"
-            : "border-[var(--ws-line,#D8CEC0)] bg-[var(--ws-soft2,#FAF7F2)] hover:border-[var(--ws-accent,#521324)]"
-        }`}
+        className={`group relative flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-[20px] text-center outline-none transition-all duration-300 focus-visible:ring-2 focus-visible:ring-[var(--ws-accent,#521324)] ${
+          compact ? "min-h-[248px] px-4 py-6 sm:py-7" : "px-5 py-10 sm:px-6 sm:py-12"
+        } ${dragOver ? "scale-[1.01]" : ""}`}
+        style={{
+          background: dragOver
+            ? "var(--ws-btn,linear-gradient(120deg,#521324,#A12B4C))"
+            : "var(--ws-soft2,#FAF7F2)",
+          boxShadow: dragOver
+            ? "0 18px 44px -14px rgba(82,19,36,0.55)"
+            : "inset 0 0 0 1px var(--ws-line,#E7DFD6)",
+        }}
       >
-        <span className="text-[var(--ws-accent,#521324)]">
-          <IconUpload size={32} />
+        {/* film-frame corners */}
+        <span aria-hidden="true" className={`${corner} left-3 top-3 border-l-2 border-t-2 ${dragOver ? "left-2 top-2 opacity-0" : "opacity-70"}`} style={cornerStyle} />
+        <span aria-hidden="true" className={`${corner} right-3 top-3 border-r-2 border-t-2 ${dragOver ? "right-2 top-2 opacity-0" : "opacity-70"}`} style={cornerStyle} />
+        <span aria-hidden="true" className={`${corner} bottom-3 left-3 border-b-2 border-l-2 ${dragOver ? "bottom-2 left-2 opacity-0" : "opacity-70"}`} style={cornerStyle} />
+        <span aria-hidden="true" className={`${corner} bottom-3 right-3 border-b-2 border-r-2 ${dragOver ? "bottom-2 right-2 opacity-0" : "opacity-70"}`} style={cornerStyle} />
+
+        {/* medallion */}
+        <span
+          aria-hidden="true"
+          className={`relative flex items-center justify-center rounded-full transition-all duration-300 ${
+            dragOver ? "-translate-y-1 scale-110" : "group-hover:-translate-y-0.5"
+          } ${compact ? "h-14 w-14" : "h-16 w-16"}`}
+          style={
+            dragOver
+              ? { background: "rgba(255,255,255,0.18)", color: "var(--ws-on-accent,#FAF7F2)", boxShadow: "0 0 0 10px rgba(255,255,255,0.12), 0 0 0 22px rgba(255,255,255,0.06)" }
+              : { background: "var(--ws-btn,linear-gradient(120deg,#521324,#A12B4C))", color: "var(--ws-on-accent,#FAF7F2)", boxShadow: "0 10px 24px -8px rgba(82,19,36,0.5), 0 0 0 8px var(--ws-soft,#F7E8E4)" }
+          }
+        >
+          <span className={uploading && !dragOver ? "animate-bounce" : ""}>
+            <IconUpload size={compact ? 24 : 28} />
+          </span>
         </span>
-        <p className="text-[15px] font-semibold leading-snug">{label}</p>
-        <p className="text-[13px] leading-relaxed opacity-70">{hint}</p>
+
+        <p
+          className={`mt-4 font-serif leading-snug transition-colors ${compact ? "text-[21px]" : "text-[24px]"}`}
+          style={{ color: dragOver ? "var(--ws-on-accent,#FAF7F2)" : "var(--ws-text,#171214)" }}
+        >
+          {dragOver
+            ? folderName
+              ? `Release to add to ${folderName}`
+              : "Release to add your photos"
+            : label}
+        </p>
+        <p
+          className="mt-1.5 max-w-md text-[12.5px] leading-relaxed transition-colors"
+          style={{ color: dragOver ? "var(--ws-on-accent,#FAF7F2)" : "var(--ws-muted,#6F6A64)", opacity: dragOver ? 0.85 : 1 }}
+        >
+          {dragOver ? "They upload 10 at a time, logo printed automatically." : hint}
+        </p>
+
+        {!dragOver && (
+          <span
+            className="mt-4 inline-flex min-h-[40px] items-center rounded-full px-5 text-[13px] font-bold transition group-hover:opacity-90"
+            style={{ background: "var(--ws-btn,linear-gradient(120deg,#521324,#A12B4C))", color: "var(--ws-on-accent,#FAF7F2)" }}
+          >
+            Browse files
+          </span>
+        )}
       </div>
 
       <input
@@ -65,7 +139,10 @@ export default function UploadDropzone({
       {files.length > 0 && (
         <div className="mt-3 rounded-[16px] border border-hairline bg-white p-4">
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-semibold text-ink">
+            <p className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#1F9D63] text-white">
+                <IconCheck size={13} />
+              </span>
               {files.length} file{files.length > 1 ? "s" : ""} selected
             </p>
             <button
