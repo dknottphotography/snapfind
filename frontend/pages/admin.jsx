@@ -5,7 +5,7 @@ import { useRouter } from "next/router";
 import StudioHeader from "../components/StudioHeader";
 import UploadDropzone from "../components/UploadDropzone";
 import GallerySettings from "../components/GallerySettings";
-import SearchBar, { matchesQuery } from "../components/SearchBar";
+import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -296,6 +296,7 @@ export default function AdminPage() {
     "--ws-on-accent": wsTheme.onAccent || wsTheme.ground,
     "--ws-btn": wsTheme.buttonGradient || wsTheme.accent,
     "--ws-soft": wsTheme.dark ? "rgba(255,255,255,0.14)" : "rgba(23,18,20,0.07)",
+    "--ws-ground": wsTheme.ground,
     "--ws-soft2": wsTheme.dark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.55)",
   };
 
@@ -1654,15 +1655,24 @@ export default function AdminPage() {
                         totalCount={folderFilteredMedia.length} />
                     )}
                     {mediaSearch.trim() && searchedFolders.length > 0 && (
-                      <p className="mt-2 text-[13px] text-[var(--ws-muted)]">
-                        Matching folder{searchedFolders.length === 1 ? "" : "s"}:{" "}
-                        {searchedFolders.map((f) => (
-                          <button key={f} type="button"
-                            onClick={() => { setGalleryFolderFilter(f); setMediaSearch(""); }}
-                            className="mr-2 font-semibold underline underline-offset-2"
-                            style={{ color: "var(--ws-accent)" }}>{f}</button>
-                        ))}
-                      </p>
+                      <FolderMatchChips
+                        folders={searchedFolders.map((f) => {
+                          const items = galleryMedia.filter((m) => (m.folder || "General") === f);
+                          const coverItem = items.find((m) => m.media_type !== "video" && m.status === "ready" && !brokenPreviewIds.has(m.id) && (m.display_url || m.url)) || items.find((m) => m.media_type !== "video" && m.clean_url);
+                          const albumCover = coverItem ? (coverItem.status === "ready" ? (coverItem.display_url || coverItem.url) : coverItem.clean_url) : null;
+                          // Matching-album cards show the gallery DP first
+                          // (admin-picked cover), album photo as fallback.
+                          const dpCover = selectedGallery.cover_url
+                            || (dpMedia && dpMedia.media_type !== "video" ? (dpMedia.display_url || dpMedia.url || dpMedia.clean_url) : null)
+                            || galleryCoverUrl(selectedGallery.slug);
+                          return {
+                            name: f,
+                            count: items.length,
+                            cover: dpCover || albumCover,
+                            fallbackCover: albumCover || coverItem?.clean_url || null,
+                          };
+                        })}
+                        onPick={(f) => { setGalleryFolderFilter(f); setGalleryFolder(f); setMediaSearch(""); }} />
                     )}
                     {(galleryMedia.length > 0 || galleryFoldersPresent.length > 0) && (
                       <div className="scrollbar-hide -mx-4 mt-5 flex gap-2.5 overflow-x-auto px-4 pb-1.5 sm:-mx-6 sm:px-6" aria-label="Albums">

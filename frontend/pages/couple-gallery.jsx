@@ -6,7 +6,7 @@ import {
   readGalleryTheme,
   resolveGalleryTheme,
 } from "../components/galleryThemes";
-import SearchBar, { matchesQuery } from "../components/SearchBar";
+import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
 import CoverImage from "../components/CoverImage";
 import { IconShare } from "../components/icons";
@@ -966,15 +966,22 @@ export default function CoupleGallery() {
                   borderColor: theme.line }} />
             )}
             {searching && searchedFolders.length > 0 && (
-              <p className="mt-3 text-center text-[13px]" style={{ color: theme.muted }}>
-                Folder{searchedFolders.length === 1 ? "" : "s"}:{" "}
-                {searchedFolders.map(([name]) => (
-                  <button key={name} type="button"
-                    onClick={() => { pickTab(`folder:${name}`); setGuestSearch(""); }}
-                    className="mr-2 font-semibold underline underline-offset-2"
-                    style={{ color: theme.accent }}>{name}</button>
-                ))}
-              </p>
+              <FolderMatchChips align="center"
+                folders={searchedFolders.map(([name, items]) => {
+                  const coverItem = items.find((m) => m.media_type !== "video" && (m.display_url || m.url));
+                  const albumCover = coverItem ? (coverItem.display_url || coverItem.url) : null;
+                  // DP (gallery cover) first, album photo as fallback.
+                  return { name, count: items.length, cover: cover || albumCover, fallbackCover: albumCover };
+                })}
+                onPick={(name) => { pickTab(`folder:${name}`); setGuestSearch(""); }}
+                style={{
+                  "--ws-text": theme.text, "--ws-muted": theme.muted,
+                  "--ws-line": theme.line, "--ws-accent": theme.accent,
+                  "--ws-on-accent": theme.onAccent || theme.ground,
+                  "--ws-btn": theme.buttonGradient || theme.accent,
+                  "--ws-soft": theme.dark ? "rgba(255,255,255,0.14)" : "rgba(23,18,20,0.07)",
+                  "--ws-soft2": theme.card, "--ws-ground": theme.ground,
+                }} />
             )}
 
             {/* folder text tabs, accent underline */}

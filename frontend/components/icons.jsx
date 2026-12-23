@@ -134,3 +134,4 @@ export const IconShield = wrap(<><path d="M12 3l7 2.5v6c0 4.5-3 7.8-7 9.5-4-1.7-
 export const IconLink = wrap(<><path d="M10 14a4 4 0 0 0 6 0l3-3a4.24 4.24 0 1 0-6-6l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4.24 4.24 0 1 0 6 6l1.5-1.5"/></>);
 export const IconSliders = wrap(<><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></>);
 export const IconChevronRight = wrap(<path d="M9 5.5l6.5 6.5L9 18.5" />);
+export const IconFolder = wrap(<><path d="M3.5 6.5a1 1 0 0 1 1-1h4l2 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z"/><path d="M3.5 10h17"/></>);
