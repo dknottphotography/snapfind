@@ -18,7 +18,7 @@ unchanged; this document covers only the new Events endpoints.
 - Guest endpoints need **no signup/account**. Optional per-event PIN
   (default **off**).
 - Clean photo originals are **never** returned. Every photo URL is a
-  presigned (24 h) watermarked preview/full copy.
+  presigned (1 h) watermarked preview/full copy.
 - Guest selfies are held in memory for one Rekognition call only —
   never stored, never logged.
 
@@ -146,7 +146,7 @@ and the Rekognition collection `snapfind-<slug>`.
 `GET /api/admin/events/<event_id>/qr` · admin →
 ```json
 { "slug": "reshma-wedding",
-  "join_url": "https://moments.dknottphotography.in/event?slug=reshma-wedding",
+  "join_url": "https://dknott.dknottphotography.in/event?slug=reshma-wedding",
   "qr_url": "https://<api>/api/admin/events/<event_id>/qr.png" }
 ```
 `GET /api/admin/events/<event_id>/qr.png` · admin → PNG image of the
@@ -201,7 +201,7 @@ Removes its faces, S3 objects and row.
 ```json
 { "id": "9f2…", "name": "Reshma Wedding", "slug": "reshma-wedding",
   "event_date": "2026-12-25",
-  "join_url": "https://moments.dknottphotography.in/event?slug=reshma-wedding",
+  "join_url": "https://dknott.dknottphotography.in/event?slug=reshma-wedding",
   "qr_url": "https://<api>/api/admin/events/9f2…/qr.png",
   "pin_enabled": false, "has_pin": false, "pin_required": false,
   "search_cap": 2000, "search_count": 87,
@@ -328,3 +328,24 @@ SAM parameters mirror the three `EVENTS_*` defaults
   needs the added `snapfind/events/` prefix config — see the
   `BucketNotificationCommand` stack output (merge, don't replace
   blindly). **Nothing here is deployed yet.**
+
+
+## Security notes (23 Dec 2026 hardening)
+
+- Event PIN display is encrypted at rest (key derived from
+  `JWT_SECRET`; legacy plaintext migrates on read/write) and returned
+  only on owner admin payloads.
+- Guest event/gallery tokens live 6 h by default and are revoked
+  when the PIN changes (token-version claim).
+- PIN guessing is limited per IP (5/15 min) AND by a global
+  per-event/gallery budget (30/hour default); the limiter fails
+  closed for PIN/login.
+- Uploads: photos ≤100 MB (videos ≤2 GB in galleries), magic-byte
+  validation at complete, pixel cap before decode, per-gallery/event
+  count+byte quotas, presign throttle.
+- Account lifecycle: `POST /api/auth/change-password`,
+  `POST /api/auth/logout-all`, owner user management for Moments
+  (`/api/admin/users`) and Events (`/api/admin/events/users`:
+  list/create/role/disable/password-reset, owner-only).
+- Search responses no longer include similarity scores; a no-face
+  selfie refunds the event search cap (per-IP meter still counts).

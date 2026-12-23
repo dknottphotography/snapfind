@@ -53,6 +53,66 @@ WATERMARK_SIZE_MIN = 5
 WATERMARK_SIZE_MAX = 25
 WATERMARK_BRIGHT_THRESHOLD = 150
 
+# Upload caps: photos are decoded in Lambda memory, so they get a far
+# tighter cap than videos (streamed / poster-only). Env-tunable.
+MAX_PHOTO_MB = int(os.environ.get("MAX_PHOTO_MB", "100"))
+MAX_VIDEO_MB = int(os.environ.get("MAX_VIDEO_MB", "2048"))
+# Decompression-bomb guard: reject before full decode above this many
+# pixels (100 MP covers pro wedding bodies with headroom).
+MAX_IMAGE_PIXELS = int(os.environ.get("MAX_IMAGE_PIXELS", "100000000"))
+MAX_IMAGE_DIMENSION = int(os.environ.get("MAX_IMAGE_DIMENSION", "30000"))
+
+
+def max_bytes_for(media_type: str) -> int:
+    mb = MAX_VIDEO_MB if media_type == "video" else MAX_PHOTO_MB
+    return mb * 1024 * 1024
+
+
+def magic_matches(data: bytes, filename: str) -> bool:
+    """Magic-byte check that file content matches its extension, so a
+    polyglot/HTML/script payload cannot be stored as an image/video."""
+    if not data:
+        return False
+    ext = os.path.splitext(filename or "")[1].lstrip(".").lower()
+    head = bytes(data[:16])
+    if ext in ("jpg", "jpeg"):
+        return head.startswith(b"\xff\xd8\xff")
+    if ext == "png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext == "gif":
+        return head.startswith((b"GIF87a", b"GIF89a"))
+    if ext == "webp":
+        return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if ext in ("mp4", "mov", "m4v"):
+        return len(head) >= 8 and head[4:8] == b"ftyp"
+    if ext == "webm":
+        return head.startswith(b"\x1a\x45\xdf\xa3")
+    return False
+
+
+def check_image_pixels(img) -> None:
+    """Raise GalleryStorageError if a Pillow image exceeds pixel /
+    dimension caps. Call after Image.open (header only), before load."""
+    try:
+        w, h = img.size
+    except Exception:
+        return
+    if w > MAX_IMAGE_DIMENSION or h > MAX_IMAGE_DIMENSION \
+            or w * h > MAX_IMAGE_PIXELS:
+        raise GalleryStorageError(
+            "This photo is too large to process "
+            f"({w}x{h}); please export it at a smaller size.")
+
+
+def open_image_checked(image_bytes: bytes):
+    """Image.open + pixel cap + load, with Pillow's own bomb guard set."""
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+    img = Image.open(io.BytesIO(image_bytes))
+    check_image_pixels(img)
+    img.load()
+    return img
+
 
 class GalleryStorageError(Exception):
     """Raised when a gallery upload/delete cannot be completed."""
@@ -65,8 +125,9 @@ def corner_variant(image_bytes: bytes, position: str = "left") -> str:
     decode failure. (Moved here from the retired Cloudinary module.)
     """
     try:
-        img = __import__("PIL.Image", fromlist=["Image"]).open(
-            io.BytesIO(image_bytes)).convert("L")
+        img = open_image_checked(image_bytes)
+        img.thumbnail((640, 640))
+        img = img.convert("L")
         w, h = img.size
         side = max(8, int(w * 0.16))
         x0 = max(0, w - side) if position == "right" else 0
@@ -314,7 +375,11 @@ def normalize_edit(edit) -> dict:
             return max(lo, min(hi, float(edit.get(key, default))))
         except (TypeError, ValueError):
             return default
-    rotate = int(edit.get("rotate") or 0) % 360
+    try:
+        rotate = int(edit.get("rotate") or 0) % 360 \
+            if not isinstance(edit.get("rotate"), bool) else 0
+    except (TypeError, ValueError):
+        rotate = 0
     if rotate not in (0, 90, 180, 270):
         rotate = 0
     out = {
@@ -509,23 +574,26 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
     """
     from PIL import Image, ImageOps
 
+    if len(image_bytes) > max_bytes_for("photo"):
+        raise GalleryStorageError(
+            f"This photo is over the {MAX_PHOTO_MB} MB limit.")
     fmt = size = None
     try:
+        Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
         img = Image.open(io.BytesIO(image_bytes))
         fmt, size = img.format, img.size
+        check_image_pixels(img)  # before any full decode
         img = ImageOps.exif_transpose(img)
         img.load()
+    except GalleryStorageError:
+        raise
     except Exception as exc:
-        # Name the real reason (truncated file, HEIC-in-.jpg, CMYK
-        # variant Pillow chokes on, decompression-bomb size…) so the
-        # admin error state / retry can show it instead of a blank tile.
-        detail = f"{type(exc).__name__}: {exc}"[:200]
-        meta = f" [{fmt or 'unknown format'}"
-        meta += f" {size[0]}x{size[1]}" if size else ""
-        meta += f", {len(image_bytes) // 1024} KB]"
+        # Curated admin-facing reason only; raw decoder detail goes to
+        # logs, not API clients.
+        print(f"[derivative] decode failed fmt={fmt} size={size} "
+              f"bytes={len(image_bytes)}: {type(exc).__name__}: {exc}")
         raise GalleryStorageError(
             "Could not read this photo to create its watermarked copies."
-            + meta + " " + detail
         ) from exc
     variant = variant if variant in LOGO_FILES else "white"
     img = apply_image_edit(_to_rgb(img), edit)
@@ -611,7 +679,13 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
     try:
         if media_type == "photo":
             stream.seek(0)
-            data = stream.read()
+            data = stream.read(max_bytes_for("photo") + 1)
+            if len(data) > max_bytes_for("photo"):
+                raise GalleryStorageError(
+                    f"{safe_name}: photo is over the {MAX_PHOTO_MB} MB limit.")
+            if not magic_matches(data, safe_name):
+                raise GalleryStorageError(
+                    f"{safe_name}: file content does not match its type.")
             variant = wm_variant if wm_variant in LOGO_FILES else corner_variant(data)
             # Derivatives first: a corrupt photo fails before any upload.
             preview_bytes, full_bytes = make_photo_derivatives(
@@ -640,6 +714,13 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
             with os.fdopen(fd, "wb") as tmp:
                 stream.seek(0)
                 shutil.copyfileobj(stream, tmp, length=1024 * 1024)
+            if os.path.getsize(tmp_path) > max_bytes_for("video"):
+                raise GalleryStorageError(
+                    f"{safe_name}: video is over the {MAX_VIDEO_MB} MB limit.")
+            with open(tmp_path, "rb") as fh:
+                if not magic_matches(fh.read(16), safe_name):
+                    raise GalleryStorageError(
+                        f"{safe_name}: file content does not match its type.")
             with open(tmp_path, "rb") as fh:
                 client.upload_fileobj(
                     fh, bucket_name(), original_key,
@@ -674,9 +755,10 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
         raise
     except Exception as exc:
         _delete_keys_best_effort(client, uploaded)
+        print(f"[upload] S3 upload failed: {type(exc).__name__}: {exc}")
         raise GalleryStorageError(
-            "S3 upload failed: " + (str(exc) or "unknown error")
-            + ". Check the AWS credentials, bucket and region on the backend."
+            "Upload failed. Please try again; if it keeps failing, "
+            "check the storage configuration."
         ) from exc
 
 
@@ -783,9 +865,7 @@ def share_image_jpeg(image_bytes=None) -> bytes:
     img = None
     if image_bytes:
         try:
-            img = ImageOps.exif_transpose(
-                Image.open(io.BytesIO(image_bytes)))
-            img.load()
+            img = ImageOps.exif_transpose(open_image_checked(image_bytes))
             img = _to_rgb(img)
         except Exception:
             img = None
@@ -821,6 +901,13 @@ def presigned_url(key: str, download_filename: str = None,
     if not key or not configured():
         return None
     params = {"Bucket": bucket_name(), "Key": key}
+    # Pin the served type to the allowlist for the key's extension so
+    # stored content can never be sniffed/served as HTML; private
+    # cache only (presigned URLs are per-guest credentials).
+    ctype = content_type_for(key)
+    if ctype:
+        params["ResponseContentType"] = ctype
+    params["ResponseCacheControl"] = "private, max-age=3600"
     if download_filename:
         safe = _safe_filename(download_filename)
         params["ResponseContentDisposition"] = (
@@ -906,6 +993,54 @@ def object_exists(key: str) -> bool:
         return False
 
 
+def object_size(key: str):
+    """Stored object size in bytes, or None when missing/unconfigured."""
+    if not key or not configured():
+        return None
+    try:
+        resp = get_client().head_object(Bucket=bucket_name(), Key=key)
+        size = resp.get("ContentLength")
+        return int(size) if size is not None else None
+    except Exception:
+        return None
+
+
+def object_head_bytes(key: str, count: int = 16) -> bytes:
+    """First bytes of an object (Range GET), b"" on failure."""
+    if not key or not configured():
+        return b""
+    client = get_client()
+    try:
+        body = client.get_object(
+            Bucket=bucket_name(), Key=key,
+            Range=f"bytes=0-{count - 1}")["Body"]
+        return body.read(count) or b""
+    except TypeError:
+        # Test fakes without Range support.
+        try:
+            return client.get_object(
+                Bucket=bucket_name(), Key=key)["Body"].read(count) or b""
+        except Exception:
+            return b""
+    except Exception:
+        return b""
+
+
+def validate_stored_object(key: str, filename: str, media_type: str):
+    """(ok, error) — size cap + magic bytes for a browser-uploaded
+    object, checked at complete time before it can be delivered."""
+    size = object_size(key)
+    if size is None:
+        return False, "upload not found in storage yet."
+    cap = max_bytes_for(media_type)
+    if size <= 0 or size > cap:
+        mb = MAX_VIDEO_MB if media_type == "video" else MAX_PHOTO_MB
+        return False, f"file is empty or over the {mb} MB limit."
+    if not magic_matches(object_head_bytes(key), filename):
+        return False, "file content does not match its type."
+    return True, None
+
+
 def tag_original(key: str) -> None:
     """Best-effort lifecycle tier tag on a browser-uploaded original."""
     try:
@@ -928,6 +1063,10 @@ def generate_derivatives(media) -> str:
     """
     client = get_client()
     if media.media_type == "photo":
+        size = object_size(media.s3_key)
+        if size is not None and size > max_bytes_for("photo"):
+            raise GalleryStorageError(
+                f"This photo is over the {MAX_PHOTO_MB} MB limit.")
         try:
             data = client.get_object(
                 Bucket=bucket_name(), Key=media.s3_key)["Body"].read()
@@ -935,14 +1074,16 @@ def generate_derivatives(media) -> str:
             raise GalleryStorageError(
                 "Could not download the original photo from S3."
             ) from exc
+        if not magic_matches(data, media.filename or media.s3_key):
+            raise GalleryStorageError(
+                "This file's content does not match its photo type.")
         position = getattr(media, "wm_position", None) or "left"
         variant = corner_variant(data, position)
         # Existing-logo detection on the ORIGINAL (pre-edit): if the
         # photo already carries the DKNOTT logo, don't print a second.
         try:
-            from PIL import Image as _Img, ImageOps as _Ops
-            _probe = _Ops.exif_transpose(_Img.open(io.BytesIO(data)))
-            _probe.load()
+            from PIL import ImageOps as _Ops
+            _probe = _Ops.exif_transpose(open_image_checked(data))
             detected, score, _pos = detect_existing_logo(_probe)
         except Exception:
             detected, score = False, 0.0
@@ -964,6 +1105,10 @@ def generate_derivatives(media) -> str:
         return variant
 
     # Video poster: download to /tmp (Lambda-writable), ffmpeg if present.
+    size = object_size(media.s3_key)
+    if size is not None and size > max_bytes_for("video"):
+        raise GalleryStorageError(
+            f"This video is over the {MAX_VIDEO_MB} MB limit.")
     suffix = os.path.splitext(media.s3_key or "")[1] or ".mp4"
     tmp_path = None
     try:

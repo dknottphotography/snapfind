@@ -325,6 +325,7 @@ export function ProductLogin({ product = "moments" }) {
             className={inputCls(fieldErrors.email)}
             placeholder="you@example.com"
             autoComplete="email"
+            maxLength={254}
           />
         </label>
         <FieldError>{fieldErrors.email}</FieldError>
@@ -342,6 +343,7 @@ export function ProductLogin({ product = "moments" }) {
               className={inputCls(fieldErrors.password) + " pr-16"}
               placeholder="••••••••"
               autoComplete="current-password"
+              maxLength={256}
             />
             <button
               type="button"

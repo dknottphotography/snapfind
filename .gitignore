@@ -22,3 +22,22 @@ frontend/.env.local
 __pycache__/
 *.pyc
 .venv/
+
+# Keys / certs / local databases (audit 23 Dec 2026)
+*.pem
+*.key
+*.p12
+*.pfx
+*.db
+*.sqlite
+*.sqlite3
+
+# Vercel / tooling local state
+.vercel/
+frontend/.vercel/
+node_modules/
+.next/
+out/
+coverage/
+*.log
+.DS_Store

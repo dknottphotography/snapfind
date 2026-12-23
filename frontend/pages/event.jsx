@@ -352,6 +352,7 @@ export default function EventPage() {
                   onChange={(e) => setCodeInput(e.target.value)}
                   placeholder="Event code, e.g. ananya-rohan"
                   aria-label="Event code"
+                  maxLength={120}
                   autoCapitalize="none"
                   autoCorrect="off"
                   className="field min-h-[48px] min-w-0 flex-1 px-4 py-3 text-[15px]"
@@ -472,6 +473,7 @@ export default function EventPage() {
                           inputMode="numeric"
                           autoComplete="one-time-code"
                           placeholder="4-digit PIN"
+                          maxLength={4}
                           className="field mt-2 min-h-[52px] w-full px-4 py-3 text-center text-[20px] font-semibold tracking-[0.35em]"
                         />
                         <p className="mt-2 text-center text-[13px] text-warmgrey">

@@ -11,7 +11,7 @@ delivered photo.
 ## Architecture
 
 ```
-Browser ──► Vercel (Next.js static frontend, moments.dknottphotography.in)
+Browser ──► Vercel (Next.js static frontend, dknott.dknottphotography.in)
    │
    │  JSON API calls (NEXT_PUBLIC_API_URL)
    ▼
@@ -86,8 +86,13 @@ npm install
 npm run dev        # → http://localhost:3000
 ```
 
-`http://localhost:3000` is already in the API CORS allow-list and must
-also be in the bucket CORS origins (below) for local uploads to work.
+Production CORS allows only `https://dknott.dknottphotography.in`
+(the `FrontendUrl` stack parameter / workflow `FRONTEND_URL`, the
+single source of truth). `http://localhost:3000` and the legacy
+`moments.` / `dknottai.` origins were removed, so a locally-run
+frontend against the production API is CORS-blocked; for local work
+run the backend locally too, or temporarily redeploy with a
+different `FrontendUrl` on a non-production stack.
 Backend unit tests run with the dev requirements in `backend/`.
 
 ## AWS Lambda deployment
@@ -116,19 +121,31 @@ Authentication is a scoped IAM user access key stored in GitHub
 Secrets. The AWS Free plan locks IAM OIDC identity providers
 (unlocking them needs the Paid upgrade + advanced features, which
 permanently removes the spend-limit cap), so OIDC is deferred until
-the later Mumbai migration / Paid upgrade — at that point switch the
-workflow to a web-identity deploy role restricted to this repo's
-`main` branch and delete the access key.
+the later Mumbai migration / Paid upgrade. The exact OIDC switch
+(identity provider, main-branch-only trust policy, `id-token: write`
+on the deploy job only, `role-to-assume`, then deleting the key) is
+documented as a comment at the top of
+`.github/workflows/deploy-backend.yml`; it is not active and the
+current key-based deploy is unchanged. Workflow actions are
+SHA-pinned with the version in a comment; Dependabot
+(`.github/dependabot.yml`) proposes pin bumps.
 
 One-time setup:
 
 1. **IAM deploy user**: `moments-github-deploy`, with a permissions
    policy scoped to what SAM/CloudFormation needs for this stack in
    `ap-southeast-2`: CloudFormation (stack `moments-backend`),
-   Lambda, API Gateway, DynamoDB (the three `moments-*` tables), IAM
-   role creation/pass-role for the Lambda execution roles, S3 (SAM
-   artifact bucket via `--resolve-s3`, plus CORS/notification/
-   lifecycle on `dknott-moments-media`), and CloudWatch Logs.
+   Lambda, API Gateway, DynamoDB (the `moments-*` / `snapfind-*`
+   tables), SQS (the derivative DLQ), IAM role creation/pass-role
+   for the Lambda execution roles, S3 (SAM artifact bucket via
+   `--resolve-s3`, plus CORS/notification/lifecycle on
+   `dknott-moments-media`), and CloudWatch Logs. To let the
+   workflow enforce log retention and bucket controls instead of
+   warning, also grant `logs:PutRetentionPolicy` (scoped to
+   `/aws/lambda/moments-backend-*`) and
+   `s3:PutBucketPublicAccessBlock` / `s3:PutBucketVersioning` /
+   `s3:PutBucketEncryption` (+ the matching `s3:GetBucket*` reads)
+   on `dknott-moments-media`.
 2. **GitHub repo settings** (Settings → Secrets and variables →
    Actions):
    - Secret `AWS_ACCESS_KEY_ID` — the deploy user's access key ID.
@@ -171,7 +188,7 @@ prompts:
 | Parameter AdminName | `Admin` (or the photographer's name) |
 | Parameter AdminPassword | a strong password (hidden input; ≥10 chars) |
 | Parameter JwtSecret | output of `openssl rand -hex 32` (run it first, save it in a password manager) |
-| Parameter FrontendUrl | `https://moments.dknottphotography.in` |
+| Parameter FrontendUrl | `https://dknott.dknottphotography.in` |
 | Parameter BucketName | `dknott-moments-media` |
 | Parameter GalleryTokenTtlHours | `24` |
 | Confirm changes before deploy | `y` |
@@ -199,19 +216,50 @@ aws cloudformation describe-stacks --stack-name moments-backend \
 Backend environment variables are set by the template: `S3_BUCKET`,
 `USERS_TABLE` / `GALLERIES_TABLE` / `MEDIA_TABLE` (defaults
 `moments-users` / `moments-galleries` / `moments-media`),
-`FRONTEND_URL`, `BACKEND_URL` (empty = derive from request host),
+`FRONTEND_URL` (from the `FrontendUrl` parameter), `BACKEND_URL`
+(derived from the HttpApi execute-api host unless the optional
+`BackendUrl` parameter is set for a custom API domain),
 `ADMIN_EMAIL` / `ADMIN_NAME` / `ADMIN_PASSWORD`, `JWT_SECRET`,
 `GALLERY_TOKEN_TTL_HOURS`. No AWS access keys anywhere — the Lambda
 execution roles carry least-privilege DynamoDB + bucket policies.
 
-**DynamoDB capacity:** provisioned throughput totals **17 RCU / 17
-WCU** (users 3/3 + email-index 2/2, galleries 3/3 + slug-index 2/2 +
-admin-index 2/2, media 3/3 + gallery-index 2/2), inside the
-always-free 25 RCU + 25 WCU account allowance. Tables have
-`DeletionPolicy: Retain` — deleting the stack does not delete data
-(but redeploying with the same table names then fails until the
-retained tables are removed or imported). Point-in-time recovery is
-off (billed per GB-month); turn it on in the console if wanted.
+**DynamoDB capacity:** provisioned throughput totals **24 RCU / 24
+WCU** across users/galleries/media/events/event-media (incl.
+indexes; see the arithmetic in `template.yaml`), inside the
+always-free 25 RCU + 25 WCU account allowance; the rate-limits
+table is on-demand. Tables have `DeletionPolicy: Retain` —
+deleting the stack does not delete data (but redeploying with the
+same table names then fails until the retained tables are removed
+or imported). **Point-in-time recovery is on** for the five data
+tables (35-day continuous backup, billed per GB-month of table
+size); the ephemeral rate-limits table is exempt.
+
+**IAM:** each Lambda role is least-privilege per function and S3
+prefix, matched to actual backend calls. ApiFunction: all tables
+(action-split per table), Rekognition search/index/delete on
+`snapfind-*` collections, S3 get/put/delete/tag only under
+`originals/`, `previews/`, `snapfind/events/`. DerivativeFunction:
+media/events/event-media tables only, Rekognition index/delete
+(no guest search), S3 read originals, write derivatives, delete
+only expired-event objects, plus `sqs:SendMessage` to its DLQ.
+`rekognition:CreateCollection` stays `Resource: "*"` — IAM offers
+no resource ARN for it.
+
+**DLQ, logs, alarms:** DerivativeFunction async failures that
+exhaust Lambda retries go to the `DerivativeDLQ` SQS queue (14-day
+retention, no automatic redrive; inspect/replay manually). Note
+the handler catches per-record errors and returns success, so most
+per-photo failures surface as `status=failed` in DynamoDB, not in
+the DLQ. The workflow sets **30-day CloudWatch log retention** on
+both functions (applied via `put_retention_policy` because Lambda
+auto-created the log groups outside the stack; a template
+`AWS::Logs::LogGroup` would fail the stack update). **Alarms are
+documented, not created** — there is no SNS topic/alert email in
+this stack, and action-less alarms only look monitored. Once an
+alert target exists, create: DLQ
+`ApproximateNumberOfMessagesVisible > 0`, Lambda `Errors >= 1` and
+`Throttles > 0` (both functions), API Gateway `5xx > 0`, DynamoDB
+`ThrottledRequests > 0` per table.
 
 ### 2. Verify the API
 
@@ -225,9 +273,12 @@ curl https://<api-id>.execute-api.ap-southeast-2.amazonaws.com/api/health
 ### 3. Bucket CORS (one-time — required for browser uploads; workflow applies it automatically)
 
 The browser PUTs files straight to S3, so the bucket must allow the
-frontend origin. This **replaces** the bucket's CORS configuration;
-check the current one first (`aws s3api get-bucket-cors --bucket
-dknott-moments-media`) and merge if something else is there.
+frontend origin. The workflow applies this **declaratively**:
+exactly the `FRONTEND_URL` origin, extra origins (localhost,
+legacy domains) are removed. The manual equivalent below
+**replaces** the bucket's CORS configuration; check the current
+one first (`aws s3api get-bucket-cors --bucket
+dknott-moments-media`) if anything else uses this bucket.
 
 ```bash
 cat > cors.json <<'EOF'
@@ -235,11 +286,10 @@ cat > cors.json <<'EOF'
   "CORSRules": [
     {
       "AllowedOrigins": [
-        "https://moments.dknottphotography.in",
-        "http://localhost:3000"
+        "https://dknott.dknottphotography.in"
       ],
       "AllowedMethods": ["PUT", "GET", "HEAD"],
-      "AllowedHeaders": ["*"],
+      "AllowedHeaders": ["content-type"],
       "ExposeHeaders": ["ETag"],
       "MaxAgeSeconds": 3600
     }
@@ -278,6 +328,16 @@ cat > notification.json <<'EOF'
           "FilterRules": [{ "Name": "prefix", "Value": "originals/" }]
         }
       }
+    },
+    {
+      "Id": "snapfind-events-derivatives",
+      "LambdaFunctionArn": "arn:aws:lambda:ap-southeast-2:<account-id>:function:<DerivativeFunctionName>",
+      "Events": ["s3:ObjectCreated:*"],
+      "Filter": {
+        "Key": {
+          "FilterRules": [{ "Name": "prefix", "Value": "snapfind/events/" }]
+        }
+      }
     }
   ]
 }
@@ -288,9 +348,25 @@ aws s3api put-bucket-notification-configuration \
 aws s3api get-bucket-notification-configuration --bucket dknott-moments-media
 ```
 
-The `originals/` prefix matters: derivatives are written under
-`previews/`, so they never re-trigger the function. (Stack output
-`BucketNotificationCommand` prints this with the real ARN filled in.)
+The prefixes matter: gallery derivatives are written under
+`previews/`, so they never re-trigger the function; event
+preview/full writes under `snapfind/events/` do fire and are
+ignored by the handler. (Stack output `BucketNotificationCommand`
+prints this with the real ARN filled in.)
+
+**Bucket controls:** the bucket pre-exists the stack, so it cannot
+be declared as `AWS::S3::Bucket` without a CloudFormation import.
+The workflow instead declares the safe controls idempotently on
+every deploy: public access block (all four on; presigned URLs are
+unaffected), versioning `Enabled`, and default encryption AES256
+(skipped with a warning if the bucket is KMS-encrypted — never
+silently switched). Each is non-failing if the deploy policy lacks
+the `s3:PutBucket*` action. Not automated: Bucket Owner Enforced
+(disabling ACLs) and any bucket policy (e.g. deny non-TLS) —
+replacing ACL/policy configuration can break existing access, so
+check `aws s3api get-bucket-ownership-controls` /
+`get-bucket-policy` first and apply manually only if nothing
+depends on ACLs.
 
 ### 5. Bucket lifecycle (one-time, cost control)
 
@@ -375,19 +451,19 @@ on Standard and galleries keep opening instantly.
    slash**. It is baked in at build time — changing it needs a
    redeploy.
 4. Deploy, then **Settings → Domains** → add
-   `moments.dknottphotography.in` and create the DNS record Vercel
+   `dknott.dknottphotography.in` and create the DNS record Vercel
    shows (typically a `CNAME` for `moments` →
    `cname.vercel-dns.com`) at the domain's DNS host.
-5. If the final frontend domain ever differs from the `FrontendUrl`
-   stack parameter, update the parameter and redeploy the stack
-   (CORS, share links and OG URLs all derive from it), and update the
-   bucket CORS origins to match.
+5. If the final frontend domain ever differs, update `FRONTEND_URL`
+   in the deploy workflow (the single source: it feeds the
+   `FrontendUrl` stack parameter for API CORS / share links / OG
+   URLs and the bucket CORS origin) and redeploy.
 
 ### 7. Smoke test
 
 1. `curl <ApiUrl>/api/health` → `gallery_storage: "s3"`,
    `database: "dynamodb"` (step 2).
-2. Open `https://moments.dknottphotography.in/login` and sign in with
+2. Open `https://dknott.dknottphotography.in/login` and sign in with
    the `AdminEmail` / `AdminPassword` from the deploy (the admin
    account is seeded from those values). If login fails, check the
    ApiFunction CloudWatch logs.
@@ -399,7 +475,7 @@ on Standard and galleries keep opening instantly.
 4. Open the gallery link in a private/incognito window, enter the
    PIN, view + download the photo.
 5. Crawler preview: `curl -I -A "WhatsApp/2.0"
-   "https://moments.dknottphotography.in/couple-gallery?gallery=<slug>"`
+   "https://dknott.dknottphotography.in/couple-gallery?gallery=<slug>"`
    → `307` with `Location: <ApiUrl>/api/og/gallery?gallery=<slug>`;
    then paste the link into WhatsApp and confirm the cover preview.
 6. Delete the test gallery when done.

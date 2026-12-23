@@ -40,10 +40,26 @@ Parameters:
   FrontendUrl:
     Type: String
     Default: https://dknott.dknottphotography.in
+    # Single source of truth for the frontend origin: API Gateway CORS
+    # and both functions' FRONTEND_URL derive from this parameter, and
+    # the deploy workflow passes the same value for bucket CORS.
+    # No localhost / legacy (moments./dknottai.) origins in production.
+    AllowedPattern: "^https://[^/\\s]+$"
+    ConstraintDescription: Must be an https origin with no trailing slash or path.
     Description: >-
       Public frontend origin (no trailing slash). Used for API CORS,
       gallery share links and OG tags. If the domain changes, update
-      this parameter and redeploy.
+      this parameter (and FRONTEND_URL in the deploy workflow) and
+      redeploy.
+  BackendUrl:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional public backend base URL (no trailing slash), only if a
+      custom API domain is added. Empty (default) derives
+      https://<api-id>.execute-api.<region>.amazonaws.com from the
+      HttpApi resource, so BACKEND_URL never depends on the request
+      Host header.
   BucketName:
     Type: String
     Default: dknott-moments-media
@@ -79,6 +95,9 @@ Parameters:
       Default days before an event (S3 + DynamoDB + face collection)
       is auto-deleted by the daily expiry schedule.
 
+Conditions:
+  HasBackendUrl: !Not [!Equals [!Ref BackendUrl, ""]]
+
 Globals:
   Function:
     Runtime: python3.12
@@ -100,10 +119,9 @@ Resources:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10
       CorsConfiguration:
+        # Single origin, from the FrontendUrl parameter only.
         AllowOrigins:
-          - https://dknott.dknottphotography.in
-          - https://dknottai.dknottphotography.in
-          - http://localhost:3000
+          - !Ref FrontendUrl
         AllowMethods:
           - GET
           - POST
@@ -114,6 +132,9 @@ Resources:
         AllowHeaders:
           - authorization
           - content-type
+          # Guest selfie search sends the event PIN in this header
+          # (backend/app.py); without it the browser preflight fails.
+          - x-event-pin
         MaxAge: 86400
 
   ApiFunction:
@@ -142,19 +163,51 @@ Resources:
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
-          FRONTEND_URL: https://dknott.dknottphotography.in
-          # Empty: backend derives its public URL from the request Host
-          # (the execute-api host). Set this only if a custom API
-          # domain is added later.
-          BACKEND_URL: ""
+          FRONTEND_URL: !Ref FrontendUrl
+          BACKEND_URL: !If
+            - HasBackendUrl
+            - !Ref BackendUrl
+            - !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
           ADMIN_EMAIL: !Ref AdminEmail
           ADMIN_NAME: !Ref AdminName
           ADMIN_PASSWORD: !Ref AdminPassword
           JWT_SECRET: !Ref JwtSecret
           GALLERY_TOKEN_TTL_HOURS: !Ref GalleryTokenTtlHours
+      # Least privilege, matched to actual backend calls (app.py /
+      # store.py / gallery_s3.py / events_service.py): no Batch*,
+      # ConditionCheckItem, DescribeTable, ListFaces or
+      # DescribeCollection (none are called); S3 limited to the three
+      # prefixes the app writes (originals/, previews/,
+      # snapfind/events/).
       Policies:
         - Statement:
-            - Sid: DynamoDbCrudAllTablesAndIndexes
+            - Sid: DynamoUsersGalleries
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:Scan
+              Resource:
+                - !GetAtt UsersTable.Arn
+                - !Sub "${UsersTable.Arn}/index/*"
+                - !GetAtt GalleriesTable.Arn
+                - !Sub "${GalleriesTable.Arn}/index/*"
+            - Sid: DynamoMediaEventMedia
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt MediaTable.Arn
+                - !Sub "${MediaTable.Arn}/index/*"
+                - !GetAtt EventMediaTable.Arn
+                - !Sub "${EventMediaTable.Arn}/index/*"
+            - Sid: DynamoEvents
+              # UpdateItem = atomic guest-search counter increment.
               Effect: Allow
               Action:
                 - dynamodb:GetItem
@@ -163,73 +216,64 @@ Resources:
                 - dynamodb:DeleteItem
                 - dynamodb:Query
                 - dynamodb:Scan
-                - dynamodb:BatchGetItem
-                - dynamodb:BatchWriteItem
-                - dynamodb:ConditionCheckItem
-                - dynamodb:DescribeTable
               Resource:
-                - !GetAtt UsersTable.Arn
-                - !Sub "${UsersTable.Arn}/index/*"
-                - !GetAtt GalleriesTable.Arn
-                - !Sub "${GalleriesTable.Arn}/index/*"
-                - !GetAtt MediaTable.Arn
-                - !Sub "${MediaTable.Arn}/index/*"
                 - !GetAtt EventsTable.Arn
                 - !Sub "${EventsTable.Arn}/index/*"
-                - !GetAtt EventMediaTable.Arn
-                - !Sub "${EventMediaTable.Arn}/index/*"
-                - !GetAtt RateLimitsTable.Arn
+            - Sid: DynamoRateLimits
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt RateLimitsTable.Arn
             - Sid: RekognitionCreateCollection
-              # CreateCollection has no resource-level ARN in IAM.
+              # CreateCollection has no resource-level ARN in IAM, so
+              # this one action cannot be scoped below "*".
               Effect: Allow
               Action: rekognition:CreateCollection
               Resource: "*"
             - Sid: RekognitionEventCollections
-              # Guest search + admin delete/reindex, scoped to this
-              # app's snapfind-<slug> collections only.
+              # Guest search, admin reindex/delete, event delete;
+              # scoped to this app's snapfind-<slug> collections only.
               Effect: Allow
               Action:
                 - rekognition:DeleteCollection
                 - rekognition:IndexFaces
                 - rekognition:SearchFacesByImage
                 - rekognition:DeleteFaces
-                - rekognition:ListFaces
-                - rekognition:DescribeCollection
               Resource: !Sub "arn:aws:rekognition:${AWS::Region}:${AWS::AccountId}:collection/snapfind-*"
-            - Sid: S3EventObjects
+            - Sid: S3ObjectsAppPrefixes
+              # Presigned GET/PUT, derivative writes, version-purging
+              # deletes and tier tagging, only under app prefixes.
+              # HeadObject is covered by s3:GetObject.
               Effect: Allow
               Action:
                 - s3:GetObject
                 - s3:PutObject
                 - s3:DeleteObject
                 - s3:DeleteObjectVersion
-                - s3:GetObjectTagging
                 - s3:PutObjectTagging
-                - s3:DeleteObjectTagging
                 - s3:AbortMultipartUpload
-                - s3:ListMultipartUploadParts
-              Resource: !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
-            - Sid: S3ObjectsInMediaBucket
-              Effect: Allow
-              Action:
-                - s3:GetObject
-                - s3:PutObject
-                - s3:DeleteObject
-                - s3:DeleteObjectVersion
-                - s3:GetObjectTagging
-                - s3:PutObjectTagging
-                - s3:DeleteObjectTagging
-                - s3:AbortMultipartUpload
-                - s3:ListMultipartUploadParts
-              Resource: !Sub "arn:aws:s3:::${BucketName}/*"
-            - Sid: S3ListMediaBucket
+              Resource:
+                - !Sub "arn:aws:s3:::${BucketName}/originals/*"
+                - !Sub "arn:aws:s3:::${BucketName}/previews/*"
+                - !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
+            - Sid: S3ListAppPrefixes
+              # list_object_versions (delete purge, Prefix=<exact key>)
+              # and list_objects_v2 (event orphan sweep). The prefix
+              # condition keeps listing inside the app prefixes.
               Effect: Allow
               Action:
                 - s3:ListBucket
                 - s3:ListBucketVersions
-                - s3:ListBucketMultipartUploads
-                - s3:GetBucketLocation
               Resource: !Sub "arn:aws:s3:::${BucketName}"
+              Condition:
+                StringLike:
+                  s3:prefix:
+                    - "originals/*"
+                    - "previews/*"
+                    - "snapfind/events/*"
       Events:
         ApiProxy:
           Type: HttpApi
@@ -257,95 +301,115 @@ Resources:
       Handler: lambda_handler.derivative_handler
       MemorySize: 1536
       Timeout: 300
+      # Async failures (S3 notification / daily schedule) that exhaust
+      # Lambda retries land in DerivativeDLQ instead of vanishing.
+      # NOTE: derivative_handler catches per-record errors and returns
+      # success, so most per-photo failures still will NOT reach the
+      # DLQ; they surface as status=failed in DynamoDB / admin Retry.
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt DerivativeDLQ.Arn
       Environment:
         Variables:
           S3_BUCKET: !Ref BucketName
-          USERS_TABLE: !Ref UsersTable
-          GALLERIES_TABLE: !Ref GalleriesTable
+          # No USERS/GALLERIES/RATE_LIMIT table env: this function
+          # never touches them (admin seeding is skipped here because
+          # ADMIN_PASSWORD is deliberately absent, below).
           MEDIA_TABLE: !Ref MediaTable
           EVENTS_TABLE: !Ref EventsTable
           EVENT_MEDIA_TABLE: !Ref EventMediaTable
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
-          FRONTEND_URL: https://dknott.dknottphotography.in
-          BACKEND_URL: ""
-          GALLERY_TOKEN_TTL_HOURS: !Ref GalleryTokenTtlHours
+          FRONTEND_URL: !Ref FrontendUrl
+          BACKEND_URL: !If
+            - HasBackendUrl
+            - !Ref BackendUrl
+            - !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
           # Deliberately NO admin password / JWT secret here: this
           # function only reacts to S3 events.
+      # Least privilege for derivative_handler + daily expiry only:
+      # no users/galleries/rate-limit tables, no Rekognition search
+      # (guest search is ApiFunction-only), S3 read originals, write
+      # derivatives, delete only expired-event objects.
       Policies:
         - Statement:
-            - Sid: DynamoDbMediaAndEventTablesCrud
+            - Sid: DynamoMedia
               Effect: Allow
               Action:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
-                - dynamodb:UpdateItem
+              Resource: !GetAtt MediaTable.Arn
+            - Sid: DynamoEvents
+              # GetItem (event lookup), Scan (list_all_events for the
+              # daily expiry), DeleteItem (expired event row).
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Scan
+                - dynamodb:DeleteItem
+              Resource: !GetAtt EventsTable.Arn
+            - Sid: DynamoEventMedia
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:DeleteItem
                 - dynamodb:Query
-                - dynamodb:Scan
-                - dynamodb:BatchGetItem
-                - dynamodb:BatchWriteItem
-                - dynamodb:ConditionCheckItem
-                - dynamodb:DescribeTable
               Resource:
-                - !GetAtt MediaTable.Arn
-                - !Sub "${MediaTable.Arn}/index/*"
-                - !GetAtt EventsTable.Arn
-                - !Sub "${EventsTable.Arn}/index/*"
                 - !GetAtt EventMediaTable.Arn
                 - !Sub "${EventMediaTable.Arn}/index/*"
             - Sid: RekognitionCreateCollection
-              # CreateCollection has no resource-level ARN in IAM.
+              # CreateCollection has no resource-level ARN in IAM, so
+              # this one action cannot be scoped below "*".
               Effect: Allow
               Action: rekognition:CreateCollection
               Resource: "*"
             - Sid: RekognitionEventCollections
-              # Guest search + admin delete/reindex, scoped to this
-              # app's snapfind-<slug> collections only.
+              # Face indexing on upload + collection delete on expiry.
+              # No SearchFacesByImage here.
               Effect: Allow
               Action:
                 - rekognition:DeleteCollection
                 - rekognition:IndexFaces
-                - rekognition:SearchFacesByImage
                 - rekognition:DeleteFaces
-                - rekognition:ListFaces
-                - rekognition:DescribeCollection
               Resource: !Sub "arn:aws:rekognition:${AWS::Region}:${AWS::AccountId}:collection/snapfind-*"
-            - Sid: S3EventObjects
+            - Sid: S3ReadOriginals
+              Effect: Allow
+              Action: s3:GetObject
+              Resource:
+                - !Sub "arn:aws:s3:::${BucketName}/originals/*"
+                - !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
+            - Sid: S3WriteDerivatives
+              # Watermarked preview/full/poster writes carry the
+              # moments-tier tag, hence PutObjectTagging.
               Effect: Allow
               Action:
-                - s3:GetObject
                 - s3:PutObject
+                - s3:PutObjectTagging
+              Resource:
+                - !Sub "arn:aws:s3:::${BucketName}/previews/*"
+                - !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
+            - Sid: S3DeleteExpiredEventObjects
+              Effect: Allow
+              Action:
                 - s3:DeleteObject
                 - s3:DeleteObjectVersion
-                - s3:GetObjectTagging
-                - s3:PutObjectTagging
-                - s3:DeleteObjectTagging
-                - s3:AbortMultipartUpload
-                - s3:ListMultipartUploadParts
               Resource: !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
-            - Sid: S3ObjectsInMediaBucket
-              Effect: Allow
-              Action:
-                - s3:GetObject
-                - s3:PutObject
-                - s3:DeleteObject
-                - s3:DeleteObjectVersion
-                - s3:GetObjectTagging
-                - s3:PutObjectTagging
-                - s3:DeleteObjectTagging
-                - s3:AbortMultipartUpload
-                - s3:ListMultipartUploadParts
-              Resource: !Sub "arn:aws:s3:::${BucketName}/*"
-            - Sid: S3ListMediaBucket
+            - Sid: S3ListEventPrefix
               Effect: Allow
               Action:
                 - s3:ListBucket
                 - s3:ListBucketVersions
-                - s3:ListBucketMultipartUploads
-                - s3:GetBucketLocation
               Resource: !Sub "arn:aws:s3:::${BucketName}"
+              Condition:
+                StringLike:
+                  s3:prefix:
+                    - "snapfind/events/*"
+            - Sid: SqsSendToDerivativeDlq
+              Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt DerivativeDLQ.Arn
       Events:
         # Daily expired-event cleanup (retention default 60 days):
         # derivative_handler dispatches on source=aws.events.
@@ -355,6 +419,24 @@ Resources:
             Schedule: rate(1 day)
             Description: Delete expired SnapFind events (S3+DynamoDB+faces)
             Enabled: true
+
+  # Dead-letter queue for DerivativeFunction async invocations.
+  # 14-day retention (SQS max) so a failed expiry/indexing event can
+  # be inspected and replayed manually; there is no automatic
+  # redrive consumer. Alarm note (not created here, no SNS topic in
+  # this stack): CloudWatch alarm on
+  # ApproximateNumberOfMessagesVisible > 0 for 5 min -> notify.
+  # Other recommended alarms, same reason documented not created:
+  # Lambda Errors >= 1 (both functions), Lambda Throttles > 0,
+  # API Gateway 5xx > 0, DynamoDB ThrottledRequests > 0 per table.
+  # Create them once an SNS topic / alert email exists; alarms with
+  # no actions would only look monitored.
+  DerivativeDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 60
 
   # Lets S3 invoke the derivative function. The notification itself is
   # configured on the pre-existing bucket with one CLI command after
@@ -380,8 +462,11 @@ Resources:
   #   events    2/2 + slug-index    1/1 + admin-index 1/1 = 4/4
   #   snapmedia 2/2 + event-index   1/1 = 3/3
   #   TOTAL                                 24 RCU / 24 WCU  (< 25/25)
-  # Point-in-time recovery is left off (it is billed per GB-month);
-  # DeletionPolicy Retain keeps the data if the stack is ever deleted.
+  # Point-in-time recovery is ON for the five data tables (35-day
+  # continuous backup, billed per GB-month of table size; these
+  # tables are small). RateLimitsTable is exempt: ephemeral TTL
+  # counters, nothing to restore. DeletionPolicy Retain keeps the
+  # data if the stack is ever deleted.
   UsersTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -412,6 +497,8 @@ Resources:
             WriteCapacityUnits: 2
       SSESpecification:
         SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
 
   GalleriesTable:
     Type: AWS::DynamoDB::Table
@@ -454,6 +541,8 @@ Resources:
             WriteCapacityUnits: 2
       SSESpecification:
         SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
 
   MediaTable:
     Type: AWS::DynamoDB::Table
@@ -485,6 +574,8 @@ Resources:
             WriteCapacityUnits: 2
       SSESpecification:
         SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
 
   EventsTable:
     Type: AWS::DynamoDB::Table
@@ -527,6 +618,8 @@ Resources:
             WriteCapacityUnits: 1
       SSESpecification:
         SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
 
   EventMediaTable:
     Type: AWS::DynamoDB::Table
@@ -558,6 +651,8 @@ Resources:
             WriteCapacityUnits: 1
       SSESpecification:
         SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
 
   # Fixed-window rate-limit/lockout counters (PIN, login, selfie
   # search). On-demand billing: the provisioned tables above already
@@ -597,6 +692,15 @@ Outputs:
   DerivativeFunctionName:
     Description: Derivative (preview builder) Lambda function name.
     Value: !Ref DerivativeFunction
+  DerivativeDLQArn:
+    Description: >-
+      Derivative dead-letter queue. Check depth after deploys /
+      expiry runs; messages here are async invocations that
+      exhausted Lambda retries.
+    Value: !GetAtt DerivativeDLQ.Arn
+  FrontendUrl:
+    Description: Frontend origin wired into API CORS and FRONTEND_URL.
+    Value: !Ref FrontendUrl
   DerivativeFunctionArn:
     Description: Derivative function ARN (needed for the bucket notification).
     Value: !GetAtt DerivativeFunction.Arn
@@ -621,7 +725,7 @@ Outputs:
       Full JSON + verification in README; this is the short form.
     Value: !Sub >-
       aws s3api put-bucket-cors --bucket ${BucketName}
-      --cors-configuration '{"CORSRules":[{"AllowedOrigins":["${FrontendUrl}","http://localhost:3000"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["*"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":3600}]}'
+      --cors-configuration '{"CORSRules":[{"AllowedOrigins":["${FrontendUrl}"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["content-type"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":3600}]}'
   BucketNotificationCommand:
     Description: >-
       One-time bucket notification so originals trigger the derivative

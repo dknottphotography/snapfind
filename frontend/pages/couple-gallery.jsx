@@ -20,6 +20,7 @@ import {
   submitGalleryVisitor,
   countGalleryDownload,
   galleryShareUrl,
+  safeHttpsUrl,
 } from "../lib/api";
 
 // STANDALONE PAGE — the couple's private gallery.
@@ -618,6 +619,7 @@ export default function CoupleGallery() {
                   }}
                   placeholder="Paste your gallery link or code"
                   aria-label="Gallery link or code"
+                  maxLength={2048}
                   className="w-full rounded-[14px] border border-hairline bg-white px-4 py-3.5 text-[15px] text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.16)]"
                 />
                 <button
@@ -891,9 +893,9 @@ export default function CoupleGallery() {
                 {formatGalleryDate(galleryMeta?.gallery_date || eventInfo.gallery_date)}
               </p>
             )}
-            {galleryMeta?.cta?.text && (
+            {galleryMeta?.cta?.text && safeHttpsUrl(galleryMeta.cta.url) && (
               <p className="mt-5 text-center">
-                <a href={galleryMeta.cta.url || "#"} target="_blank" rel="noreferrer"
+                <a href={safeHttpsUrl(galleryMeta.cta.url)} target="_blank" rel="noopener noreferrer"
                   className="inline-flex min-h-[48px] items-center rounded-full px-6 text-sm font-bold"
                   style={{ backgroundColor: theme.accent, backgroundImage: theme.buttonGradient, color: theme.onAccent || theme.ground }}>
                   {galleryMeta.cta.text}
@@ -917,8 +919,8 @@ export default function CoupleGallery() {
                   Please share your details with the photographer.</p>
                 {visitorError && <p className="mt-2 text-[13px] text-[#B32626]">{visitorError}</p>}
                 <div className="mt-3 grid gap-2">
-                  {[["name", "Your name", "text"], ["email", "Email", "email"], ["phone", "Mobile number", "tel"]].map(([k, ph, type]) => (
-                    <input key={k} type={type} required={k === "name"} placeholder={ph}
+                  {[["name", "Your name", "text", 120], ["email", "Email", "email", 254], ["phone", "Mobile number", "tel", 20]].map(([k, ph, type, max]) => (
+                    <input key={k} type={type} required={k === "name"} placeholder={ph} maxLength={max}
                       value={visitor[k]} onChange={(e) => setVisitor({ ...visitor, [k]: e.target.value })}
                       className="min-h-[48px] rounded-[14px] border px-3.5 text-sm outline-none"
                       style={{ borderColor: theme.line, backgroundColor: theme.ground, color: theme.text }} />

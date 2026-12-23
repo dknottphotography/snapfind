@@ -409,7 +409,8 @@ class EventsApiTest(unittest.TestCase):
         _, media = self._upload_photo(ev)
         self.assertEqual(media["status"], "ready")
         self.assertEqual(media["index_status"], "failed")
-        self.assertIn("ProvisionedThroughput", 
+        # Generic admin-facing error; raw AWS detail stays in logs.
+        self.assertIn("Face indexing failed",
                       self.store.get_event_media(media["id"]).index_error)
         resp = self.client.get(f"/api/admin/events/{ev['id']}/stats",
                                headers=self.h)
@@ -439,7 +440,7 @@ class EventsApiTest(unittest.TestCase):
         self.assertEqual(data["count"], 1)
         match = data["matches"][0]
         self.assertEqual(match["media_id"], up["media_id"])
-        self.assertEqual(match["similarity"], 97.5)
+        self.assertNotIn("similarity", match)  # not exposed to guests
         self.assertIn("-preview.jpg", match["preview_url"])
         self.assertIn("-full.jpg", match["full_url"])
         self.assertNotIn("originals/", match["preview_url"]
