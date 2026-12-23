@@ -1675,7 +1675,7 @@ export default function AdminPage() {
                         onPick={(f) => { setGalleryFolderFilter(f); setGalleryFolder(f); setMediaSearch(""); }} />
                     )}
                     {(galleryMedia.length > 0 || galleryFoldersPresent.length > 0) && (
-                      <div className="scrollbar-hide -mx-4 mt-5 flex gap-2.5 overflow-x-auto px-4 pb-1.5 sm:-mx-6 sm:px-6" aria-label="Albums">
+                      <div className="scrollbar-hide -mx-4 mt-3 flex gap-2.5 overflow-x-auto px-4 pb-2 pt-2.5 [scroll-padding-inline:16px] sm:-mx-6 sm:px-6 sm:[scroll-padding-inline:24px]" aria-label="Albums">
                         {["All", ...galleryFoldersPresent].map((f) => {
                           const items = f === "All" ? galleryMedia : galleryMedia.filter((m) => (m.folder || "General") === f);
                           const cover = items.find((m) => m.media_type !== "video" && m.status === "ready" && !brokenPreviewIds.has(m.id) && (m.display_url || m.url)) || items.find((m) => m.media_type !== "video" && m.clean_url);
@@ -1708,6 +1708,7 @@ export default function AdminPage() {
                           className="flex w-[110px] shrink-0 flex-col items-center justify-center gap-1 rounded-[16px] border border-dashed border-[var(--ws-line)] text-[12.5px] font-bold transition hover:bg-[var(--ws-soft)]">
                           <IconPlus size={18}/> Create album
                         </button>
+                        <span aria-hidden="true" className="w-1 shrink-0" />
                       </div>
                     )}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
