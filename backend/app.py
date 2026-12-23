@@ -265,10 +265,12 @@ def _rate_key(kind: str, ident: str) -> str:
 
 
 def _too_many(retry_after: int):
+    minutes = max(1, -(-int(retry_after) // 60))
     resp = jsonify({
-        "error": "Too many attempts. Please wait a few minutes "
-                 "and try again.",
+        "error": "Too many incorrect attempts. Please try again in "
+                 f"{minutes} minute{'s' if minutes != 1 else ''}.",
         "retry_after": retry_after,
+        "locked": True,
     })
     resp.status_code = 429
     resp.headers["Retry-After"] = str(retry_after)
@@ -284,11 +286,19 @@ def _lockout_response(key: str):
     return _too_many(retry) if retry else None
 
 
-def _record_failure(key: str) -> None:
+def _record_failure(key: str):
+    """Record a failed attempt; return a 429 lockout response when
+    this failure reaches the limit (so the timer starts on the 5th
+    wrong try, not the 6th), else None."""
     try:
-        store().rate_limit_hit(key, FAIL_WINDOW_SECONDS)
+        hits = store().rate_limit_hit(key, FAIL_WINDOW_SECONDS)
+        if hits >= FAIL_LIMIT:
+            retry = store().rate_limit_retry_after(key, FAIL_LIMIT) \
+                or FAIL_WINDOW_SECONDS
+            return _too_many(retry)
     except Exception:
         pass
+    return None
 
 
 def _clear_failures(key: str) -> None:
@@ -756,8 +766,10 @@ def gallery_unlock(slug):
     elif gallery.check_guest_pin(passcode):
         role = "guest"
     else:
-        _record_failure(key)
+        locked = _record_failure(key)
         _bump_gallery_counter(gallery, "incorrect_pin_attempts")
+        if locked:
+            return locked
         return jsonify({"error": "Wrong passcode — ask your photographer for the gallery passcode."}), 401
     _clear_failures(key)
     _bump_gallery_counter(gallery, "pin_opens")
@@ -969,7 +981,9 @@ def login():
     ensure_admin()
     user = store().get_user_by_email(email, product)
     if not user or not user.check_password(password):
-        _record_failure(key)
+        locked = _record_failure(key)
+        if locked:
+            return locked
         return jsonify({"error": "Invalid email or password."}), 401
     _clear_failures(key)
     if not user.is_active:
@@ -2320,8 +2334,10 @@ def event_unlock(slug):
     data = request.get_json(force=True, silent=True) or {}
     pin = str(data.get("pin") or data.get("passcode") or "").strip()
     if not event.check_pin(pin):
-        _record_failure(key)
+        locked = _record_failure(key)
         _bump_event_counter(event, "incorrect_pin_attempts")
+        if locked:
+            return locked
         return jsonify({"error": "Wrong PIN — ask your photographer "
                                  "for the event PIN."}), 401
     _clear_failures(key)
@@ -2371,8 +2387,10 @@ def event_search(slug):
             return locked
         if not _guest_pin_ok(event, supplied_pin):
             if supplied_pin:
-                _record_failure(pin_key)
+                locked = _record_failure(pin_key)
                 _bump_event_counter(event, "incorrect_pin_attempts")
+                if locked:
+                    return locked
             return jsonify({"error": "This event needs its PIN.",
                             "pin_required": True}), 401
         if supplied_pin:

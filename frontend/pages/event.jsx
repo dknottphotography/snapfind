@@ -135,7 +135,9 @@ export default function EventPage() {
       setError(
         err.status === 401 || err.status === 403
           ? "Wrong PIN — check with your photographer and try again."
-          : err.status === 429
+          : err.status === 429 && (err.retryAfter || err.data?.retry_after)
+            ? `Too many incorrect PINs. Please try again in ${Math.max(1, Math.ceil((err.retryAfter || err.data.retry_after) / 60))} minute${Math.ceil((err.retryAfter || err.data.retry_after) / 60) === 1 ? "" : "s"}.`
+            : err.status === 429
             ? "This event has reached its photo-search limit. Please ask your photographer for help."
             : err.status === 410
               ? "This event has ended and its photos have been removed. Please ask your photographer."

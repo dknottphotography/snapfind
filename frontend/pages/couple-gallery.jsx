@@ -153,6 +153,7 @@ export default function CoupleGallery() {
   const [pin, setPin] = useState("");
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState("");
+  const [lockSeconds, setLockSeconds] = useState(0);
 
   // Media
   const [unlocked, setUnlocked] = useState(false);
@@ -258,8 +259,16 @@ export default function CoupleGallery() {
     }
   };
 
+  // Lockout countdown after 5 wrong PINs (backend 429 + retry_after).
+  useEffect(() => {
+    if (lockSeconds <= 0) return;
+    const t = setInterval(
+      () => setLockSeconds((s) => Math.max(0, s - 1)), 1000);
+    return () => clearInterval(t);
+  }, [lockSeconds > 0]);
+
   const attemptUnlock = async (code) => {
-    if (unlocking || code.length !== 4) return;
+    if (unlocking || lockSeconds > 0 || code.length !== 4) return;
     setUnlocking(true);
     setUnlockError("");
     try {
@@ -268,7 +277,12 @@ export default function CoupleGallery() {
       setPin("");
       await fetchMedia(data.token);
     } catch (err) {
-      setUnlockError(err.message);
+      if (err.status === 429) {
+        setLockSeconds(err.retryAfter || err.data?.retry_after || 900);
+        setUnlockError("");
+      } else {
+        setUnlockError(err.message);
+      }
       setPin("");
       setShake(true);
       setTimeout(() => setShake(false), 600);
@@ -758,7 +772,7 @@ export default function CoupleGallery() {
                 <div className={`mt-4 ${shake ? "animate-shake" : ""}`}>
                   <PinBoxes
                     value={pin}
-                    disabled={unlocking}
+                    disabled={unlocking || lockSeconds > 0}
                     onChange={(v) => {
                       setPin(v);
                       setUnlockError("");
@@ -766,7 +780,15 @@ export default function CoupleGallery() {
                   />
                 </div>
 
-                {unlockError && (
+                {lockSeconds > 0 ? (
+                  <p role="alert" className="mt-4 max-w-[320px] rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-center text-sm font-medium text-[#B32626]">
+                    Too many incorrect PINs. Please try again in{" "}
+                    <span className="font-bold tabular-nums">
+                      {Math.floor(lockSeconds / 60)}:
+                      {String(lockSeconds % 60).padStart(2, "0")}
+                    </span>
+                  </p>
+                ) : unlockError && (
                   <p role="alert" className="mt-4 text-sm font-medium text-danger">
                     Incorrect PIN. Please try again — or ask your photographer
                     for the gallery PIN.
@@ -781,10 +803,13 @@ export default function CoupleGallery() {
                 <button
                   type="button"
                   onClick={() => attemptUnlock(pin)}
-                  disabled={unlocking || pin.length !== 4}
+                  disabled={unlocking || lockSeconds > 0 || pin.length !== 4}
                   className="btn-primary mt-7 w-full max-w-[320px]"
                 >
-                  {unlocking ? "Checking…" : "Open gallery"}
+                  {unlocking ? "Checking…"
+                    : lockSeconds > 0
+                      ? `Try again in ${Math.floor(lockSeconds / 60)}:${String(lockSeconds % 60).padStart(2, "0")}`
+                      : "Open gallery"}
                 </button>
 
                 <p className="mt-8 max-w-[320px] text-[12px] leading-relaxed text-warmgrey">

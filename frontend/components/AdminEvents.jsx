@@ -708,9 +708,6 @@ export default function AdminEvents({ demoMode = false }) {
                       {selected.photos_indexed != null && (
                         <span>{selected.photos_indexed} face-indexed</span>
                       )}
-                      {selected.incorrect_pin_attempts != null && (
-                        <span>{selected.incorrect_pin_attempts} incorrect PINs</span>
-                      )}
                       {selected.searches != null && (
                         <span>
                           {selected.searches} searches

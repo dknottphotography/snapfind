@@ -133,10 +133,16 @@ class SecurityTest(unittest.TestCase):
     # H1 ----------------------------------------------------------------
     def test_gallery_pin_lockout_after_5_fails(self):
         g = self._gallery_with_pin()
-        for _ in range(5):
+        for _ in range(4):
             resp = self.client.post(f"/api/gallery/{g['slug']}/unlock",
                                     json={"passcode": "0000"})
             self.assertEqual(resp.status_code, 401)
+        # 5th wrong PIN starts the lockout timer immediately.
+        resp = self.client.post(f"/api/gallery/{g['slug']}/unlock",
+                                json={"passcode": "0000"})
+        self.assertEqual(resp.status_code, 429)
+        self.assertIn("15 minutes", resp.get_json()["error"])
+        self.assertGreater(resp.get_json()["retry_after"], 0)
         # Even the correct PIN is locked out now.
         resp = self.client.post(f"/api/gallery/{g['slug']}/unlock",
                                 json={"passcode": "1234"})
@@ -164,9 +170,11 @@ class SecurityTest(unittest.TestCase):
 
     def test_login_lockout_after_5_fails(self):
         self._make_user("victim@test.local")
-        for _ in range(5):
+        for _ in range(4):
             resp = self._login("victim@test.local", password="wrong-pass")
             self.assertEqual(resp.status_code, 401)
+        resp = self._login("victim@test.local", password="wrong-password")
+        self.assertEqual(resp.status_code, 429)
         resp = self._login("victim@test.local")  # correct, but locked
         self.assertEqual(resp.status_code, 429)
 
@@ -179,10 +187,14 @@ class SecurityTest(unittest.TestCase):
             "name": "Reception", "pin": "4321"}, headers=eh)
         self.assertEqual(resp.status_code, 201, resp.get_json())
         slug = resp.get_json()["event"]["slug"]
-        for _ in range(5):
+        for _ in range(4):
             resp = self.client.post(f"/api/events/{slug}/unlock",
                                     json={"pin": "0000"})
             self.assertEqual(resp.status_code, 401)
+        resp = self.client.post(f"/api/events/{slug}/unlock",
+                                json={"pin": "0000"})
+        self.assertEqual(resp.status_code, 429)
+        self.assertIn("minutes", resp.get_json()["error"])
         resp = self.client.post(f"/api/events/{slug}/unlock",
                                 json={"pin": "4321"})
         self.assertEqual(resp.status_code, 429)
