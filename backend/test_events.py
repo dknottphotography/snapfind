@@ -231,6 +231,10 @@ class EventsApiTest(unittest.TestCase):
         expires = datetime.fromisoformat(ev["expires_at"])
         self.assertEqual(expires - created, timedelta(days=60))
         self.assertTrue(ev["join_url"].endswith(f"/event?slug={ev['slug']}"))
+        # Pretty share link on the frontend domain, never execute-api.
+        self.assertTrue(ev["share_url"].endswith(f"/e/{ev['slug']}"),
+                        ev["share_url"])
+        self.assertNotIn("execute-api", ev["share_url"])
         self.assertEqual(ev["stats"]["photos"], 0)
         self.assertEqual(ev["stats"]["searches_remaining"], 2000)
         # slug dedupe + list + detail + qr data/png

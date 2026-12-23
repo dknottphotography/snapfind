@@ -1,4 +1,14 @@
 {
+  "rewrites": [
+    {
+      "source": "/g/:slug",
+      "destination": "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com/api/gallery/:slug/share"
+    },
+    {
+      "source": "/e/:slug",
+      "destination": "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com/api/events/:slug/share"
+    }
+  ],
   "redirects": [
     {
       "source": "/couple-gallery",

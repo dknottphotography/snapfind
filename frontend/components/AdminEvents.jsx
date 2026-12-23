@@ -737,7 +737,7 @@ export default function AdminEvents({ demoMode = false }) {
                     <div className="mt-3 flex flex-wrap gap-2.5">
                       <a
                         href={`https://wa.me/?text=${encodeURIComponent(
-                          `Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${joinUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`
+                          `Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${shareUrl || joinUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`
                         )}`}
                         target="_blank"
                         rel="noreferrer"
@@ -757,7 +757,7 @@ export default function AdminEvents({ demoMode = false }) {
                         className={btnOutlineCls}><span className="inline-flex items-center gap-2"><IconShare size={16} /> Share…</span></button>
                       <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
                         title={selected.name} url={shareUrl || joinUrl}
-                        text={`Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${joinUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`}
+                        text={`Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${shareUrl || joinUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`}
                         qrUrl={qrPngDataUrl(joinUrl, 1024)} />
                     </div>
 

@@ -320,20 +320,33 @@ export const reprocessGalleryMedia = (mediaId) =>
 export const deleteGalleryMedia = (mediaId) =>
   api(`/api/admin/gallery-media/${mediaId}`, { method: "DELETE" });
 
-// WhatsApp/copy share link: backend OG page with per-gallery preview
-// image; humans are redirected to the gallery. (Direct gallery link
-// has no og:image, so WhatsApp showed no picture.)
+// WhatsApp/copy share link on the pretty site domain: /g/<slug>
+// (events /e/<slug>) is rewritten by Vercel (frontend/vercel.json) to
+// the backend OG page — crawlers get the per-gallery preview image,
+// humans are redirected to the gallery. Never share the raw
+// execute-api URL. Origin-aware so local/preview builds share their
+// own host; falls back to the production domain off-browser.
 // Seeded studio contact: WhatsApp share shows this when gallery and
 // account contact are both empty. Editable in admin account settings.
 export const DEFAULT_CONTACT_NUMBER = "+919110708256";
 
+export const SITE_URL = (
+  process.env.NEXT_PUBLIC_SITE_URL || "https://dknott.dknottphotography.in"
+).replace(/\/+$/, "");
+
+const siteOrigin = () =>
+  typeof window !== "undefined" && window.location?.origin
+    ? window.location.origin
+    : SITE_URL;
+
 export const galleryShareUrl = (slug) =>
-  `${API_URL}/api/gallery/${encodeURIComponent(slug)}/share`;
+  `${siteOrigin()}/g/${encodeURIComponent(slug)}`;
 
 export const eventShareUrl = (slug) =>
-  `${API_URL}/api/events/${encodeURIComponent(slug)}/share`;
+  `${siteOrigin()}/e/${encodeURIComponent(slug)}`;
 
-// Absolute URL of a gallery's QR code image (encodes the share link).
+// Absolute URL of a gallery's QR code image (encodes the direct
+// gallery link — QR stays direct, no OG redirect hop).
 export const galleryQrUrl = (slug) =>
   `${API_URL}/api/gallery/${encodeURIComponent(slug)}/qr.png`;
 

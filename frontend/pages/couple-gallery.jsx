@@ -359,7 +359,8 @@ export default function CoupleGallery() {
 
   const copyLink = async () => {
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      await navigator.clipboard.writeText(
+        slug ? galleryShareUrl(slug) : window.location.href);
       setCopied(true);
       showToast("Gallery link copied");
       setTimeout(() => setCopied(false), 2000);
