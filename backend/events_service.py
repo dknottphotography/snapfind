@@ -50,10 +50,12 @@ class SelfieError(EventServiceError):
 
 # ------------------------------------------------------------------ config
 def face_threshold() -> float:
+    """Clamped: a stray env value must not weaken face matching."""
     try:
-        return float(os.environ.get("EVENTS_FACE_THRESHOLD", "90"))
+        value = float(os.environ.get("EVENTS_FACE_THRESHOLD", "90"))
     except ValueError:
         return 90.0
+    return max(80.0, min(99.9, value))
 
 
 def default_search_cap() -> int:
@@ -218,6 +220,10 @@ def process_event_media(store, event, media, force_reindex: bool = False):
             and not force_reindex:
         return media
 
+    size = gallery_s3.object_size(media.s3_key)
+    if size is not None and size > gallery_s3.max_bytes_for("photo"):
+        raise GalleryStorageError(
+            f"This photo is over the {gallery_s3.MAX_PHOTO_MB} MB limit.")
     client = gallery_s3.get_client()
     try:
         data = client.get_object(
@@ -225,13 +231,14 @@ def process_event_media(store, event, media, force_reindex: bool = False):
     except Exception as exc:
         raise GalleryStorageError(
             "Could not download the original event photo from S3.") from exc
+    if not gallery_s3.magic_matches(data, media.filename or media.s3_key):
+        raise GalleryStorageError(
+            "This file's content does not match its photo type.")
 
     variant = gallery_s3.corner_variant(data)
     try:
-        import io as _io
-        from PIL import Image as _Img, ImageOps as _Ops
-        _probe = _Ops.exif_transpose(_Img.open(_io.BytesIO(data)))
-        _probe.load()
+        from PIL import ImageOps as _Ops
+        _probe = _Ops.exif_transpose(gallery_s3.open_image_checked(data))
         detected, score, _pos = gallery_s3.detect_existing_logo(_probe)
     except Exception:
         detected, score = False, 0.0
@@ -270,7 +277,9 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         media.index_error = None
     except Exception as exc:
         media.index_status = "failed"
-        media.index_error = str(exc)[:300]
+        print(f"[events] indexing failed media={media.id}: "
+              f"{type(exc).__name__}: {exc}")
+        media.index_error = "Face indexing failed; please retry."
         media.face_count = 0
         media.face_ids = []
     store.put_event_media(media)
@@ -299,7 +308,8 @@ def process_event_object(store, key: str) -> dict:
                 "face_count": media.face_count}
     except Exception as exc:
         print(f"[events-derivative] {key} failed: {exc}")
-        return {"key": key, "status": "failed", "error": str(exc)[:300]}
+        return {"key": key, "status": "failed",
+                "error": "Event photo processing failed."}
 
 
 # ------------------------------------------------------------- guest search
@@ -386,31 +396,38 @@ def delete_event_everything(store, event) -> dict:
     event. Returns a summary dict for the API response / expiry log.
     """
     media = store.list_event_media_by_event(event.id)
-    keys = []
-    for item in media:
-        keys.extend([item.s3_key, item.s3_preview_key, item.s3_full_key])
-    if keys:
-        gallery_s3.delete_media(keys)
-    orphans = _delete_prefix_objects(event.slug)
+    # Biometric data first: if the face collection cannot be deleted,
+    # keep every row (tombstone) so expiry/admin delete can retry —
+    # never orphan face data by deleting the only record of it.
     collection_deleted = False
     collection_error = None
     if rekognition_configured():
         try:
             collection_deleted = delete_collection(event.collection_id)
         except EventServiceError as exc:
-            collection_error = str(exc)[:300]
+            collection_error = "Face collection deletion failed."
+    if collection_error:
+        print(f"[events] collection delete failed event={event.slug}: "
+              f"{collection_error}; rows kept for retry")
+        return {"slug": event.slug, "media_deleted": 0,
+                "orphan_objects_swept": 0, "collection_deleted": False,
+                "collection_error": collection_error, "deleted": False}
+    keys = []
+    for item in media:
+        keys.extend([item.s3_key, item.s3_preview_key, item.s3_full_key])
+    if keys:
+        gallery_s3.delete_media(keys)
+    orphans = _delete_prefix_objects(event.slug)
     for item in media:
         store.delete_event_media(item.id)
     store.delete_event(event.id)
-    summary = {
+    return {
         "slug": event.slug,
         "media_deleted": len(media),
         "orphan_objects_swept": orphans,
         "collection_deleted": collection_deleted,
+        "deleted": True,
     }
-    if collection_error:
-        summary["collection_error"] = collection_error
-    return summary
 
 
 def expire_events(store, now: datetime = None) -> list:

@@ -150,10 +150,10 @@ export default function AdminPage() {
   const [passcodeInput, setPasscodeInput] = useState("");
   const [passcodeSaving, setPasscodeSaving] = useState(false);
   const [passcodeNote, setPasscodeNote] = useState("");
-  // PIN most recently saved in this visit. The backend never returns a
-  // PIN (it only reports has_passcode), so this is the only copy the
-  // WhatsApp message can include. Cleared when another gallery is picked.
-  const [savedPin, setSavedPin] = useState("");
+  // PIN most recently saved in this visit, kept in memory only for
+  // this gallery (never localStorage — audit 23 Dec 2026). Cleared
+  // when another gallery is picked, on logout and on page close.
+  const [savedPin, setSavedPin] = useState({ galleryId: null, pin: "" });
   // WhatsApp display picture: the admin-picked cover photo for the link
   // preview (NULL = first photo uploaded).
   const [coverSaving, setCoverSaving] = useState(false);
@@ -434,32 +434,15 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, selectedGalleryId]);
 
-  // Remember each gallery's PIN on this browser, so the WhatsApp message
-  // includes it every time — not just in the visit where it was set. The
-  // backend never sends the PIN back (it only stores a hash), so the
-  // browser is the only place it can live. A PIN saved for one gallery
-  // must never leak into another gallery's message.
-  const pinStorageKey = (galleryId) => `moments:pin:${galleryId}`;
-  const readStoredPin = (galleryId) => {
-    try {
-      return window.localStorage.getItem(pinStorageKey(galleryId)) || "";
-    } catch {
-      return "";
-    }
-  };
-  const storePin = (galleryId, pin) => {
-    try {
-      if (pin) window.localStorage.setItem(pinStorageKey(galleryId), pin);
-      else window.localStorage.removeItem(pinStorageKey(galleryId));
-    } catch {
-      // Private mode etc. — the message just won't carry the PIN.
-    }
-  };
+  // PINs are not persisted in the browser (audit 23 Dec 2026): the
+  // in-memory savedPin above only covers the visit where the PIN was
+  // set, and legacy "moments:pin:*" localStorage keys are purged by
+  // lib/api.js whenever auth state is touched.
 
   useEffect(() => {
     setBulkFolder("");
     setDeleteGalleryConfirm(null);
-    setSavedPin(selectedGalleryId ? readStoredPin(selectedGalleryId) : "");
+    setSavedPin({ galleryId: null, pin: "" });
     setPasscodeNote("");
     setCoverNote("");
     setRenameEditing(false);
@@ -495,7 +478,7 @@ export default function AdminPage() {
     setError("");
     try {
       await deleteGallery(selectedGallery.id);
-      storePin(selectedGallery.id, "");
+      setSavedPin({ galleryId: null, pin: "" });
       const rest = galleries.filter((g) => g.id !== selectedGallery.id);
       setGalleries(rest);
       setSelectedGalleryId(rest.length > 0 ? rest[0].id : null);
@@ -544,16 +527,17 @@ export default function AdminPage() {
             : g
         )
       );
-      // Keep the just-saved PIN for the WhatsApp message and remember it
-      // on this browser; the backend never sends it back, so this is the
-      // only place it exists.
-      setSavedPin(data.has_passcode ? pin : "");
-      storePin(selectedGalleryId, data.has_passcode ? pin : "");
+      // Keep the just-saved PIN in memory for this visit's WhatsApp
+      // message only — never written to browser storage.
+      setSavedPin({
+        galleryId: selectedGalleryId,
+        pin: data.has_passcode ? pin : "",
+      });
       if (data.gallery) setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId ? { ...g, ...data.gallery } : g));
       setPasscodeInput("");
       setPasscodeNote(
         data.has_passcode
-          ? "PIN saved — it's remembered on this browser and included in the WhatsApp message."
+          ? "PIN saved — included in the WhatsApp message for this visit only (not stored on this browser)."
           : "PIN removed — the gallery stays locked until a new one is set."
       );
     } catch (err) {
@@ -573,7 +557,9 @@ export default function AdminPage() {
     const lines = [
       `Hi! Your private photo gallery is ready: ${shareUrlFor(gallery)}`,
     ];
-    const pin = gallery.pin_display || savedPin;
+    const pin =
+      gallery.pin_display ||
+      (savedPin.galleryId === gallery.id ? savedPin.pin : "");
     if (pin) lines.push("", `Gallery PIN: ${pin}`);
     const contact = gallery.contact_number || me?.default_contact_number || DEFAULT_CONTACT_NUMBER;
     if (contact) lines.push("", `Contact: ${contact}`);
@@ -1146,7 +1132,7 @@ export default function AdminPage() {
               </div>
             )}
 
-          {error && !demoAdmin && (
+          {error && (
             <div className="mt-4 rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-sm font-medium text-[#B32626]">
               {error}
             </div>
@@ -1316,6 +1302,7 @@ export default function AdminPage() {
                     value={newGalleryName}
                     onChange={(e) => setNewGalleryName(e.target.value)}
                     placeholder="Couple's name"
+                    maxLength={120}
                     className={`${fieldCls} min-w-0 flex-1`}
                     style={{ color: PAPER }}
                   />
@@ -1518,8 +1505,11 @@ export default function AdminPage() {
                         ) : (
                           <p className="mt-2 text-[13px]" style={{ color: MUTED }}>
                             {selectedGallery.has_passcode
-                              ? savedPin
+                              ? savedPin.pin &&
+                                savedPin.galleryId === selectedGallery.id
                                 ? "PIN is set — it's included in the WhatsApp message above."
+                                : selectedGallery.pin_display
+                                  ? "PIN is set — it's included in the WhatsApp message above."
                                 : "PIN is set — type it again above and save to include it in the WhatsApp message."
                               : "No PIN yet — the gallery stays locked until you set one."}
                           </p>
@@ -1594,7 +1584,7 @@ export default function AdminPage() {
                       <span className="absolute -bottom-3 left-1/2 hidden h-6 w-6 -translate-x-1/2 rounded-full sm:block" style={{ backgroundColor: INK }} />
                       <span className="absolute -left-3 top-1/2 h-6 w-6 -translate-y-1/2 rounded-full sm:hidden" style={{ backgroundColor: INK }} />
                       <span className="absolute -right-3 top-1/2 h-6 w-6 -translate-y-1/2 rounded-full sm:hidden" style={{ backgroundColor: INK }} />
-                      {selectedGallery.gallery_url ? (
+                      {selectedGallery.gallery_url && !demoAdmin ? (
                         <>
                           <QrImage src={galleryQrUrl(selectedGallery.slug)}
                             alt={`QR code for ${selectedGallery.name} gallery`} />
@@ -1612,7 +1602,9 @@ export default function AdminPage() {
                         </>
                       ) : (
                         <p className="text-center text-[13px]" style={{ color: MUTED }}>
-                          Set a passcode to activate the link and QR code.
+                          {demoAdmin
+                            ? "QR code is disabled in demo preview."
+                            : "Set a passcode to activate the link and QR code."}
                         </p>
                       )}
                     </div>
@@ -1712,7 +1704,7 @@ export default function AdminPage() {
                       <input id="new-album-name" value={newFolderName}
                         onChange={(e) => setNewFolderName(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreateFolder(newFolderName); } }}
-                        placeholder="New album name" aria-label="New empty folder name"
+                        placeholder="New album name" aria-label="New empty folder name" maxLength={60}
                         className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--ws-line)] bg-[var(--ws-soft2)] px-4 text-sm outline-none placeholder:text-[var(--ws-muted)] focus:border-[var(--ws-accent)] sm:max-w-[240px]" />
                       <button type="button" disabled={folderCreating || !newFolderName.trim()}
                         onClick={() => handleCreateFolder(newFolderName)}
@@ -1886,7 +1878,7 @@ export default function AdminPage() {
                           <p className="mt-3 inline-block rounded-full bg-wine-soft px-4 py-1.5 font-mono text-sm font-bold tracking-wide text-wine">{folderDelete.name}</p>
                           <input autoFocus value={folderDelete.confirm}
                             onChange={(e) => setFolderDelete({ ...folderDelete, confirm: e.target.value, error: "" })}
-                            placeholder={`Type ${folderDelete.name} here`}
+                            placeholder={`Type ${folderDelete.name} here`} maxLength={60}
                             aria-label="Type folder name to confirm delete"
                             className={`${fieldCls} mt-4 w-full text-center`} style={{ color: PAPER }} />
                           <p className="mt-3 text-[12.5px] font-medium" style={{ color: folderDelete.confirm === folderDelete.name ? "#1E6B45" : MUTED }}>
@@ -2176,7 +2168,7 @@ export default function AdminPage() {
                             value={galleryFolderCustom}
                             onChange={(e) => setGalleryFolderCustom(e.target.value)}
                             onKeyDown={(e)=>{ if(e.key==="Enter" && galleryFolderCustom.trim() && !folderCreating) handleCreateFolder(galleryFolderCustom); }}
-                            placeholder="New album name, e.g. Bride Entry"
+                            placeholder="New album name, e.g. Bride Entry" maxLength={60}
                             className={`${fieldCls} min-w-0 flex-1 px-4 py-2.5`}
                             style={{ color: "var(--ws-text)" }}
                           />
@@ -2518,7 +2510,7 @@ export default function AdminPage() {
                 number in Gallery settings.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <input type="tel" placeholder="+91 98765 43210"
+                <input type="tel" placeholder="+91 98765 43210" maxLength={20}
                   aria-label="Default contact number"
                   className={`${fieldCls} min-w-0 flex-1 sm:max-w-sm`}
                   value={defaultContactInput ?? me?.default_contact_number ?? ""}

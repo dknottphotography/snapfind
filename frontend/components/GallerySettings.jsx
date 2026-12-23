@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   getGallerySettings, updateGallerySettings, setGalleryPasscode,
+  isDemoMode, safeHttpsUrl,
 } from "../lib/api";
 import { GALLERY_THEMES } from "./galleryThemes";
 import {
@@ -128,6 +129,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
 
   useEffect(() => { setG(gallery); }, [gallery]);
   useEffect(() => {
+    if (isDemoMode()) return; // demo preview: sample data, no real API
     let live = true;
     getGallerySettings(gallery.id)
       .then((d) => { if (live) { setG(d.gallery); setVisitors(d.visitors || []); } })
@@ -139,6 +141,10 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
     if (data.gallery) { setG(data.gallery); onChanged && onChanged(data.gallery); }
   };
   const save = async (fields, msg = "Saved.") => {
+    if (isDemoMode()) {
+      setNote("Demo preview — settings changes are disabled and nothing was sent.");
+      return;
+    }
     setBusy(true); setNote("");
     try { apply(await updateGallerySettings(g.id, fields)); setNote(msg); }
     catch (e) { setNote(e.message); }
@@ -289,20 +295,30 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
           {g.cta_enabled && (
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <label className="block"><span className={label}>Button text</span>
-                <input className={`${field} mt-1.5`} placeholder="Book your date"
+                <input className={`${field} mt-1.5`} placeholder="Book your date" maxLength={80}
                   defaultValue={g.cta_text || ""} disabled={readOnly}
                   onBlur={(e) => save({ cta_text: e.target.value })} /></label>
               <label className="block"><span className={label}>Button link</span>
-                <input className={`${field} mt-1.5`} placeholder="https://…"
+                <input className={`${field} mt-1.5`} placeholder="https://…" type="url" inputMode="url" maxLength={2048}
                   defaultValue={g.cta_url || ""} disabled={readOnly}
-                  onBlur={(e) => save({ cta_url: e.target.value })} /></label>
+                  onBlur={(e) => {
+                    const raw = e.target.value.trim();
+                    if (!raw) { save({ cta_url: "" }); return; }
+                    const safe = safeHttpsUrl(raw);
+                    if (!safe) {
+                      e.target.value = g.cta_url || "";
+                      setNote("Button link must be a full https:// address — not saved.");
+                      return;
+                    }
+                    save({ cta_url: safe });
+                  }} /></label>
             </div>)}
           <label className="mt-5 block">
             <span className={label}>
               <IconPhone size={15} className="mr-1.5 inline text-wine" />
               Contact number for WhatsApp message
             </span>
-            <input className={`${field} mt-1.5 sm:max-w-sm`} type="tel"
+            <input className={`${field} mt-1.5 sm:max-w-sm`} type="tel" maxLength={20}
               placeholder="+91 98765 43210" defaultValue={g.contact_number || ""}
               disabled={readOnly} key={g.contact_number || ""}
               onBlur={(e) => { if (e.target.value.trim() !== (g.contact_number || ""))
@@ -413,7 +429,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                   </li>))}
               </ul>)}
             <div className="mt-3 flex flex-wrap gap-2">
-              <input className={`${field} min-w-0 flex-[1_1_100%] sm:flex-1`} placeholder="Teammate's admin email"
+              <input className={`${field} min-w-0 flex-[1_1_100%] sm:flex-1`} placeholder="Teammate's admin email" type="email" maxLength={254}
                 value={collabEmail} onChange={(e) => setCollabEmail(e.target.value)} />
               <div className="grid flex-1 grid-cols-2 gap-1 rounded-full border border-hairline bg-ivory p-1 sm:flex-none"
                 role="group" aria-label="Collaborator role">

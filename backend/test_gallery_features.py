@@ -460,7 +460,7 @@ class GalleryFeaturesTest(unittest.TestCase):
         r = self.client.post(f"/api/admin/gallery-media/{m.id}/reprocess",
                              headers=self.h)
         self.assertEqual(r.status_code, 502, r.get_json())
-        self.assertIn("Could not read this photo", r.get_json()["error"])
+        self.assertIn("does not match its photo type", r.get_json()["error"])  # magic-byte rejection
         saved = self.store.get_media(m.id)
         self.assertEqual(saved.status, "failed")
         self.assertTrue(saved.processing_error)

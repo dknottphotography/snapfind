@@ -6,6 +6,47 @@
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
 
+// ---------- demo kill-switch ----------
+// Any page opened with ?demo=1 is a sample-data preview. It must never
+// reach the real API — not even with a stored admin token — so every
+// request helper below refuses before fetch/XHR, and API-backed image
+// URLs (QR/cover) resolve empty in demo. Demo screens act on local
+// sample state only.
+export function isDemoMode() {
+  if (typeof window === "undefined") return false;
+  try {
+    return new URLSearchParams(window.location.search).get("demo") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function demoBlockedError() {
+  const err = new Error(
+    "Demo preview — this action is disabled and nothing was sent."
+  );
+  err.code = "DEMO_MODE";
+  err.status = 0;
+  return err;
+}
+
+function assertNotDemo() {
+  if (isDemoMode()) throw demoBlockedError();
+}
+
+// Only https:// links may be rendered/saved as gallery CTA targets.
+// Rejects http:, javascript:, data:, protocol-relative and
+// credential-bearing URLs. Returns "" for anything unsafe/empty.
+export function safeHttpsUrl(value) {
+  try {
+    const u = new URL(String(value || "").trim());
+    if (u.protocol !== "https:" || u.username || u.password) return "";
+    return u.toString();
+  } catch {
+    return "";
+  }
+}
+
 /** Resolve a backend-provided path into a fully-qualified URL for <img> tags. */
 export function resolveUrl(u) {
   if (!u) return "";
@@ -33,7 +74,24 @@ function authKeys(product) {
   return { token: `${p}:token`, user: `${p}:user` };
 }
 
+// PINs are never persisted in the browser. Older builds saved them
+// under "moments:pin:<galleryId>"; purge any leftovers whenever auth
+// state is touched (load, login, logout, 401).
+function purgeStoredPins() {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("moments:pin:")) keys.push(k);
+    }
+    keys.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 function migrateLegacyAuth() {
+  purgeStoredPins();
   try {
     const legacyToken = localStorage.getItem("token");
     const legacyUser = localStorage.getItem("user");
@@ -80,9 +138,14 @@ export function saveAuth(token, user, product = "moments") {
 
 export function clearAuth(product = "moments") {
   migrateLegacyAuth();
+  purgeStoredPins();
   const keys = authKeys(product);
-  localStorage.removeItem(keys.token);
-  localStorage.removeItem(keys.user);
+  try {
+    localStorage.removeItem(keys.token);
+    localStorage.removeItem(keys.user);
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 export function authHeaders(product = "moments") {
@@ -103,7 +166,9 @@ export function productForPath(path) {
 // ---------- core request helper ----------
 
 async function api(path, { method = "GET", body, formData, product } = {}) {
-  const headers = { ...authHeaders(product || productForPath(path)) };
+  assertNotDemo();
+  const resolvedProduct = product || productForPath(path);
+  const headers = { ...authHeaders(resolvedProduct) };
   let payload;
   if (formData) {
     payload = formData; // browser sets multipart boundary automatically
@@ -127,6 +192,16 @@ async function api(path, { method = "GET", body, formData, product } = {}) {
   }
 
   if (!res.ok) {
+    // Expired/revoked admin session: drop the stored token/user and
+    // any legacy persisted PINs. Guest unlock/search 401s (wrong PIN)
+    // carry no admin Authorization header and never clear admin auth.
+    if (
+      res.status === 401 &&
+      headers.Authorization &&
+      (path.startsWith("/api/admin/") || path.startsWith("/api/auth/me"))
+    ) {
+      clearAuth(resolvedProduct);
+    }
     const msg =
       (data && (data.message || data.error)) || `Request failed (${res.status})`;
     const err = new Error(msg);
@@ -203,6 +278,7 @@ export const unlockGallery = (slug, passcode) =>
 
 // Media list — needs the gallery token (NOT the user login token).
 export async function getGalleryMedia(slug, token) {
+  assertNotDemo();
   const res = await fetch(
     `${API_URL}/api/gallery/${encodeURIComponent(slug)}/media`,
     { headers: { Authorization: `Bearer ${token}` } }
@@ -215,9 +291,12 @@ export async function getGalleryMedia(slug, token) {
     data = null;
   }
   if (!res.ok) {
-    throw new Error(
+    if (res.status === 401) clearGalleryToken(slug);
+    const err = new Error(
       (data && (data.message || data.error)) || `Request failed (${res.status})`
     );
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
@@ -230,43 +309,44 @@ export const createGallery = (name) =>
   api("/api/admin/galleries", { method: "POST", body: { name } });
 
 export const deleteGallery = (galleryId) =>
-  api(`/api/admin/galleries/${galleryId}`, { method: "DELETE" });
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}`, { method: "DELETE" });
 
 export const setGalleryPasscode = (galleryId, passcode, extra = {}) =>
-  api(`/api/admin/galleries/${galleryId}/passcode`, {
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/passcode`, {
     method: "PUT",
     body: { ...(passcode !== undefined ? { passcode } : {}), ...extra },
   });
 
 export const getGallerySettings = (galleryId) =>
-  api(`/api/admin/galleries/${galleryId}/settings`);
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/settings`);
 
 export const updateGallerySettings = (galleryId, fields) =>
-  api(`/api/admin/galleries/${galleryId}/settings`, {
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/settings`, {
     method: "PATCH", body: fields,
   });
 
 export const createGalleryFolder = (galleryId, name) =>
-  api(`/api/admin/galleries/${galleryId}/folders`, {
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/folders`, {
     method: "POST", body: { name },
   });
 
 export const deleteGalleryFolder = (galleryId, folder, confirm) =>
-  api(`/api/admin/galleries/${galleryId}/folder`, {
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/folder`, {
     method: "DELETE", body: { folder, confirm },
   });
 
 export const bulkGalleryMedia = (galleryId, action, mediaIds, folder) =>
-  api(`/api/admin/galleries/${galleryId}/media/bulk`, {
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media/bulk`, {
     method: "POST", body: { action, media_ids: mediaIds, folder },
   });
 
 export const reorderGalleryMedia = (galleryId, mediaIds) =>
-  api(`/api/admin/galleries/${galleryId}/media/order`, {
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media/order`, {
     method: "PUT", body: { media_ids: mediaIds },
   });
 
 export async function submitGalleryVisitor(slug, token, visitor) {
+  assertNotDemo();
   const res = await fetch(`${API_URL}/api/gallery/${encodeURIComponent(slug)}/visitor`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -278,48 +358,49 @@ export async function submitGalleryVisitor(slug, token, visitor) {
 }
 
 export function countGalleryDownload(slug, token) {
+  if (isDemoMode()) return;
   fetch(`${API_URL}/api/gallery/${encodeURIComponent(slug)}/download-count`, {
     method: "POST", headers: { Authorization: `Bearer ${token}` },
   }).catch(() => {});
 }
 
 export const setGalleryCover = (galleryId, mediaId) =>
-  api(`/api/admin/galleries/${galleryId}/cover`, {
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/cover`, {
     method: "PUT",
     body: { media_id: mediaId },
   });
 
 export const renameGallery = (galleryId, name) =>
-  api(`/api/admin/galleries/${galleryId}/rename`, {
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/rename`, {
     method: "PUT",
     body: { name },
   });
 
 export const setMediaWatermark = (mediaId, size, position) =>
-  api(`/api/admin/gallery-media/${mediaId}/watermark`, {
+  api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}/watermark`, {
     method: "PUT",
     body: { size, position },
   });
 
 export const setMediaEdit = (mediaId, edit, size, position, logoOverride) =>
-  api(`/api/admin/gallery-media/${mediaId}/edit`, {
+  api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}/edit`, {
     method: "PUT", body: { edit, size, position, logo_override: logoOverride },
   });
 
 export const setGalleryWatermark = (galleryId, size, position) =>
-  api(`/api/admin/galleries/${galleryId}/watermark`, {
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/watermark`, {
     method: "PUT",
     body: { size, position },
   });
 
 export const listGalleryMedia = (galleryId) =>
-  api(`/api/admin/galleries/${galleryId}/media`);
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media`);
 
 export const reprocessGalleryMedia = (mediaId) =>
-  api(`/api/admin/gallery-media/${mediaId}/reprocess`, { method: "POST" });
+  api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}/reprocess`, { method: "POST" });
 
 export const deleteGalleryMedia = (mediaId) =>
-  api(`/api/admin/gallery-media/${mediaId}`, { method: "DELETE" });
+  api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}`, { method: "DELETE" });
 
 // WhatsApp/copy share link on the pretty site domain: /g/<slug>
 // (events /e/<slug>) is rewritten by Vercel (frontend/vercel.json) to
@@ -349,12 +430,16 @@ export const eventShareUrl = (slug) =>
 // Absolute URL of a gallery's QR code image (encodes the direct
 // gallery link — QR stays direct, no OG redirect hop).
 export const galleryQrUrl = (slug) =>
-  `${API_URL}/api/gallery/${encodeURIComponent(slug)}/qr.png`;
+  isDemoMode()
+    ? ""
+    : `${API_URL}/api/gallery/${encodeURIComponent(slug)}/qr.png`;
 
 // Stable watermarked cover image for a gallery (branded card when the
 // gallery has no photo yet) — same image WhatsApp previews use.
 export const galleryCoverUrl = (slug) =>
-  `${API_URL}/api/gallery/${encodeURIComponent(slug)}/share.jpg`;
+  isDemoMode()
+    ? ""
+    : `${API_URL}/api/gallery/${encodeURIComponent(slug)}/share.jpg`;
 
 /**
  * Upload gallery photos/videos directly to S3, 10 files in parallel
@@ -422,6 +507,7 @@ function putFileToS3(file, upload, report, hooks) {
 }
 
 export async function uploadGalleryMediaProgress(galleryId, files, onProgress, hooks, folder) {
+  assertNotDemo();
   const list = [...files];
   const allMedia = [];
   let mediaCount = null;
@@ -572,7 +658,7 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
 export const listUsers = () => api("/api/admin/users");
 
 export const updateUser = (id, data) =>
-  api(`/api/admin/users/${id}`, { method: "PATCH", body: data });
+  api(`/api/admin/users/${encodeURIComponent(id)}`, { method: "PATCH", body: data });
 
 // ---------- guest Events (QR -> selfie -> only-my-photos) ----------
 //
@@ -703,6 +789,7 @@ export const getEventStats = (eventId) =>
  * Resolves { uploaded, errors }; per-file failures land in `errors`.
  */
 export async function uploadEventPhotosProgress(eventId, files, onProgress) {
+  assertNotDemo();
   const list = [...files];
   const errors = [];
   let uploaded = 0;

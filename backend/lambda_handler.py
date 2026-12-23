@@ -76,11 +76,11 @@ def derivative_handler(event, context):
             # Never fail the whole batch.
             try:
                 item.status = "failed"
-                item.processing_error = str(exc)[:300]
+                item.processing_error = str(exc)[:300]  # curated storage msg
                 store.put_media(item)
             except Exception:
                 pass
             print(f"[derivative] {key} failed: {exc}")
             results.append({"key": key, "status": "failed",
-                            "error": str(exc)[:300]})
+                            "error": "Derivative generation failed."})
     return {"results": results}

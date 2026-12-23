@@ -482,6 +482,17 @@ export default function AdminEvents({ demoMode = false }) {
         deleted when retention ends.
       </p>
 
+      {demo && (
+        <div
+          role="status"
+          className="mt-5 rounded-[14px] border border-[rgba(82,19,36,0.25)] bg-peach px-4 py-3 text-sm font-medium text-wine"
+        >
+          <strong>Demo preview.</strong> These are sample events — creating,
+          uploading or deleting here changes only this screen and is not
+          saved to your studio.
+        </div>
+      )}
+
       <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {[
           [totals.events, "Events"],
@@ -596,6 +607,7 @@ export default function AdminEvents({ demoMode = false }) {
                 inputMode="numeric"
                 placeholder="4-digit PIN"
                 aria-label="Event PIN"
+                maxLength={4}
                 className={`${fieldCls} mt-3 w-full text-center text-[17px] font-semibold tracking-[0.35em]`}
               />
             )}
@@ -815,6 +827,7 @@ export default function AdminEvents({ demoMode = false }) {
                             inputMode="numeric"
                             placeholder="4-digit PIN"
                             aria-label="New event PIN"
+                            maxLength={4}
                             className={`${fieldCls} w-36 text-center font-semibold tracking-[0.3em]`}
                           />
                           <button

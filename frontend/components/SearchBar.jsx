@@ -40,6 +40,7 @@ export default function SearchBar({
         placeholder={placeholder}
         aria-label={placeholder}
         autoComplete="off"
+        maxLength={100}
         className="min-h-[52px] w-full rounded-full border border-hairline bg-white py-3 pl-11 pr-14 text-base sm:pr-16 sm:text-[15px] text-ink shadow-soft outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-4 focus:ring-[rgba(82,19,36,0.12)] [&::-webkit-search-cancel-button]:hidden"
         style={inputStyle}
       />

@@ -1,11 +1,11 @@
 {
   "rewrites": [
     {
-      "source": "/g/:slug",
+      "source": "/g/:slug([a-z0-9][a-z0-9-]*)",
       "destination": "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com/api/gallery/:slug/share"
     },
     {
-      "source": "/e/:slug",
+      "source": "/e/:slug([a-z0-9][a-z0-9-]*)",
       "destination": "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com/api/events/:slug/share"
     }
   ],
@@ -21,7 +21,7 @@
         {
           "type": "query",
           "key": "gallery",
-          "value": "(?<slug>[^&]+)"
+          "value": "(?<slug>[a-z0-9][a-z0-9-]*)"
         }
       ],
       "destination": "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com/api/gallery/:slug/share",
@@ -38,7 +38,7 @@
         {
           "type": "query",
           "key": "slug",
-          "value": "(?<slug>[^&]+)"
+          "value": "(?<slug>[a-z0-9][a-z0-9-]*)"
         }
       ],
       "destination": "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com/api/events/:slug/share",
@@ -51,7 +51,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://res.cloudinary.com https://*.execute-api.ap-southeast-2.amazonaws.com https://*.s3.ap-southeast-2.amazonaws.com https://*.s3.amazonaws.com; media-src 'self' blob: https://*.s3.ap-southeast-2.amazonaws.com https://*.s3.amazonaws.com; connect-src 'self' https://*.execute-api.ap-southeast-2.amazonaws.com https://*.s3.ap-southeast-2.amazonaws.com https://*.s3.amazonaws.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://res.cloudinary.com https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com https://dknott-moments-media.s3.ap-southeast-2.amazonaws.com; media-src 'self' blob: https://dknott-moments-media.s3.ap-southeast-2.amazonaws.com; connect-src 'self' https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com https://dknott-moments-media.s3.ap-southeast-2.amazonaws.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
         },
         {
           "key": "X-Frame-Options",
