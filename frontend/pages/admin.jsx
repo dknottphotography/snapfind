@@ -10,7 +10,7 @@ import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
-import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch } from "../components/icons";
+import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX } from "../components/icons";
 import {
   getToken,
   clearAuth,
@@ -2104,99 +2104,107 @@ export default function AdminPage() {
                         ))}
                       </div>
                     )}
-                    <div className="sticky bottom-3 z-30 mt-6 rounded-[22px] border border-[var(--ws-line)] bg-[var(--ws-card)] backdrop-blur-xl p-3 shadow-float backdrop-blur sm:p-4">
-                      <p className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-bold"><IconUpload size={16}/> Add photos to {activeFolderFilter === "All" ? "this gallery" : activeFolderFilter}</p>
-                    <div>
-                      <div className="mb-3 flex flex-wrap items-center gap-2 [&>*]:max-w-full">
-                        <label
-                          htmlFor="gallery-folder-menu-button"
-                          className="w-full text-sm font-medium sm:w-auto"
-                          style={{ color: "var(--ws-text)" }}
-                        >
-                          Upload into folder
-                        </label>
-                        <FolderMenu
-                          value={galleryFolder}
-                          options={[...new Set([...GALLERY_FOLDERS.slice(0, -1),
-                            ...galleryFoldersPresent, "Custom…"])]}
-                          onChange={setGalleryFolder}
-                        />
-                        {galleryFolder === "Custom…" && (
-                          <>
+                    <div className="sticky bottom-3 z-30 mt-6 overflow-hidden rounded-[24px] border border-[var(--ws-line)] bg-[var(--ws-card)] shadow-float backdrop-blur-xl">
+                      {/* film perforation strip */}
+                      <div aria-hidden="true" className="flex items-center justify-between px-5 pt-3 opacity-50">
+                        {Array.from({length:18}).map((_,i)=>(<span key={i} className="h-1.5 w-3 rounded-full" style={{background:"var(--ws-line)"}} />))}
+                      </div>
+                      <div className="p-4 pt-3 sm:p-5 sm:pt-3">
+                      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+                        <div className="min-w-0">
+                          <p className="text-[10.5px] font-bold uppercase tracking-[0.18em]" style={{color:"var(--ws-muted)"}}>Photo tray</p>
+                          <h3 className="mt-0.5 truncate font-serif text-[24px] leading-tight" style={{color:"var(--ws-text)"}}>
+                            Add photos to {activeFolderFilter === "All" ? "this gallery" : activeFolderFilter}
+                          </h3>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <label htmlFor="gallery-folder-menu-button" className="whitespace-nowrap text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--ws-muted)"}}>
+                            Into album
+                          </label>
+                          <FolderMenu
+                            value={galleryFolder}
+                            options={[...new Set([...GALLERY_FOLDERS.slice(0, -1),
+                              ...galleryFoldersPresent, "Custom…"])]}
+                            onChange={setGalleryFolder}
+                          />
+                        </div>
+                      </div>
+                      {galleryFolder === "Custom…" && (
+                        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-[16px] border border-dashed border-[var(--ws-line)] bg-[var(--ws-soft2)] p-3">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--ws-on-accent)] [background:var(--ws-btn)]"><IconPlus size={16}/></span>
                           <input
                             value={galleryFolderCustom}
-                            onChange={(e) =>
-                              setGalleryFolderCustom(e.target.value)
-                            }
-                            placeholder="Folder name, e.g. Bride Entry"
-                            className={`${fieldCls} px-3 py-2`}
+                            onChange={(e) => setGalleryFolderCustom(e.target.value)}
+                            onKeyDown={(e)=>{ if(e.key==="Enter" && galleryFolderCustom.trim() && !folderCreating) handleCreateFolder(galleryFolderCustom); }}
+                            placeholder="New album name, e.g. Bride Entry"
+                            className={`${fieldCls} min-w-0 flex-1 px-4 py-2.5`}
                             style={{ color: "var(--ws-text)" }}
                           />
                           <button type="button" disabled={folderCreating || !galleryFolderCustom.trim()}
                             onClick={() => handleCreateFolder(galleryFolderCustom)}
-                            className={`${btnTealCls} px-4 py-2`}
+                            className="min-h-[44px] rounded-full px-5 text-sm font-bold transition disabled:opacity-40"
                             style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}>
-                            {folderCreating ? "Creating…" : "Create folder"}
+                            {folderCreating ? "Creating…" : "Create album"}
                           </button>
-                          </>
-                        )}
-                        
-                      </div>
+                        </div>
+                      )}
                       <UploadDropzone compact
                         onFiles={handleGalleryFiles}
                         accept="image/*,video/*"
-                        label={galleryUploading ? "Uploading…" : "Drop files here or click to browse"}
-                        hint="PNG, JPG, WEBP, GIF, or MP4, MOV, WEBM, M4V. Keep each video under 100 MB."
+                        uploading={galleryUploading}
+                        folderName={galleryFolder === "Custom…" ? (galleryFolderCustom.trim() || "the new album") : galleryFolder}
+                        label={galleryUploading ? "Uploading your photos…" : "Drop photos & videos here"}
+                        hint="PNG · JPG · WEBP · GIF · MP4 · MOV · WEBM — 10 at a time, each video under 100 MB"
                       />
                       {galleryUploading && galleryProgress && (() => {
                         const p = galleryProgress;
                         const frac = p.totalBytes > 0 ? p.loadedBytes / p.totalBytes : p.total > 0 ? p.done / p.total : 0;
                         const pct = Math.min(100, Math.round(frac * 100));
+                        const R = 26, C = 2 * Math.PI * R;
                         return (
-                          <div className="mt-4 rounded-[16px] border border-[var(--ws-line)] bg-[var(--ws-card)] p-4">
-                            <div className="flex items-baseline justify-between gap-2">
-                              <p className="text-sm font-semibold" style={{ color: "var(--ws-text)" }}>
+                          <div className="mt-4 flex items-center gap-4 rounded-[18px] border border-[var(--ws-line)] bg-[var(--ws-soft2)] p-4" aria-live="polite">
+                            <span className="relative h-[64px] w-[64px] shrink-0">
+                              <svg viewBox="0 0 64 64" className="h-full w-full -rotate-90">
+                                <circle cx="32" cy="32" r={R} fill="none" strokeWidth="6" style={{stroke:"var(--ws-soft)"}} />
+                                <circle cx="32" cy="32" r={R} fill="none" strokeWidth="6" strokeLinecap="round"
+                                  strokeDasharray={C} strokeDashoffset={C - (C * pct) / 100}
+                                  className="transition-[stroke-dashoffset] duration-300 ease-out"
+                                  style={{stroke:"var(--ws-accent)"}} />
+                              </svg>
+                              <span className="absolute inset-0 flex items-center justify-center font-serif text-[17px]" style={{color:"var(--ws-text)"}}>{pct}%</span>
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-bold" style={{ color: "var(--ws-text)" }}>
                                 {p.done} of {p.total} files uploaded
                               </p>
-                              <p className="text-sm font-bold" style={{ color: "var(--ws-accent)" }}>{pct}%</p>
+                              {p.fileName && (
+                                <p className="mt-0.5 truncate text-xs" style={{ color: "var(--ws-muted)" }}>{p.fileName}</p>
+                              )}
+                              <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-[var(--ws-soft)]">
+                                <div className="h-full rounded-full transition-[width] duration-300 ease-out"
+                                  style={{ width: `${pct}%`, background: "var(--ws-btn)" }} />
+                              </div>
                             </div>
-                            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--ws-soft)]">
-                              <div
-                                className="h-full rounded-full transition-[width] duration-300 ease-out"
-                                style={{
-                                  width: `${pct}%`,
-                                  backgroundImage:
-                                    "linear-gradient(45deg, rgba(255,255,255,.25) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.25) 50%, rgba(255,255,255,.25) 75%, transparent 75%)",
-                                  background: "var(--ws-btn)",
-                                  backgroundSize: "40px 40px",
-                                  animation: "moments-stripes 0.8s linear infinite",
-                                }}
-                              />
-                            </div>
-                            {p.fileName && (
-                              <p className="mt-2 truncate text-center text-xs" style={{ color: "var(--ws-muted)" }}>
-                                Uploading: {p.fileName}
-                              </p>
-                            )}
-                            <div className="mt-3 flex justify-center">
-                              <button
-                                type="button"
-                                onClick={cancelGalleryUpload}
-                                className="min-h-[44px] rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-5 py-2 text-sm font-semibold text-[#B32626] transition hover:bg-[#FBE4E4]"
-                              >
-                                Cancel upload
-                              </button>
-                            </div>
+                            <button type="button" onClick={cancelGalleryUpload}
+                              className="min-h-[44px] shrink-0 rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-4 text-[13px] font-bold text-[#B32626] transition hover:bg-[#FBE4E4]">
+                              Cancel
+                            </button>
                           </div>
                         );
                       })()}
                       {!galleryUploading && galleryNote && (
-                        <p className="mt-2 rounded-[14px] border border-[rgba(31,157,99,0.35)] bg-sage px-4 py-3 text-center text-sm font-medium text-[#1E6B45]">
-                          {galleryNote}
-                        </p>
+                        <div className="animate-rise mt-4 flex items-center gap-3 rounded-[18px] border border-[rgba(31,157,99,0.35)] bg-[linear-gradient(120deg,#E7F4EC,#F2F9F4)] px-4 py-3" role="status">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1F9D63] text-white shadow-[0_6px_16px_-6px_rgba(31,157,99,0.8)]">
+                            <IconCheck size={16} />
+                          </span>
+                          <p className="min-w-0 flex-1 text-sm font-semibold text-[#1E6B45]">{galleryNote}</p>
+                          <button type="button" onClick={() => setGalleryNote("")} aria-label="Dismiss"
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#1E6B45] transition hover:bg-[rgba(31,157,99,0.14)]">
+                            <IconX size={15} />
+                          </button>
+                        </div>
                       )}
-                    </div>
-
+                      </div>
                     </div>
                     {menuItem &&
                       createPortal(
