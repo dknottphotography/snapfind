@@ -362,9 +362,10 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
         {/* Insights */}
         <Section icon={IconChart} title="Insights"
           sub="How this gallery is being enjoyed.">
-          <div className="grid grid-cols-2 gap-3 min-[1700px]:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 min-[1700px]:grid-cols-5">
             {[["Views", g.insights?.views, "Gallery opened"],
               ["PIN opens", g.insights?.pin_opens, "Unlocked"],
+              ["Incorrect PINs", g.insights?.incorrect_pin_attempts, "Wrong tries"],
               ["Downloads", g.insights?.downloads, "Photos saved"],
               ["Visitors", g.insights?.visitors, "Left details"]]
               .map(([t, v, sub]) => (

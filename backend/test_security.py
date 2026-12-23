@@ -143,6 +143,8 @@ class SecurityTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 429)
         self.assertIn("Retry-After", resp.headers)
         self.assertGreater(resp.get_json()["retry_after"], 0)
+        stored = self.store.get_gallery_by_slug(g["slug"])
+        self.assertEqual(stored.incorrect_pin_attempts, 5)
 
     def test_gallery_pin_success_clears_failures(self):
         g = self._gallery_with_pin()
@@ -184,6 +186,11 @@ class SecurityTest(unittest.TestCase):
         resp = self.client.post(f"/api/events/{slug}/unlock",
                                 json={"pin": "4321"})
         self.assertEqual(resp.status_code, 429)
+        # 5 wrong PINs counted in admin payload; locked try not counted.
+        events = self.client.get("/api/admin/events", headers=eh).get_json()
+        self.assertEqual(events["events"][0]["incorrect_pin_attempts"], 5)
+        self.assertEqual(
+            events["events"][0]["stats"]["incorrect_pin_attempts"], 5)
 
     def test_memory_limiter_window(self):
         store = MemoryStore()

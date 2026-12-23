@@ -140,6 +140,7 @@ class CoupleGallery:
     visitors_json: str = "[]"
     views: int = 0
     pin_opens: int = 0
+    incorrect_pin_attempts: int = 0  # wrong client/guest PIN tries
     downloads: int = 0
     cover_media_id: str = None
     id: str = field(default_factory=_new_id)
@@ -226,6 +227,7 @@ class Event:
     pin_display: str = None  # admin-only display, see CoupleGallery
     search_cap: int = 2000
     search_count: int = 0
+    incorrect_pin_attempts: int = 0  # wrong event PIN tries
     retention_days: int = 60
     expires_at: str = None
     status: str = "active"  # active (expiry deletes the row outright)

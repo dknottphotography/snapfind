@@ -610,6 +610,7 @@ function normalizeEvent(raw) {
     expires_at: e.expires_at || e.expiry_date || null,
     // Admin stats (present in the admin list, absent in public info).
     searches: e.stats?.searches ?? e.search_count ?? e.searches ?? null,
+    incorrect_pin_attempts: e.incorrect_pin_attempts ?? e.stats?.incorrect_pin_attempts ?? null,
     search_cap: e.search_cap ?? e.stats?.search_cap ?? null,
     photos_indexed: e.stats?.photos_indexed ?? null,
     faces: e.stats?.faces ?? null,
