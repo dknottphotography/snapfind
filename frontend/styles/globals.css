@@ -297,3 +297,6 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; background: #f3e4e7; }
 /* Visible keyboard focus everywhere */
 :focus-visible { outline: 2px solid var(--wine); outline-offset: 2px; }
+
+/* Search pill owns the rounded focus ring; no sharp inner rectangle */
+.search-pill input:focus, .search-pill input:focus-visible { outline: none !important; box-shadow: none !important; }
