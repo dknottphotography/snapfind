@@ -203,6 +203,7 @@ class GalleryMedia:
     has_logo: bool = False  # DKNOTT logo detected in a bottom corner
     logo_score: float = 0.0
     logo_override: str = ""  # "" auto | "force" always print | "none" never
+    processing_error: str = None  # derivative failure reason (status=failed)
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
 

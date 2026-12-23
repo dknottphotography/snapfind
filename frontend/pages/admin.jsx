@@ -25,6 +25,7 @@ import {
   setGalleryWatermark,
   listGalleryMedia,
   deleteGalleryMedia,
+  reprocessGalleryMedia,
   galleryQrUrl,
   galleryShareUrl,
   galleryCoverUrl,
@@ -182,6 +183,8 @@ export default function AdminPage() {
   const [galleryFolderCustom, setGalleryFolderCustom] = useState("");
   const [galleryFolderFilter, setGalleryFolderFilter] = useState("All");
   const [viewerIndex, setViewerIndex] = useState(null);
+  const [brokenPreviewIds, setBrokenPreviewIds] = useState(() => new Set());
+  const [reprocessingId, setReprocessingId] = useState(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedMedia, setSelectedMedia] = useState([]);
   const [bulkFolder, setBulkFolder] = useState("");
@@ -703,6 +706,23 @@ export default function AdminPage() {
     } catch {
       setPreviewStatus("error");
     }
+  };
+
+  const handleReprocess = async (m) => {
+    if (!m || reprocessingId) return;
+    setReprocessingId(m.id); setError("");
+    try {
+      const data = await reprocessGalleryMedia(m.id);
+      if (data.media) {
+        setGalleryMedia((prev) => prev.map((p) => (p.id === m.id ? data.media : p)));
+        setBrokenPreviewIds((s) => { const n = new Set(s); n.delete(m.id); return n; });
+        setGalleryNote(`${m.filename} reprocessed — preview is ready.`);
+        if (wmEditingId === m.id) startPreview(data.media);
+      }
+    } catch (err) {
+      if (err.data?.media) setGalleryMedia((prev) => prev.map((p) => (p.id === m.id ? err.data.media : p)));
+      setError(`${m.filename}: ${err.message}`);
+    } finally { setReprocessingId(null); }
   };
 
   const handleApplyWatermark = async (scope) => {
@@ -1664,7 +1684,7 @@ export default function AdminPage() {
                       <div className="scrollbar-hide -mx-4 mt-5 flex gap-2.5 overflow-x-auto px-4 pb-1.5 sm:-mx-6 sm:px-6" aria-label="Albums">
                         {["All", ...galleryFoldersPresent].map((f) => {
                           const items = f === "All" ? galleryMedia : galleryMedia.filter((m) => (m.folder || "General") === f);
-                          const cover = items.find((m) => m.media_type !== "video" && (m.display_url || m.url));
+                          const cover = items.find((m) => m.media_type !== "video" && m.status === "ready" && !brokenPreviewIds.has(m.id) && (m.display_url || m.url)) || items.find((m) => m.media_type !== "video" && m.clean_url);
                           const active = activeFolderFilter === f;
                           return (
                             <span key={f} className="relative shrink-0">
@@ -1672,7 +1692,7 @@ export default function AdminPage() {
                                 onClick={() => { setGalleryFolderFilter(f); if (f !== "All") setGalleryFolder(f); }}
                                 className={`block w-[132px] overflow-hidden rounded-[16px] text-left transition sm:w-[150px] ${active ? "ring-[3px] ring-[#7ED3A6]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
                                 <span className="relative block h-[74px] [background:var(--ws-btn)]">
-                                  {cover && <img src={cover.display_url || cover.url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />}
+                                  {cover && <img src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} alt="" loading="lazy" onError={(e) => { if (cover.clean_url && e.currentTarget.src !== cover.clean_url) e.currentTarget.src = cover.clean_url; else e.currentTarget.style.display = "none"; }} className="absolute inset-0 h-full w-full object-cover" />}
                                   <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(23,18,20,0.72))] px-2.5 pb-1.5 pt-5">
                                     <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-white">{f === "All" ? "All photos" : f}</span>
                                     <span className="block text-[11px] text-[rgba(255,255,255,0.85)]">{items.length} photo{items.length === 1 ? "" : "s"}</span>
@@ -1742,8 +1762,14 @@ export default function AdminPage() {
                                   <div className="px-6 text-center">
                                     <p className="font-serif text-[22px] text-ink">Preview could not load</p>
                                     <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-warmgrey">
-                                      The photo link may have expired. Retry fetches a fresh link — your edit settings are kept.
+                                      {editing?.processing_error || "The photo link may have expired. Retry fetches a fresh link — your edit settings are kept."}
                                     </p>
+                                    {editing && editing.status !== "ready" && (
+                                      <button type="button" disabled={reprocessingId === editing.id} onClick={() => handleReprocess(editing)}
+                                        className="mt-4 mr-2 inline-flex min-h-[44px] items-center justify-center rounded-full bg-wine px-6 text-sm font-semibold text-ivory disabled:opacity-50">
+                                        {reprocessingId === editing.id ? "Retrying…" : "Retry processing"}
+                                      </button>
+                                    )}
                                     <button type="button" onClick={retryPreview}
                                       className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-full bg-wine px-6 text-sm font-semibold text-ivory">
                                       Retry preview
@@ -1998,7 +2024,17 @@ export default function AdminPage() {
                             }}
                             className="group relative break-inside-avoid overflow-hidden rounded-[14px] bg-white p-1.5 shadow-soft"
                           >
-                            {m.status === "processing" || !(m.display_url || m.url) ? (
+                            {m.media_type !== "video" && (m.status === "failed" || (!(m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
+                              <div className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-2 rounded-[10px] bg-[#FDF0F0] px-3 text-center">
+                                <span className="text-sm font-bold text-[#B32626]">Preview failed</span>
+                                <span className="max-w-full truncate text-xs" style={{ color: "var(--ws-muted)" }}>{m.filename}</span>
+                                {m.processing_error && <span className="line-clamp-3 text-[11px] leading-snug text-[#8A4B4B]">{m.processing_error}</span>}
+                                <button type="button" disabled={reprocessingId === m.id} onClick={() => handleReprocess(m)}
+                                  className="min-h-[40px] rounded-full bg-wine px-4 text-[13px] font-bold text-ivory disabled:opacity-50">
+                                  {reprocessingId === m.id ? "Retrying…" : "Retry processing"}
+                                </button>
+                              </div>
+                            ) : (m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? (
                               <div
                                 className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-1 rounded-[10px] px-3 text-center"
                                 style={{ backgroundColor: "#FAF7F2" }}
@@ -2027,8 +2063,9 @@ export default function AdminPage() {
                                 onClick={() => selectMode
                                   ? setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])
                                   : setViewerIndex(mediaIdx)}
-                                src={m.display_url || m.url}
+                                src={brokenPreviewIds.has(m.id) && m.clean_url ? m.clean_url : (m.display_url || m.url)}
                                 alt={m.filename}
+                                onError={() => setBrokenPreviewIds((s) => new Set(s).add(m.id))}
                                 className="h-auto w-full cursor-pointer rounded-[10px] object-cover"
                                 loading="lazy"
                               />
@@ -2064,6 +2101,17 @@ export default function AdminPage() {
                                 style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
                               >
                                 Processing
+                              </span>
+                            )}
+                            {m.media_type !== "video" && (brokenPreviewIds.has(m.id) || m.preview_fallback === "original") && (
+                              <span className="absolute bottom-2 left-2 z-20 flex items-center gap-1.5">
+                                <span className="rounded-full bg-[#B32626] px-2 py-0.5 text-[11px] font-bold text-white" title={m.processing_error || "Watermarked preview missing — showing original"}>
+                                  {m.status === "failed" ? "Failed · original" : "Preview missing · original"}
+                                </span>
+                                <button type="button" disabled={reprocessingId === m.id} onClick={() => handleReprocess(m)}
+                                  className="min-h-[32px] rounded-full bg-white px-3 text-[11px] font-bold text-wine shadow-float disabled:opacity-50">
+                                  {reprocessingId === m.id ? "Retrying…" : "Retry"}
+                                </button>
                               </span>
                             )}
                             {m.media_type === "video" && m.status !== "processing" && (
@@ -2233,7 +2281,7 @@ export default function AdminPage() {
                               ) : menuItem.media_type !== "video" &&
                                 (menuItem.display_url || menuItem.url) ? (
                                 <img
-                                  src={menuItem.display_url || menuItem.url}
+                                  src={menuItem.clean_url && (menuItem.status !== "ready" || brokenPreviewIds.has(menuItem.id)) ? menuItem.clean_url : (menuItem.display_url || menuItem.url)}
                                   alt=""
                                   className="h-12 w-12 shrink-0 rounded-[12px] object-cover"
                                 />
@@ -2295,6 +2343,17 @@ export default function AdminPage() {
                                     </span>
                                   </button>
                                 )}
+                              {menuItem.media_type !== "video" && (menuItem.status === "failed" || menuItem.status === "uploaded" || brokenPreviewIds.has(menuItem.id)) && (
+                                <button type="button" disabled={reprocessingId === menuItem.id}
+                                  onClick={() => { const it = menuItem; setMenuItem(null); handleReprocess(it); }}
+                                  className="flex w-full items-center gap-3 rounded-[16px] px-3 py-3.5 text-left transition hover:bg-[rgba(82,19,36,0.06)] disabled:opacity-50">
+                                  <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-base" style={{ backgroundColor: "rgba(82,19,36,0.08)", color: TEAL }}>↻</span>
+                                  <span>
+                                    <span className="block text-sm font-bold" style={{ color: PAPER }}>{reprocessingId === menuItem.id ? "Retrying…" : "Retry processing"}</span>
+                                    <span className="block text-xs" style={{ color: MUTED }}>{menuItem.processing_error || "Regenerate the watermarked preview from the original"}</span>
+                                  </span>
+                                </button>
+                              )}
                               <div className="mx-3 my-1 border-t border-hairline" />
                               <button
                                 type="button"
@@ -2360,8 +2419,9 @@ export default function AdminPage() {
                               />
                             ) : (
                               <img
-                                src={viewerItem.url || viewerItem.display_url}
+                                src={brokenPreviewIds.has(viewerItem.id) && viewerItem.clean_url ? viewerItem.clean_url : (viewerItem.url || viewerItem.display_url || viewerItem.clean_url)}
                                 alt={viewerItem.filename}
+                                onError={() => setBrokenPreviewIds((s) => new Set(s).add(viewerItem.id))}
                                 className="max-h-full w-auto max-w-full rounded-lg object-contain"
                               />
                             )}

@@ -509,13 +509,23 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
     """
     from PIL import Image, ImageOps
 
+    fmt = size = None
     try:
         img = Image.open(io.BytesIO(image_bytes))
+        fmt, size = img.format, img.size
         img = ImageOps.exif_transpose(img)
         img.load()
     except Exception as exc:
+        # Name the real reason (truncated file, HEIC-in-.jpg, CMYK
+        # variant Pillow chokes on, decompression-bomb size…) so the
+        # admin error state / retry can show it instead of a blank tile.
+        detail = f"{type(exc).__name__}: {exc}"[:200]
+        meta = f" [{fmt or 'unknown format'}"
+        meta += f" {size[0]}x{size[1]}" if size else ""
+        meta += f", {len(image_bytes) // 1024} KB]"
         raise GalleryStorageError(
             "Could not read this photo to create its watermarked copies."
+            + meta + " " + detail
         ) from exc
     variant = variant if variant in LOGO_FILES else "white"
     img = apply_image_edit(_to_rgb(img), edit)

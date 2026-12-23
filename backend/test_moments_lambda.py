@@ -179,8 +179,11 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 201, resp.get_json())
         media = {m["id"]: m for m in resp.get_json()["media"]}
         self.assertEqual(media[photo_up["media_id"]]["status"], "uploaded")
-        self.assertEqual(media[photo_up["media_id"]]["url"], "")
-        self.assertNotIn("originals/", media[photo_up["media_id"]]["display_url"])
+        # Admin-only fallback: original shown while derivatives pending
+        # (never blank tile); guests get no photo until ready.
+        self.assertIn("originals/", media[photo_up["media_id"]]["display_url"])
+        self.assertEqual(media[photo_up["media_id"]]["preview_fallback"],
+                         "original")
         # Video playable immediately.
         self.assertIn("originals/", media[video_up["media_id"]]["url"])
 

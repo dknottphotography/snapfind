@@ -424,6 +424,61 @@ class GalleryFeaturesTest(unittest.TestCase):
             buf.getvalue(), "white", 9, "left", skip_watermark=True)
         self.assertTrue(preview and full)
 
+    def test_broken_photo_failed_state_fallback_and_reprocess(self):
+        import io as _io
+        from PIL import Image
+        # photo1.jpg: corrupt bytes (e.g. HEIC renamed .jpg / truncated)
+        m = GalleryMedia(gallery_id=self.g["id"], filename="photo1.jpg",
+                         status="uploaded", folder="Pre-Wedding",
+                         s3_key="originals/photo1.jpg",
+                         s3_preview_key="previews/photo1-preview.jpg",
+                         s3_full_key="previews/photo1-full.jpg")
+        self.store.put_media(m)
+        self.s3.objects[m.s3_key] = (b"not-a-jpeg", "image/jpeg")
+        # Derivative Lambda records failed + reason, not stuck uploaded.
+        # Reprocess endpoint records the same failure the Lambda does.
+        r = self.client.post(f"/api/admin/gallery-media/{m.id}/reprocess",
+                             headers=self.h)
+        self.assertEqual(r.status_code, 502, r.get_json())
+        self.assertIn("Could not read this photo", r.get_json()["error"])
+        saved = self.store.get_media(m.id)
+        self.assertEqual(saved.status, "failed")
+        self.assertTrue(saved.processing_error)
+        # Admin payload: error + original fallback, never blank.
+        admin = self.client.get(
+            f"/api/admin/galleries/{self.g['id']}/media",
+            headers=self.h).get_json()["media"]
+        broken = [x for x in admin if x["id"] == m.id][0]
+        self.assertEqual(broken["status"], "failed")
+        self.assertTrue(broken["processing_error"])
+        self.assertEqual(broken["display_url"], broken["clean_url"])
+        self.assertEqual(broken["preview_fallback"], "original")
+        # Guests never see the failed photo or its original.
+        self._pins()
+        token = self._unlock("4021").get_json()["token"]
+        guest = self.client.get(
+            f"/api/gallery/{self.g['slug']}/media",
+            headers={"Authorization": f"Bearer {token}"}).get_json()
+        self.assertNotIn(m.id, [x["id"] for x in guest["media"]])
+        # Fix original in S3 -> retry succeeds, preview created.
+        buf = _io.BytesIO()
+        Image.new("RGB", (800, 1000), (90, 30, 50)).save(buf, format="JPEG")
+        self.s3.objects[m.s3_key] = (buf.getvalue(), "image/jpeg")
+        r = self.client.post(f"/api/admin/gallery-media/{m.id}/reprocess",
+                             headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["media"]["status"], "ready")
+        self.assertIsNone(r.get_json()["media"]["processing_error"])
+        self.assertIn(m.s3_preview_key, self.s3.objects)
+        self.assertIn(m.s3_full_key, self.s3.objects)
+        # Missing original -> clear reason.
+        del self.s3.objects[m.s3_key]
+        r = self.client.post(f"/api/admin/gallery-media/{m.id}/reprocess",
+                             headers=self.h)
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("missing from storage", r.get_json()["error"])
+
+
     def test_filter_presets(self):
         import gallery_s3
         from PIL import Image
