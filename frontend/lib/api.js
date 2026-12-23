@@ -213,6 +213,71 @@ async function api(path, { method = "GET", body, formData, product } = {}) {
   return data;
 }
 
+// ---------- PIN lockout persistence ----------
+// Server is authoritative (status endpoints return locked /
+// retry_after / retry_until); localStorage only bridges the gap so
+// a refresh instantly shows the countdown before/without the
+// status response. Keyed per product + slug.
+const pinLockKey = (kind, slug) => `dknott:pin-lock:${kind}:${slug}`;
+
+export function readPinLockSeconds(kind, slug) {
+  if (!slug || typeof window === "undefined") return 0;
+  try {
+    const until = Number(localStorage.getItem(pinLockKey(kind, slug)) || 0);
+    const secs = Math.ceil((until - Date.now()) / 1000);
+    if (secs <= 0) {
+      localStorage.removeItem(pinLockKey(kind, slug));
+      return 0;
+    }
+    return secs;
+  } catch {
+    return 0;
+  }
+}
+
+export function savePinLock(kind, slug, retryAfter, retryUntil) {
+  if (!slug) return 0;
+  const until = retryUntil
+    ? Number(retryUntil) * 1000
+    : Date.now() + Number(retryAfter || 0) * 1000;
+  const secs = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  try {
+    if (secs > 0) localStorage.setItem(pinLockKey(kind, slug), String(until));
+    else localStorage.removeItem(pinLockKey(kind, slug));
+  } catch {
+    /* private mode — server status still re-locks on load */
+  }
+  return secs;
+}
+
+export function clearPinLock(kind, slug) {
+  try {
+    localStorage.removeItem(pinLockKey(kind, slug));
+  } catch {
+    /* ignore */
+  }
+}
+
+// Apply a server status payload ({locked, retry_after, retry_until}
+// at top level or nested). Server wins over any local value: an
+// unlocked server response clears the local countdown.
+export function applyServerPinLock(kind, slug, payload) {
+  const src =
+    payload?.locked !== undefined
+      ? payload
+      : payload?.gallery?.locked !== undefined
+        ? payload.gallery
+        : payload?.event?.locked !== undefined
+          ? payload.event
+          : null;
+  if (!src) return readPinLockSeconds(kind, slug);
+  if (!src.locked) {
+    clearPinLock(kind, slug);
+    return 0;
+  }
+  return savePinLock(kind, slug, src.retry_after, src.retry_until);
+}
+
 // ---------- auth ----------
 
 // Public signup is closed (invite-only); no signup client call.
@@ -701,6 +766,11 @@ function normalizeEvent(raw) {
     photos_indexed: e.stats?.photos_indexed ?? null,
     faces: e.stats?.faces ?? null,
     status: e.status || null,
+    // PIN lockout state from the public status endpoint (refresh
+    // must re-render the countdown, server-authoritative).
+    locked: !!(e.locked ?? raw.locked),
+    retry_after: e.retry_after ?? raw.retry_after ?? 0,
+    retry_until: e.retry_until ?? raw.retry_until ?? null,
   };
 }
 

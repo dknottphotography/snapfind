@@ -13,7 +13,16 @@ import {
   IconShare,
   IconX,
 } from "../components/icons";
-import { getEventPublic, searchEventPhotos, resolveUrl, eventShareUrl } from "../lib/api";
+import {
+  getEventPublic,
+  searchEventPhotos,
+  resolveUrl,
+  eventShareUrl,
+  readPinLockSeconds,
+  savePinLock,
+  clearPinLock,
+  applyServerPinLock,
+} from "../lib/api";
 import ShareSheet from "../components/ShareSheet";
 
 // Guest event flow: QR landing -> selfie -> only-my-photos.
@@ -65,6 +74,7 @@ export default function EventPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [codeInput, setCodeInput] = useState("");
   const [pin, setPin] = useState("");
+  const [lockSeconds, setLockSeconds] = useState(0);
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState("");
   const [photos, setPhotos] = useState([]);
@@ -90,6 +100,22 @@ export default function EventPage() {
 
   useEffect(() => () => stopCamera(), [stopCamera]);
 
+  // PIN lockout countdown (persisted + server-confirmed on load, so
+  // refresh does not offer a fresh PIN try).
+  useEffect(() => {
+    if (lockSeconds <= 0) return;
+    const t = setInterval(
+      () =>
+        setLockSeconds((s) => {
+          if (s <= 1 && event?.slug) clearPinLock("event", event.slug);
+          return Math.max(0, s - 1);
+        }),
+      1000
+    );
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockSeconds > 0]);
+
   // ---- load the event (public info only, no photos) ----
   useEffect(() => {
     if (!router.isReady) return;
@@ -99,10 +125,12 @@ export default function EventPage() {
     if (slug.toLowerCase() === "demo") { setEvent(null); setPhase("invalid"); return; }
     let cancelled = false;
     setPhase("loading"); setError(""); setLoadError(false); setPhotos([]); setViewerIndex(null);
+    setLockSeconds(readPinLockSeconds("event", slug.toLowerCase()));
     getEventPublic(slug)
       .then(({ event: ev }) => {
         if (cancelled) return;
         if (!ev || !ev.slug) { setPhase("invalid"); return; }
+        setLockSeconds(applyServerPinLock("event", ev.slug, { event: ev }));
         setEvent(ev); setPhase("ready");
       })
       .catch((err) => {
@@ -117,6 +145,7 @@ export default function EventPage() {
   // ---- selfie search ----
   const runSearch = async (file) => {
     if (!event || !file) return;
+    if (lockSeconds > 0) return;
     if (event.pin_required && pin.trim().length < 4) {
       setError("Enter the 4-digit event PIN, then take your selfie.");
       return;
@@ -127,11 +156,23 @@ export default function EventPage() {
       const selfie = await resizeSelfie(file);
       lastSelfieRef.current = selfie;
       const data = await searchEventPhotos(event.slug, selfie, pin.trim() || undefined);
+      clearPinLock("event", event.slug);
       setPhotos(data.photos);
       setPhase("results");
     } catch (err) {
       setPhotos([]);
       setPhase("ready");
+      if (err.data?.locked) {
+        setLockSeconds(
+          savePinLock(
+            "event",
+            event.slug,
+            err.retryAfter || err.data?.retry_after || 900,
+            err.data?.retry_until
+          )
+        );
+        setPin("");
+      }
       setError(
         err.status === 401 || err.status === 403
           ? "Wrong PIN — check with your photographer and try again."
@@ -474,11 +515,22 @@ export default function EventPage() {
                           autoComplete="one-time-code"
                           placeholder="4-digit PIN"
                           maxLength={4}
+                          disabled={lockSeconds > 0}
                           className="field mt-2 min-h-[52px] w-full px-4 py-3 text-center text-[20px] font-semibold tracking-[0.35em]"
                         />
-                        <p className="mt-2 text-center text-[13px] text-warmgrey">
-                          Ask your photographer if you don&apos;t have it.
-                        </p>
+                        {lockSeconds > 0 ? (
+                          <p role="alert" className="mt-3 rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-center text-sm font-medium text-[#B32626]">
+                            Too many incorrect PINs. Please try again in{" "}
+                            <span className="font-bold tabular-nums">
+                              {Math.floor(lockSeconds / 60)}:
+                              {String(lockSeconds % 60).padStart(2, "0")}
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="mt-2 text-center text-[13px] text-warmgrey">
+                            Ask your photographer if you don&apos;t have it.
+                          </p>
+                        )}
                       </div>
                     )}
 
@@ -518,9 +570,13 @@ export default function EventPage() {
                         <button
                           type="button"
                           onClick={openCamera}
-                          className="btn-primary w-full"
+                          disabled={lockSeconds > 0}
+                          className="btn-primary w-full disabled:opacity-50"
                         >
-                          <IconCamera size={18} /> Take selfie &amp; find my photos
+                          <IconCamera size={18} />{" "}
+                          {lockSeconds > 0
+                            ? `Try again in ${Math.floor(lockSeconds / 60)}:${String(lockSeconds % 60).padStart(2, "0")}`
+                            : "Take selfie & find my photos"}
                         </button>
                       </div>
                     )}

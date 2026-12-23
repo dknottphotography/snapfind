@@ -21,6 +21,10 @@ import {
   countGalleryDownload,
   galleryShareUrl,
   safeHttpsUrl,
+  readPinLockSeconds,
+  savePinLock,
+  clearPinLock,
+  applyServerPinLock,
 } from "../lib/api";
 
 // STANDALONE PAGE — the couple's private gallery.
@@ -224,8 +228,12 @@ export default function CoupleGallery() {
     setUnlocked(false);
     setMedia([]);
     setView("hero");
+    // Refresh must not offer a fresh PIN try: restore the persisted
+    // countdown instantly, then let the server status confirm it.
+    setLockSeconds(readPinLockSeconds("gallery", slug));
     getGalleryPublic(slug)
       .then((d) => {
+        setLockSeconds(applyServerPinLock("gallery", slug, d));
         setEventInfo(d.gallery || d.event);
         const t = resolveGalleryTheme((d.gallery || {}).theme);
         if (t) setTheme(t);
@@ -264,7 +272,12 @@ export default function CoupleGallery() {
   useEffect(() => {
     if (lockSeconds <= 0) return;
     const t = setInterval(
-      () => setLockSeconds((s) => Math.max(0, s - 1)), 1000);
+      () =>
+        setLockSeconds((s) => {
+          if (s <= 1) clearPinLock("gallery", slug);
+          return Math.max(0, s - 1);
+        }),
+      1000);
     return () => clearInterval(t);
   }, [lockSeconds > 0]);
 
@@ -274,12 +287,20 @@ export default function CoupleGallery() {
     setUnlockError("");
     try {
       const data = await unlockGallery(slug, code);
+      clearPinLock("gallery", slug);
       saveGalleryToken(slug, data.token);
       setPin("");
       await fetchMedia(data.token);
     } catch (err) {
-      if (err.status === 429) {
-        setLockSeconds(err.retryAfter || err.data?.retry_after || 900);
+      if (err.status === 429 || err.data?.locked) {
+        setLockSeconds(
+          savePinLock(
+            "gallery",
+            slug,
+            err.retryAfter || err.data?.retry_after || 900,
+            err.data?.retry_until
+          )
+        );
         setUnlockError("");
       } else {
         setUnlockError(err.message);
