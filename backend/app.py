@@ -18,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -367,6 +368,7 @@ def _too_many(retry_after: int):
         "error": "Too many incorrect attempts. Please try again in "
                  f"{minutes} minute{'s' if minutes != 1 else ''}.",
         "retry_after": retry_after,
+        "retry_until": int(time.time()) + int(retry_after),
         "locked": True,
     })
     resp.status_code = 429
@@ -379,7 +381,8 @@ def _limiter_unavailable():
     # not silently drop brute-force protection.
     resp = jsonify({"error": "Too many attempts right now. "
                              "Please try again shortly.",
-                    "locked": True})
+                    "locked": True, "retry_after": 60,
+                    "retry_until": int(time.time()) + 60})
     resp.status_code = 503
     resp.headers["Retry-After"] = "60"
     return resp
@@ -397,6 +400,26 @@ def _lockout_response(key: str, limit=FAIL_LIMIT):
 
 def _global_key(kind: str, ident: str) -> str:
     return f"{kind}-global:{ident}"
+
+
+def _pin_lock_status(kind: str, ident: str) -> dict:
+    """Server-authoritative lock state for status endpoints, so a
+    page refresh re-renders the countdown instead of offering a
+    fresh PIN attempt. Fail closed if the limiter is unavailable."""
+    try:
+        retry = max(
+            store().rate_limit_retry_after(
+                _rate_key(kind, ident), FAIL_LIMIT),
+            store().rate_limit_retry_after(
+                _global_key(kind, ident), GLOBAL_FAIL_LIMIT),
+        )
+    except Exception:
+        retry = 60
+    return {
+        "locked": bool(retry),
+        "retry_after": int(retry),
+        "retry_until": int(time.time()) + int(retry) if retry else None,
+    }
 
 
 def _pin_lockout(kind: str, ident: str):
@@ -959,14 +982,15 @@ def gallery_public(slug):
     limited = _rate_limit_hit_or_429("gallery-public", gallery.slug, 600, 3600)
     if limited:
         return limited
+    lock = _pin_lock_status("gallery-pin", gallery.slug)
     if not gallery_is_live(gallery):
         # Offline/expired: no name/date/count/cover leak to slug holders.
         return jsonify({"gallery": {
             "name": "Private Gallery", "slug": gallery.slug,
             "is_online": False, "gallery_date": None, "theme": "",
             "visitor_form_enabled": False, "media_count": 0,
-            "cover_url": None,
-        }})
+            "cover_url": None, **lock,
+        }, **lock})
     _bump_gallery_counter(gallery, "views")
     return jsonify({"gallery": {
         "name": gallery.name,
@@ -980,7 +1004,8 @@ def gallery_public(slug):
         # Client request: cover/DP photo displays on PIN page and
         # WhatsApp preview (watermarked preview only, never original).
         "cover_url": _gallery_cover_url(gallery),
-    }})
+        **lock,
+    }, **lock})
 
 
 @app.post("/api/gallery/<slug>/unlock")
@@ -2805,6 +2830,9 @@ def event_public(slug):
     if limited:
         return limited
     media = _event_media(event)
+    lock = (_pin_lock_status("event-pin", event.slug)
+            if event.pin_required else
+            {"locked": False, "retry_after": 0, "retry_until": None})
     return jsonify({"event": {
         "name": event.name,
         "slug": event.slug,
@@ -2812,7 +2840,8 @@ def event_public(slug):
         "pin_required": event.pin_required,
         "photo_count": len([m for m in media if m.status == "ready"]),
         "expires_at": event.expires_at,
-    }})
+        **lock,
+    }, **lock})
 
 
 @app.post("/api/events/<slug>/unlock")

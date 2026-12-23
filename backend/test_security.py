@@ -152,6 +152,31 @@ class SecurityTest(unittest.TestCase):
         stored = self.store.get_gallery_by_slug(g["slug"])
         self.assertEqual(stored.incorrect_pin_attempts, 5)
 
+    def test_gallery_status_reports_lockout_for_refresh(self):
+        # Refresh loophole: the public status endpoint must report
+        # the lock so the page re-renders the countdown disabled.
+        g = self._gallery_with_pin()
+        resp = self.client.get(f"/api/gallery/{g['slug']}")
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(resp.get_json()["locked"])
+        self.assertEqual(resp.get_json()["retry_after"], 0)
+        for _ in range(5):
+            self.client.post(f"/api/gallery/{g['slug']}/unlock",
+                             json={"passcode": "0000"})
+        resp = self.client.get(f"/api/gallery/{g['slug']}")
+        body = resp.get_json()
+        self.assertTrue(body["locked"])
+        self.assertGreater(body["retry_after"], 0)
+        self.assertLessEqual(body["retry_after"], 15 * 60)
+        self.assertTrue(body["gallery"]["locked"])
+        self.assertGreater(body["retry_until"], 0)
+        # And an unlock attempt after "refresh" is still refused,
+        # even with the correct PIN.
+        resp = self.client.post(f"/api/gallery/{g['slug']}/unlock",
+                                json={"passcode": "1234"})
+        self.assertEqual(resp.status_code, 429)
+        self.assertTrue(resp.get_json()["locked"])
+
     def test_gallery_pin_success_clears_failures(self):
         g = self._gallery_with_pin()
         for _ in range(4):
@@ -198,6 +223,12 @@ class SecurityTest(unittest.TestCase):
         resp = self.client.post(f"/api/events/{slug}/unlock",
                                 json={"pin": "4321"})
         self.assertEqual(resp.status_code, 429)
+        # Refresh: public event status reports the lock + countdown.
+        resp = self.client.get(f"/api/events/{slug}")
+        body = resp.get_json()
+        self.assertTrue(body["locked"])
+        self.assertGreater(body["retry_after"], 0)
+        self.assertTrue(body["event"]["locked"])
         # 5 wrong PINs counted in admin payload; locked try not counted.
         events = self.client.get("/api/admin/events", headers=eh).get_json()
         self.assertEqual(events["events"][0]["incorrect_pin_attempts"], 5)
