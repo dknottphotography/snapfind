@@ -9,7 +9,7 @@ import SearchBar, { matchesQuery } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus } from "../components/icons";
+import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch } from "../components/icons";
 import {
   getToken,
   clearAuth,
@@ -37,6 +37,7 @@ import {
   setMediaEdit,
   deleteGalleryFolder,
   createGalleryFolder,
+  updateGallerySettings,
 } from "../lib/api";
 
 // Moments Photographer Studio (couple galleries only; Dknott Events
@@ -205,6 +206,8 @@ export default function AdminPage() {
   const [gallerySearch, setGallerySearch] = useState("");
   const [mediaSearch, setMediaSearch] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  const toggleGalleryOnline = async () => { if (!selectedGallery || onlineBusy) return; const v = selectedGallery.is_online === false; if (demoAdmin) { setGalleries((gs)=>gs.map((g)=>g.id===selectedGallery.id?{...g,is_online:v,is_live:v}:g)); return; } setOnlineBusy(true); try { const d = await updateGallerySettings(selectedGallery.id,{is_online:v}); if(d.gallery) setGalleries((gs)=>gs.map((g)=>g.id===d.gallery.id?{...g,...d.gallery}:g)); } catch(e){ setError(e.message); } finally { setOnlineBusy(false); } };
   const [logoOverride, setLogoOverride] = useState("");
   const [galleryCreating, setGalleryCreating] = useState(false);
 
@@ -229,15 +232,15 @@ export default function AdminPage() {
         id: `demo-media-${i + 1}`,
         filename: `demo-photo-${i + 1}.jpg`,
         media_type: "photo",
-        folder: "General",
+        folder: ["Pre-Wedding","Haldi","Wedding","Reception"][i % 4],
         status: "ready",
-        display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_900,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
+        display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,${["h_900","h_520","h_700","h_460"][i % 4]},c_fill,g_auto,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         clean_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
       }));
       setGalleries([
         { id: "demo-gallery-3", name: "Ashruth & Ramya", slug: "ashruth-ramya", media_count: 1, has_passcode: true, pin_display: "1234", gallery_date: "2026-12-22", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ashruth-ramya", cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939889/DKN_6119.jpg" },
-        { id: "demo-gallery", name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, has_passcode: true, pin_display: "4021", guest_pin_display: "2468", gallery_date: "2026-12-20", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", cover_media_id: "demo-media-1", cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939947/DSC_5088.jpg" },
+        { id: "demo-gallery", name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, has_passcode: true, pin_display: "4021", guest_pin_display: "2468", gallery_date: "2026-12-20", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", cover_media_id: "demo-media-1", folders: ["Pre-Wedding","Haldi","Wedding","Reception"], cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939947/DSC_5088.jpg" },
         { id: "demo-gallery-2", name: "Kavya & Goutham", slug: "kavya-goutham", media_count: 42, has_passcode: true, pin_display: "1357", gallery_date: "2026-12-14", is_online: false, is_live: false, gallery_url: "/couple-gallery?gallery=kavya-goutham", cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939963/DKN_2843.jpg" },
       ]);
       setSelectedGalleryId("demo-gallery");
@@ -1597,128 +1600,45 @@ export default function AdminPage() {
                     onMediaChanged={() => refreshGallery(selectedGalleryId)}
                   />
 
-                  {/* photos & videos */}
-                  <div className="mt-10">
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                      <h2 style={serif} className="text-2xl font-normal tracking-tight">
-                        Photos &amp; videos
-                      </h2>
-                      <span className="text-sm" style={{ color: MUTED }}>
-                        {galleryMedia.length} item{galleryMedia.length === 1 ? "" : "s"}
+                  {/* photos & videos — ve.ai-inspired album workspace, wine/ivory */}
+                  <div id="gallery-photos" className="mt-10 scroll-mt-24 overflow-hidden rounded-[28px] bg-wine p-4 text-ivory shadow-float sm:p-6">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
+                      <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[rgba(250,247,242,0.16)] font-serif text-lg">
+                        {galleryInitials(selectedGallery.name)}
+                        <img src={selectedGallery.cover_url || galleryCoverUrl(selectedGallery.slug)} alt="" loading="lazy"
+                          onError={(e)=>{e.currentTarget.style.display="none";}}
+                          className="absolute inset-0 h-full w-full object-cover" />
+                      </span>
+                      <div className="min-w-[170px] flex-1">
+                        <h2 style={serif} className="truncate text-[24px] font-normal leading-tight sm:text-[28px]">{selectedGallery.name}</h2>
+                        <p className="text-[12.5px] text-[rgba(250,247,242,0.72)]">
+                          {galleryMedia.length} item{galleryMedia.length === 1 ? "" : "s"}{formatGalleryDate(selectedGallery.gallery_date) ? ` · ${formatGalleryDate(selectedGallery.gallery_date)}` : ""} · Photos &amp; videos
+                        </p>
+                      </div>
+                      <button type="button" onClick={() => { setRenameInput(selectedGallery.name); setRenameEditing(true); document.getElementById("gallery-share")?.scrollIntoView({behavior:"smooth"}); }}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-ivory transition hover:bg-[rgba(250,247,242,0.14)]">
+                        <IconSliders size={16}/> Edit</button>
+                      <button type="button" onClick={() => setShareOpen(true)}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-ivory transition hover:bg-[rgba(250,247,242,0.14)]">
+                        <IconShare size={16}/> Share</button>
+                      <span className="inline-flex items-center gap-2 rounded-full border border-[rgba(250,247,242,0.3)] py-1.5 pl-3.5 pr-1.5 text-[13px] font-bold">
+                        Gallery {selectedGallery.is_online === false ? "Offline" : "Online"}
+                        <button type="button" role="switch" aria-checked={selectedGallery.is_online !== false}
+                          aria-label="Gallery online" disabled={onlineBusy} onClick={toggleGalleryOnline}
+                          className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-50 ${selectedGallery.is_online === false ? "bg-[rgba(250,247,242,0.35)]" : "bg-[#1F9D63]"}`}>
+                          <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${selectedGallery.is_online === false ? "left-1" : "left-[24px]"}`} />
+                        </button>
                       </span>
                     </div>
-                    <div className="mt-4">
-                      <div className="mb-3 flex flex-wrap items-center gap-2 [&>*]:max-w-full">
-                        <label
-                          htmlFor="gallery-folder-menu-button"
-                          className="w-full text-sm font-medium sm:w-auto"
-                          style={{ color: PAPER }}
-                        >
-                          Upload into folder
-                        </label>
-                        <FolderMenu
-                          value={galleryFolder}
-                          options={[...new Set([...GALLERY_FOLDERS.slice(0, -1),
-                            ...galleryFoldersPresent, "Custom…"])]}
-                          onChange={setGalleryFolder}
-                        />
-                        {galleryFolder === "Custom…" && (
-                          <>
-                          <input
-                            value={galleryFolderCustom}
-                            onChange={(e) =>
-                              setGalleryFolderCustom(e.target.value)
-                            }
-                            placeholder="Folder name, e.g. Bride Entry"
-                            className={`${fieldCls} px-3 py-2`}
-                            style={{ color: PAPER }}
-                          />
-                          <button type="button" disabled={folderCreating || !galleryFolderCustom.trim()}
-                            onClick={() => handleCreateFolder(galleryFolderCustom)}
-                            className={`${btnTealCls} px-4 py-2`}
-                            style={{ backgroundColor: TEAL, color: "#fff" }}>
-                            {folderCreating ? "Creating…" : "Create folder"}
-                          </button>
-                          </>
-                        )}
-                        <span className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-                          <input value={newFolderName}
-                            onChange={(e) => setNewFolderName(e.target.value)}
-                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreateFolder(newFolderName); } }}
-                            placeholder="New folder name"
-                            aria-label="New empty folder name"
-                            className={`${fieldCls} min-w-0 flex-1 px-3 py-2 sm:flex-none`} style={{ color: PAPER }} />
-                          <button type="button" disabled={folderCreating || !newFolderName.trim()}
-                            onClick={() => handleCreateFolder(newFolderName)}
-                            className={`${btnOutlineCls} px-4 py-2`} style={{ color: PAPER }}>
-                            + Create empty folder
-                          </button>
-                        </span>
-                      </div>
-                      <UploadDropzone
-                        onFiles={handleGalleryFiles}
-                        accept="image/*,video/*"
-                        label={galleryUploading ? "Uploading…" : "Drop files here or click to browse"}
-                        hint="PNG, JPG, WEBP, GIF, or MP4, MOV, WEBM, M4V. Keep each video under 100 MB."
-                      />
-                      {galleryUploading && galleryProgress && (() => {
-                        const p = galleryProgress;
-                        const frac = p.totalBytes > 0 ? p.loadedBytes / p.totalBytes : p.total > 0 ? p.done / p.total : 0;
-                        const pct = Math.min(100, Math.round(frac * 100));
-                        return (
-                          <div className="mt-4 rounded-[16px] border border-hairline bg-white p-4">
-                            <div className="flex items-baseline justify-between gap-2">
-                              <p className="text-sm font-semibold" style={{ color: PAPER }}>
-                                {p.done} of {p.total} files uploaded
-                              </p>
-                              <p className="text-sm font-bold" style={{ color: TEAL_BRIGHT }}>{pct}%</p>
-                            </div>
-                            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-hairline">
-                              <div
-                                className="h-full rounded-full transition-[width] duration-300 ease-out"
-                                style={{
-                                  width: `${pct}%`,
-                                  backgroundImage:
-                                    "linear-gradient(45deg, rgba(255,255,255,.25) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.25) 50%, rgba(255,255,255,.25) 75%, transparent 75%)",
-                                  backgroundColor: "#521324",
-                                  backgroundSize: "40px 40px",
-                                  animation: "moments-stripes 0.8s linear infinite",
-                                }}
-                              />
-                            </div>
-                            {p.fileName && (
-                              <p className="mt-2 truncate text-center text-xs" style={{ color: MUTED }}>
-                                Uploading: {p.fileName}
-                              </p>
-                            )}
-                            <div className="mt-3 flex justify-center">
-                              <button
-                                type="button"
-                                onClick={cancelGalleryUpload}
-                                className="min-h-[44px] rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-5 py-2 text-sm font-semibold text-[#B32626] transition hover:bg-[#FBE4E4]"
-                              >
-                                Cancel upload
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })()}
-                      {!galleryUploading && galleryNote && (
-                        <p className="mt-2 rounded-[14px] border border-[rgba(31,157,99,0.35)] bg-sage px-4 py-3 text-center text-sm font-medium text-[#1E6B45]">
-                          {galleryNote}
-                        </p>
-                      )}
-                    </div>
-
                     {galleryMedia.length > 0 && (
-                      <SearchBar className="mt-5 max-w-md" id="media-search"
+                      <SearchBar className="mt-5 max-w-md [&_input]:border-transparent" id="media-search"
                         value={mediaSearch} onChange={setMediaSearch} shortcut={false}
                         placeholder="Search photos or folders…"
                         resultCount={visibleGalleryMedia.length}
                         totalCount={folderFilteredMedia.length} />
                     )}
                     {mediaSearch.trim() && searchedFolders.length > 0 && (
-                      <p className="mt-2 text-[13px]" style={{ color: MUTED }}>
+                      <p className="mt-2 text-[13px] text-[rgba(250,247,242,0.8)]">
                         Matching folder{searchedFolders.length === 1 ? "" : "s"}:{" "}
                         {searchedFolders.map((f) => (
                           <button key={f} type="button"
@@ -1729,48 +1649,52 @@ export default function AdminPage() {
                       </p>
                     )}
                     {(galleryMedia.length > 0 || galleryFoldersPresent.length > 0) && (
-                      <div className="mt-5 flex flex-wrap gap-2">
-                        {["All", ...galleryFoldersPresent].map((f) => (
-                          <span key={f} className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setGalleryFolderFilter(f)}
-                            className="min-h-[48px] rounded-full px-4 py-2 text-sm font-semibold transition"
-                            style={
-                              activeFolderFilter === f
-                                ? { backgroundColor: TEAL, color: "#ffffff" }
-                                : {
-                                    backgroundColor: "#F3E4E7",
-                                    color: PAPER,
-                                    boxShadow: "inset 0 0 0 1px #E7DFD6",
-                                  }
-                            }
-                          >
-                            {f}
-                            <span className="ml-1.5 rounded-full px-1.5 py-0.5 text-[11px] font-bold"
-                              style={activeFolderFilter === f
-                                ? { backgroundColor: "rgba(250,247,242,0.25)" }
-                                : { backgroundColor: "#fff", color: "#6F6A64" }}>
-                              {f === "All"
-                                ? galleryMedia.length
-                                : galleryMedia.filter(
-                                    (m) => (m.folder || "General") === f
-                                  ).length}
+                      <div className="scrollbar-hide -mx-4 mt-5 flex gap-2.5 overflow-x-auto px-4 pb-1.5 sm:-mx-6 sm:px-6" aria-label="Albums">
+                        {["All", ...galleryFoldersPresent].map((f) => {
+                          const items = f === "All" ? galleryMedia : galleryMedia.filter((m) => (m.folder || "General") === f);
+                          const cover = items.find((m) => m.media_type !== "video" && (m.display_url || m.url));
+                          const active = activeFolderFilter === f;
+                          return (
+                            <span key={f} className="relative shrink-0">
+                              <button type="button" aria-pressed={active}
+                                onClick={() => { setGalleryFolderFilter(f); if (f !== "All") setGalleryFolder(f); }}
+                                className={`block w-[132px] overflow-hidden rounded-[16px] text-left transition sm:w-[150px] ${active ? "ring-[3px] ring-[#7ED3A6]" : "ring-1 ring-[rgba(250,247,242,0.35)] hover:ring-[rgba(250,247,242,0.7)]"}`}>
+                                <span className="relative block h-[74px] bg-[linear-gradient(135deg,#8A4B5E,#521324)]">
+                                  {cover && <img src={cover.display_url || cover.url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />}
+                                  <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(23,18,20,0.72))] px-2.5 pb-1.5 pt-5">
+                                    <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-white">{f === "All" ? "All photos" : f}</span>
+                                    <span className="block text-[11px] text-[rgba(255,255,255,0.85)]">{items.length} photo{items.length === 1 ? "" : "s"}</span>
+                                  </span>
+                                </span>
+                              </button>
+                              {f !== "All" && (
+                                <button type="button" aria-label={`Delete folder ${f}`} title={`Delete folder ${f}`}
+                                  onClick={() => setFolderDelete({ name: f, confirm: "", busy: false, error: "" })}
+                                  className="absolute -right-1.5 -top-1.5 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#B32626] shadow-float">
+                                  <IconTrash size={13} />
+                                </button>
+                              )}
                             </span>
-                          </button>
-                          {f !== "All" && (
-                            <button type="button" aria-label={`Delete folder ${f}`}
-                              title={`Delete folder ${f}`}
-                              onClick={() => setFolderDelete({ name: f, confirm: "", busy: false, error: "" })}
-                              className="flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-[#B32626] transition hover:bg-[#FDF1F1]"
-                              style={{ boxShadow: "inset 0 0 0 1px #E7DFD6", backgroundColor: "#fff" }}>
-                              <IconTrash size={15} />
-                            </button>
-                          )}
-                          </span>
-                        ))}
+                          );
+                        })}
+                        <button type="button"
+                          onClick={() => document.getElementById("new-album-name")?.focus()}
+                          className="flex w-[110px] shrink-0 flex-col items-center justify-center gap-1 rounded-[16px] border border-dashed border-[rgba(250,247,242,0.5)] text-[12.5px] font-bold text-ivory transition hover:bg-[rgba(250,247,242,0.1)]">
+                          <IconPlus size={18}/> Create album
+                        </button>
                       </div>
                     )}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <input id="new-album-name" value={newFolderName}
+                        onChange={(e) => setNewFolderName(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreateFolder(newFolderName); } }}
+                        placeholder="New album name" aria-label="New empty folder name"
+                        className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[rgba(250,247,242,0.35)] bg-[rgba(250,247,242,0.1)] px-4 text-sm text-ivory outline-none placeholder:text-[rgba(250,247,242,0.6)] focus:border-ivory sm:max-w-[240px]" />
+                      <button type="button" disabled={folderCreating || !newFolderName.trim()}
+                        onClick={() => handleCreateFolder(newFolderName)}
+                        className="min-h-[44px] rounded-full bg-ivory px-4 text-sm font-bold text-wine transition disabled:opacity-40">
+                        {folderCreating ? "Creating…" : "+ Create album"}</button>
+                    </div>
 
                     {wmEditingId && (() => {
                       const editing = galleryMedia.find((p) => p.id === wmEditingId);
@@ -1966,16 +1890,37 @@ export default function AdminPage() {
                       </div>
                     )}
                     {galleryMedia.length > 0 && (
-                      <div className={`mt-5 flex flex-wrap items-center gap-2.5 ${selectMode ? "sticky top-3 z-30 rounded-[20px] border border-hairline bg-[rgba(250,247,242,0.94)] p-3 shadow-float backdrop-blur" : ""}`}>
-                        <button type="button" className={btnOutlineCls}
-                          onClick={() => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); }}>
-                          {selectMode ? "Done" : "Select & rearrange"}
+                      <div className={`mt-4 flex flex-wrap items-center gap-x-1 gap-y-2 ${selectMode ? "sticky top-3 z-30 rounded-[20px] bg-[rgba(250,247,242,0.97)] p-3 text-ink shadow-float backdrop-blur" : ""}`}>
+                        {(() => { const tb = selectMode ? "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-ink transition hover:bg-wine-soft" : "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-ivory transition hover:bg-[rgba(250,247,242,0.14)]";
+                          const toggleSelect = () => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); };
+                          return (<>
+                        <button type="button" className={tb} aria-pressed={selectMode} onClick={toggleSelect}>
+                          <IconCheck size={15}/> {selectMode ? "Done" : "Select mode"}
                         </button>
+                        <button type="button" className={tb} aria-pressed={selectMode} onClick={() => { if (!selectMode) toggleSelect(); }}>
+                          <IconSliders size={15}/> Rearrange
+                        </button>
+                        <button type="button" className={tb} onClick={() => document.getElementById("media-search")?.focus()}>
+                          <IconSearch size={15}/> Filter
+                        </button>
+                        <button type="button" className={tb} onClick={() => document.querySelector("#gallery-detail .eyebrow")?.scrollIntoView({behavior:"smooth"})}>
+                          <IconEye size={15}/> Album Settings
+                        </button>
+                        <span className={`ml-auto inline-flex items-center gap-2 text-[13px] font-bold ${selectMode ? "text-ink" : "text-ivory"}`}>
+                          Album {selectedGallery.is_online === false ? "Offline" : "Online"}
+                          <button type="button" role="switch" aria-checked={selectedGallery.is_online !== false}
+                            aria-label="Album online" title="Same switch as Gallery Online — folders share the gallery's online state"
+                            disabled={onlineBusy} onClick={toggleGalleryOnline}
+                            className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-50 ${selectedGallery.is_online === false ? "bg-[rgba(140,120,110,0.55)]" : "bg-[#1F9D63]"}`}>
+                            <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${selectedGallery.is_online === false ? "left-1" : "left-[24px]"}`} />
+                          </button>
+                        </span>
+                          </>); })()}
                         {selectMode && (<>
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-wine px-3 py-1.5 text-[12.5px] font-bold text-ivory">
                             <IconCheck size={13} /> {selectedMedia.length} selected
                           </span>
-                          <span className="hidden text-[12.5px] text-warmgrey lg:inline">Tap photos to select · drag or use ← → to rearrange</span>
+                          <span className="hidden w-full text-[12.5px] text-warmgrey lg:inline">Tap photos to select · drag or use ← → to rearrange</span>
                           <Dropdown value={bulkFolder} ariaLabel="Move to folder"
                             placeholder="Move to… choose folder" className="min-w-[13rem]"
                             options={[...new Set([...GALLERY_FOLDERS.filter((f) => f !== "Custom…"), ...galleryFoldersPresent])]}
@@ -2003,19 +1948,26 @@ export default function AdminPage() {
                       </div>
                     )}
                     {galleryLoading ? (
-                      <p className="py-10 text-center text-sm" style={{ color: MUTED }}>Loading…</p>
+                      <p className="py-10 text-center text-sm text-[rgba(250,247,242,0.8)]">Loading…</p>
                     ) : galleryMedia.length === 0 ? (
-                      <p className="py-10 text-center text-sm" style={{ color: MUTED }}>
-                        Nothing here yet — drop the couple&apos;s photos and videos above.
+                      <p className="py-10 text-center text-sm text-[rgba(250,247,242,0.8)]">
+                        Nothing here yet — drop the couple&apos;s photos and videos below.
                       </p>
                     ) : visibleGalleryMedia.length === 0 ? (
-                      <p className="py-10 text-center text-sm" style={{ color: MUTED }}>
+                      <p className="py-10 text-center text-sm text-[rgba(250,247,242,0.8)]">
                         {mediaSearch.trim()
                           ? `No photo or folder matches “${mediaSearch}”.`
-                          : `Folder "${activeFolderFilter}" is empty — upload into it above.`}
+                          : `Folder "${activeFolderFilter}" is empty — upload into it below.`}
                       </p>
                     ) : (
-                      <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 2xl:grid-cols-5">
+                      <div className="mt-4 columns-2 gap-2.5 sm:columns-3 sm:gap-3 lg:columns-4 2xl:columns-5 [&>*]:mb-2.5 sm:[&>*]:mb-3">
+                        <button type="button"
+                          onClick={() => document.querySelector("#gallery-photos [data-upload-drop]")?.click()}
+                          className="flex aspect-[4/5] w-full break-inside-avoid flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-[rgba(250,247,242,0.55)] bg-[rgba(250,247,242,0.08)] p-4 text-center text-ivory transition hover:bg-[rgba(250,247,242,0.16)]">
+                          <IconPlus size={26}/>
+                          <span className="text-sm font-bold">Add Photos</span>
+                          <span className="text-[12px] leading-snug text-[rgba(250,247,242,0.75)]">into {activeFolderFilter === "All" ? "this gallery" : activeFolderFilter}</span>
+                        </button>
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
@@ -2032,11 +1984,11 @@ export default function AdminPage() {
                               try { const d = await reorderGalleryMedia(selectedGalleryId, ids); if (d.media) setGalleryMedia(d.media); }
                               catch (err) { setError(err.message); }
                             }}
-                            className="group relative overflow-hidden rounded-[18px] ring-1 ring-hairline"
+                            className="group relative break-inside-avoid overflow-hidden rounded-[14px] bg-white p-1.5 shadow-soft"
                           >
                             {m.status === "processing" || !(m.display_url || m.url) ? (
                               <div
-                                className="flex aspect-square w-full flex-col items-center justify-center gap-1 px-3 text-center"
+                                className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-1 rounded-[10px] px-3 text-center"
                                 style={{ backgroundColor: "#FAF7F2" }}
                               >
                                 <span className="text-sm font-medium" style={{ color: PAPER }}>
@@ -2056,7 +2008,7 @@ export default function AdminPage() {
                                 preload="metadata"
                                 muted
                                 playsInline
-                                className="aspect-square w-full cursor-pointer object-cover"
+                                className="h-auto w-full cursor-pointer rounded-[10px] object-cover"
                               />
                             ) : (
                               <img
@@ -2065,14 +2017,14 @@ export default function AdminPage() {
                                   : setViewerIndex(mediaIdx)}
                                 src={m.display_url || m.url}
                                 alt={m.filename}
-                                className="aspect-square w-full cursor-pointer object-cover"
+                                className="h-auto w-full cursor-pointer rounded-[10px] object-cover"
                                 loading="lazy"
                               />
                             )}
                             {selectMode && (
                               <button type="button" aria-label={`Select ${m.filename}`}
                                 onClick={() => setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])}
-                                className="absolute left-2 top-2 z-10 flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-white"
+                                className="absolute left-3 top-3 z-10 flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-white"
                                 style={{ backgroundColor: selectedMedia.includes(m.id) ? TEAL : "rgba(23,18,20,0.55)" }}>
                                 {selectedMedia.includes(m.id) ? "✓" : ""}
                               </button>
@@ -2131,7 +2083,7 @@ export default function AdminPage() {
                               onClick={() => setMenuItem(m)}
                               aria-label={`Settings for ${m.filename}`}
                               title="Photo settings"
-                              className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:bg-wine focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                              className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:bg-wine focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
                               style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
                             >
                               ⋯
@@ -2140,6 +2092,100 @@ export default function AdminPage() {
                         ))}
                       </div>
                     )}
+                    <div className="sticky bottom-3 z-30 mt-6 rounded-[22px] border border-[rgba(250,247,242,0.25)] bg-[rgba(250,247,242,0.97)] p-3 shadow-float backdrop-blur sm:p-4">
+                      <p className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-bold text-wine"><IconUpload size={16}/> Add photos to {activeFolderFilter === "All" ? "this gallery" : activeFolderFilter}</p>
+                    <div>
+                      <div className="mb-3 flex flex-wrap items-center gap-2 [&>*]:max-w-full">
+                        <label
+                          htmlFor="gallery-folder-menu-button"
+                          className="w-full text-sm font-medium sm:w-auto"
+                          style={{ color: PAPER }}
+                        >
+                          Upload into folder
+                        </label>
+                        <FolderMenu
+                          value={galleryFolder}
+                          options={[...new Set([...GALLERY_FOLDERS.slice(0, -1),
+                            ...galleryFoldersPresent, "Custom…"])]}
+                          onChange={setGalleryFolder}
+                        />
+                        {galleryFolder === "Custom…" && (
+                          <>
+                          <input
+                            value={galleryFolderCustom}
+                            onChange={(e) =>
+                              setGalleryFolderCustom(e.target.value)
+                            }
+                            placeholder="Folder name, e.g. Bride Entry"
+                            className={`${fieldCls} px-3 py-2`}
+                            style={{ color: PAPER }}
+                          />
+                          <button type="button" disabled={folderCreating || !galleryFolderCustom.trim()}
+                            onClick={() => handleCreateFolder(galleryFolderCustom)}
+                            className={`${btnTealCls} px-4 py-2`}
+                            style={{ backgroundColor: TEAL, color: "#fff" }}>
+                            {folderCreating ? "Creating…" : "Create folder"}
+                          </button>
+                          </>
+                        )}
+                        
+                      </div>
+                      <UploadDropzone compact
+                        onFiles={handleGalleryFiles}
+                        accept="image/*,video/*"
+                        label={galleryUploading ? "Uploading…" : "Drop files here or click to browse"}
+                        hint="PNG, JPG, WEBP, GIF, or MP4, MOV, WEBM, M4V. Keep each video under 100 MB."
+                      />
+                      {galleryUploading && galleryProgress && (() => {
+                        const p = galleryProgress;
+                        const frac = p.totalBytes > 0 ? p.loadedBytes / p.totalBytes : p.total > 0 ? p.done / p.total : 0;
+                        const pct = Math.min(100, Math.round(frac * 100));
+                        return (
+                          <div className="mt-4 rounded-[16px] border border-hairline bg-white p-4">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <p className="text-sm font-semibold" style={{ color: PAPER }}>
+                                {p.done} of {p.total} files uploaded
+                              </p>
+                              <p className="text-sm font-bold" style={{ color: TEAL_BRIGHT }}>{pct}%</p>
+                            </div>
+                            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-hairline">
+                              <div
+                                className="h-full rounded-full transition-[width] duration-300 ease-out"
+                                style={{
+                                  width: `${pct}%`,
+                                  backgroundImage:
+                                    "linear-gradient(45deg, rgba(255,255,255,.25) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.25) 50%, rgba(255,255,255,.25) 75%, transparent 75%)",
+                                  backgroundColor: "#521324",
+                                  backgroundSize: "40px 40px",
+                                  animation: "moments-stripes 0.8s linear infinite",
+                                }}
+                              />
+                            </div>
+                            {p.fileName && (
+                              <p className="mt-2 truncate text-center text-xs" style={{ color: MUTED }}>
+                                Uploading: {p.fileName}
+                              </p>
+                            )}
+                            <div className="mt-3 flex justify-center">
+                              <button
+                                type="button"
+                                onClick={cancelGalleryUpload}
+                                className="min-h-[44px] rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-5 py-2 text-sm font-semibold text-[#B32626] transition hover:bg-[#FBE4E4]"
+                              >
+                                Cancel upload
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                      {!galleryUploading && galleryNote && (
+                        <p className="mt-2 rounded-[14px] border border-[rgba(31,157,99,0.35)] bg-sage px-4 py-3 text-center text-sm font-medium text-[#1E6B45]">
+                          {galleryNote}
+                        </p>
+                      )}
+                    </div>
+
+                    </div>
                     {menuItem &&
                       createPortal(
                         <div
