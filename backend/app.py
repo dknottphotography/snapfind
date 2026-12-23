@@ -635,6 +635,15 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client") -> dic
     if admin and media_type == "photo":
         payload["clean_url"] = gallery_s3.presigned_url(
             item.s3_key, expires=15 * 60) or ""
+        payload["processing_error"] = getattr(item, "processing_error", None)
+        # Admin fallback: derivatives pending/failed (or ready record
+        # whose preview object is missing — frontend onError swaps)
+        # must never be a blank tile. Show the clean original to the
+        # photographer only; guests still get no URL until ready.
+        if status != "ready" and payload["clean_url"]:
+            payload["display_url"] = payload["clean_url"]
+            payload["url"] = payload["url"] or payload["clean_url"]
+            payload["preview_fallback"] = "original"
         payload["has_logo"] = bool(getattr(item, "has_logo", False))
         payload["logo_score"] = float(getattr(item, "logo_score", 0) or 0)
         payload["logo_override"] = getattr(item, "logo_override", "") or ""
@@ -794,7 +803,9 @@ def gallery_media(slug):
         return jsonify({"error": "This gallery is currently offline.",
                         "offline": True}), 403
     role = get_gallery_role()
-    items = [m for m in _gallery_media(gallery) if m.status != "processing"]
+    items = [m for m in _gallery_media(gallery)
+             if m.status == "ready"
+             or (m.media_type == "video" and m.status == "uploaded")]
     return jsonify({
         "media": [gallery_media_payload(p, gallery=gallery, role=role)
                   for p in items],
@@ -1445,7 +1456,10 @@ def complete_gallery_media(gallery_id):
                 if variant:
                     item.wm_variant = variant
                 item.status = "ready"
+                item.processing_error = None
             except GalleryStorageError as exc:
+                item.status = "failed"
+                item.processing_error = str(exc)[:300]
                 errors.append(f"{item.filename}: {exc}")
         elif item.media_type == "video" and item.status == "uploaded":
             # Playable now; poster arrives via derivative Lambda.
@@ -1539,6 +1553,50 @@ def list_gallery_media(gallery_id):
     })
 
 
+@app.post("/api/admin/gallery-media/<media_id>/reprocess")
+@admin_required("moments")
+def reprocess_gallery_media(media_id):
+    """Retry derivative generation for one photo (stuck uploaded /
+    failed / ready-but-preview-missing). Regenerates preview+full
+    from the stored original; original never modified."""
+    item = store().get_media(str(media_id))
+    if item is None:
+        return jsonify({"error": "Media not found."}), 404
+    gallery = store().get_gallery(item.gallery_id)
+    if _gallery_access(gallery) not in ("owner", "edit"):
+        return jsonify({"error": "Not your gallery."}), 403
+    if (item.media_type or "photo") != "photo":
+        return jsonify({"error": "Only photos can be reprocessed."}), 400
+    if not item.s3_key or not gallery_s3.object_exists(item.s3_key):
+        item.status = "failed"
+        item.processing_error = (
+            "Original file is missing from storage — re-upload this photo.")
+        store().put_media(item)
+        return jsonify({"error": item.processing_error,
+                        "media": gallery_media_payload(item, admin=True)}), 502
+    # Keys are deterministic; rebuild if a legacy record lacks them.
+    if not item.s3_preview_key or not item.s3_full_key:
+        keys = gallery_s3.build_keys(item.id, item.filename, "photo",
+                                     gallery.slug, _folder_sub(item.folder))
+        item.s3_preview_key = item.s3_preview_key or keys["s3_preview_key"]
+        item.s3_full_key = item.s3_full_key or keys["s3_full_key"]
+    try:
+        variant = gallery_s3.generate_derivatives(item)
+    except GalleryStorageError as exc:
+        item.status = "failed"
+        item.processing_error = str(exc)[:300]
+        store().put_media(item)
+        return jsonify({"error": str(exc),
+                        "media": gallery_media_payload(item, admin=True)}), 502
+    if variant:
+        item.wm_variant = variant
+    item.status = "ready"
+    item.processing_error = None
+    store().put_media(item)
+    return jsonify({"ok": True,
+                    "media": gallery_media_payload(item, admin=True)})
+
+
 @app.delete("/api/admin/gallery-media/<media_id>")
 @admin_required("moments")
 def delete_gallery_media(media_id):
@@ -1619,6 +1677,7 @@ def set_media_watermark(media_id):
     if variant:
         item.wm_variant = variant
     item.status = "ready"
+    item.processing_error = None
     store().put_media(item)
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
@@ -1664,6 +1723,7 @@ def set_media_edit(media_id):
     if variant:
         item.wm_variant = variant
     item.status = "ready"
+    item.processing_error = None
     store().put_media(item)
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 

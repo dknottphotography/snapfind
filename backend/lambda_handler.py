@@ -67,11 +67,19 @@ def derivative_handler(event, context):
             if variant:
                 item.wm_variant = variant
             item.status = "ready"
+            item.processing_error = None
             store.put_media(item)
             results.append({"key": key, "status": "ready"})
         except Exception as exc:
-            # Leave status uploaded; a later complete/watermark call or
-            # manual retry can regenerate. Never fail the whole batch.
+            # Record failed + reason (was: stuck "uploaded" forever,
+            # blank tile, no explanation). Admin Retry reprocesses.
+            # Never fail the whole batch.
+            try:
+                item.status = "failed"
+                item.processing_error = str(exc)[:300]
+                store.put_media(item)
+            except Exception:
+                pass
             print(f"[derivative] {key} failed: {exc}")
             results.append({"key": key, "status": "failed",
                             "error": str(exc)[:300]})

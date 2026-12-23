@@ -131,6 +131,7 @@ async function api(path, { method = "GET", body, formData, product } = {}) {
       (data && (data.message || data.error)) || `Request failed (${res.status})`;
     const err = new Error(msg);
     err.status = res.status;
+    err.data = data;
     throw err;
   }
   return data;
@@ -312,6 +313,9 @@ export const setGalleryWatermark = (galleryId, size, position) =>
 
 export const listGalleryMedia = (galleryId) =>
   api(`/api/admin/galleries/${galleryId}/media`);
+
+export const reprocessGalleryMedia = (mediaId) =>
+  api(`/api/admin/gallery-media/${mediaId}/reprocess`, { method: "POST" });
 
 export const deleteGalleryMedia = (mediaId) =>
   api(`/api/admin/gallery-media/${mediaId}`, { method: "DELETE" });
