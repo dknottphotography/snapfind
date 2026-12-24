@@ -260,7 +260,7 @@ class AppFixesTest(unittest.TestCase):
         self.assertEqual(view["url"], "")
         self.assertEqual(view["download_url"], "")
 
-    def test_share_image_branded_when_pin_on(self):
+    def test_share_image_dp_photo_when_pin_on(self):
         gallery = self.store.get_gallery(self.g["id"])
         photo = GalleryMedia(
             gallery_id=gallery.id, filename="p.jpg", status="ready",
@@ -270,9 +270,16 @@ class AppFixesTest(unittest.TestCase):
         self.s3.objects["previews/p-prev.jpg"] = (
             make_photo_bytes(color=(200, 30, 30)), "image/jpeg")
         branded = gallery_s3.share_image_jpeg(None)
+        # Client wants DP photo on WhatsApp link even with PIN set
+        # (watermarked preview), not the branded logo card.
         resp = self.client.get(f"/api/gallery/{self.g['slug']}/share.jpg")
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data, branded)
+        self.assertNotEqual(resp.data, branded)
+        # Admin gallery payload carries cover_url for row/avatar.
+        with self.mod.app.test_request_context():
+            payload = self.mod.gallery_payload(gallery, "owner")
+        self.assertTrue(payload["cover_url"])
+        self.assertIn("p-prev", payload["cover_url"])
 
     def test_valid_event_token_bypasses_global_lockout(self):
         resp = self.client.post("/api/auth/login", json={

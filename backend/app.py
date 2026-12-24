@@ -963,6 +963,9 @@ def gallery_payload(gallery, access="owner") -> dict:
         "album_meta": _album_meta_for_folders(gallery, folders),
         "albums_count": len(folders),
         "cover_media_id": gallery.cover_media_id,
+        # DP preview (watermarked, presigned ~1h; refreshed on load).
+        # Frontend rows prefer stable share.jpg and use this fallback.
+        "cover_url": _gallery_cover_url(gallery),
         "media_count": len(counted),
         "images_count": len([m for m in counted
                               if (m.media_type or "photo") == "photo"]),
@@ -1286,11 +1289,12 @@ def gallery_share_image(slug):
         "gallery-share-img", gallery.slug, 120, 3600)
     if limited:
         return limited
-    if not gallery_is_live(gallery) or gallery.has_passcode \
-            or gallery.has_guest_pin:
-        # PIN-protected: branded card only — a guest photo must not
-        # be public to anyone holding the link.
+    if not gallery_is_live(gallery):
+        # Offline/expired only: branded card, no couple photo leak.
         return _share_image_response(None)
+    # Live gallery: WhatsApp/DP preview is the chosen DP photo
+    # (watermarked preview only) even when a PIN protects entry —
+    # client explicitly wants the DP on the share link, not logo.
     cover = _gallery_cover_media(gallery)
     # Watermarked preview only, never the clean original.
     return _share_image_response(
@@ -3428,15 +3432,14 @@ def event_share_image(slug):
         "event-share-img", event.slug, 120, 3600)
     if limited:
         return limited
-    if events_service.is_expired(event) or event.pin_required:
-        # PIN-protected (or expired): branded card only, no guest
-        # photo public to link-holders.
+    if events_service.is_expired(event) or not getattr(event, "is_online", True):
+        # Expired/offline only: branded card, no event photo leak.
         return _share_image_response(None)
-    ready = [m for m in _event_media(event)
-             if (m.status or "ready") == "ready" and m.s3_preview_key]
-    # Oldest ready photo = stable cover; watermarked preview only.
+    # Chosen cover (else oldest ready), watermarked preview only,
+    # even when a PIN protects entry — DP on share link.
+    cover = _event_cover_media(event)
     return _share_image_response(
-        ready[-1].s3_preview_key if ready else None)
+        cover.s3_preview_key if cover else None)
 
 
 @app.get("/api/events/<slug>")
@@ -3461,8 +3464,7 @@ def event_public(slug):
         "expires_at": event.expires_at,
         "is_online": bool(getattr(event, "is_online", True)),
         # No cover_url here: public info exposes no media URLs.
-        # Guests get the branded share.jpg card instead (photo only
-        # when the event has no PIN — same rule as WhatsApp previews).
+        # Guests load the DP via stable share.jpg (same as WhatsApp).
         **lock,
     }, **lock})
 
@@ -3820,6 +3822,9 @@ def _gallery_cover_media(gallery):
     if gallery.cover_media_id:
         cover = store().get_media(str(gallery.cover_media_id))
         if cover is not None and (cover.gallery_id != gallery.id
+                                  or cover.media_type != "photo"
+                                  or (cover.status or "ready") != "ready"
+                                  or not cover.s3_preview_key
                                   or _album_name_for_media(cover).lower()
                                   in locked):
             cover = None
@@ -3827,11 +3832,9 @@ def _gallery_cover_media(gallery):
         items = _gallery_media(gallery)  # newest first
         photos = [m for m in items if m.media_type == "photo"
                   and (m.status or "ready") == "ready"
+                  and m.s3_preview_key
                   and _album_name_for_media(m).lower() not in locked]
-        if photos:
-            cover = photos[-1]  # oldest ready photo (legacy choice)
-        elif not locked:
-            cover = items[-1] if items else None
+        cover = photos[-1] if photos else None  # oldest ready photo
     return cover
 
 
