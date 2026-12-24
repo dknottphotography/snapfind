@@ -1074,9 +1074,30 @@ const ICONS = {
   ].join(""),
 };
 
+// Integrity: embedded base64 must decode to exactly these PNGs
+// (sha256). Regenerate this map together with the icons.
+const EXPECTED_SHA256 = {
+  "public/apple-touch-icon.png":
+    "3b0a9c23da2358f45176ca58459a841eeb8bee4cc31723ee5b23dfddaf3cc62d",
+  "public/icons/icon-192.png":
+    "735d43c3a41be86c1345283e05ce513cacd574deb1a0b66147c56149e8f67e12",
+  "public/icons/icon-512.png":
+    "2ebf821deee59fb43ba67e11c3c00202a31e2c084a7e2062b79a1e20095a991b",
+  "public/icons/icon-maskable-512.png":
+    "988a515c0736cb72ca5b28dddf235d3dfb51f9c51797779847195b3ccd179648",
+};
+const crypto = require("crypto");
 for (const [rel, b64] of Object.entries(ICONS)) {
+  const data = Buffer.from(b64, "base64");
+  const isPng = data.length > 8 &&
+    data.subarray(0, 8).equals(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const digest = crypto.createHash("sha256").update(data).digest("hex");
+  if (!isPng || digest !== EXPECTED_SHA256[rel]) {
+    throw new Error(`PWA icon integrity check failed: ${rel}`);
+  }
   const dest = path.join(__dirname, "..", rel);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.writeFileSync(dest, Buffer.from(b64, "base64"));
+  fs.writeFileSync(dest, data);
 }
 console.log("PWA icons written:", Object.keys(ICONS).join(", "));

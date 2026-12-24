@@ -1,0 +1,32 @@
+# Dependency updates (audit 23 Dec 2026). Next.js stays on the 14.x
+# line until the planned staged upgrade; Dependabot may still open
+# 14.x patch / React 18 patch / dev-dependency PRs, never majors.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: next
+        update-types: ["version-update:semver-major"]
+      - dependency-name: react
+        update-types: ["version-update:semver-major"]
+      - dependency-name: react-dom
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+  # Backend Python deps (audit H4: Pillow went stale because this
+  # ecosystem was missing). requirements.txt pins direct + transitive.
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5

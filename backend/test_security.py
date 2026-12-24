@@ -252,7 +252,8 @@ class SecurityTest(unittest.TestCase):
             "product": "events"})
         eh = {"Authorization": f"Bearer {resp.get_json()['token']}"}
         resp = self.client.post("/api/admin/events",
-                                json={"name": "Reception"}, headers=eh)
+                                json={"name": "Reception",
+                                      "pin_enabled": False}, headers=eh)
         slug = resp.get_json()["event"]["slug"]
         original = events_service.search_event_faces
         events_service.search_event_faces = lambda event, selfie: []

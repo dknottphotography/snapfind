@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   getGallerySettings, updateGallerySettings, setGalleryPasscode,
+  resetGalleryLockout,
   isDemoMode, safeHttpsUrl,
 } from "../lib/api";
 import { GALLERY_THEMES } from "./galleryThemes";
@@ -199,6 +200,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
               {!readOnly && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   <input className={`${field} min-w-[130px] flex-1 text-center tracking-[0.35em]`}
+                    type="password" autoComplete="off"
                     value={guestPin} inputMode="numeric" maxLength={4}
                     placeholder="4 digits" aria-label="Guest PIN"
                     onChange={(e) => setGuestPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
@@ -221,6 +223,14 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                 </div>)}
             </div>
           </div>
+          {!readOnly && (
+            <button className={`${btnGhost} mt-4`} disabled={busy}
+              onClick={async () => {
+                try {
+                  if (!isDemoMode()) await resetGalleryLockout(g.id);
+                  setNote("PIN lockout cleared — guests can try again.");
+                } catch (e) { setNote(e.message); }
+              }}>Clear PIN lockout</button>)}
         </Section>
 
         {/* Downloads */}

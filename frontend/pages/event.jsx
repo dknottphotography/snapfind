@@ -86,10 +86,12 @@ export default function EventPage() {
   const [cameraError, setCameraError] = useState("");
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const cameraGenRef = useRef(0); // invalidates in-flight getUserMedia
   const lastSelfieRef = useRef(null); // kept in memory only, for re-search
   const touchStartXRef = useRef(null);
 
   const stopCamera = useCallback(() => {
+    cameraGenRef.current += 1;
     try {
       streamRef.current?.getTracks().forEach((t) => t.stop());
     } catch {
@@ -124,6 +126,10 @@ export default function EventPage() {
     if (!slug) { setPhase("code"); return; }
     if (slug.toLowerCase() === "demo") { setEvent(null); setPhase("invalid"); return; }
     let cancelled = false;
+    // Slug change: never carry PIN/selfie/consent/camera across events
+    // (shared-device reuse).
+    stopCamera(); setShowCamera(false);
+    setPin(""); setConsent(false); lastSelfieRef.current = null;
     setPhase("loading"); setError(""); setLoadError(false); setPhotos([]); setViewerIndex(null);
     setLockSeconds(readPinLockSeconds("event", slug.toLowerCase()));
     getEventPublic(slug)
@@ -207,11 +213,18 @@ export default function EventPage() {
     setCameraError("");
     setShowCamera(true);
     stopCamera();
+    const gen = cameraGenRef.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user" },
         audio: false,
       });
+      if (gen !== cameraGenRef.current) {
+        // Modal closed / slug changed while permission was pending:
+        // stop the late stream instead of leaving the camera on.
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -308,6 +321,7 @@ export default function EventPage() {
     <>
       <Head>
         <title>Dknott</title>
+        <meta name="robots" content="noindex, nofollow" />
         <meta
           name="description"
           content="Find only your event photos with one selfie. No app, no signup — your selfie is never stored."
@@ -511,8 +525,9 @@ export default function EventPage() {
                           onChange={(e) =>
                             setPin(e.target.value.replace(/\D/g, "").slice(0, 4))
                           }
+                          type="password"
                           inputMode="numeric"
-                          autoComplete="one-time-code"
+                          autoComplete="off"
                           placeholder="4-digit PIN"
                           maxLength={4}
                           disabled={lockSeconds > 0}

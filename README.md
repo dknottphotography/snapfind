@@ -26,7 +26,8 @@ API Gateway HTTP API ──► Lambda: ApiFunction (Flask, lambda_handler.handle
 S3 bucket dknott-moments-media (ap-southeast-2, private, versioning on)
    │  originals/…  ── ObjectCreated notification ──►
    ▼
-Lambda: DerivativeFunction (lambda_handler.derivative_handler)
+Lambda: DerivativeFunction (derivative_handler.derivative_handler,
+   separate entrypoint: no Flask/config import, no JWT secret)
    └── writes watermarked previews/full copies under previews/…,
        flips the media record processing → ready in DynamoDB
 ```
@@ -58,7 +59,8 @@ and its URLs are empty; the admin grid shows a "Processing…" tile.
 ├── scripts/
 │   └── build_lambda_zip.sh  # fallback: build dist/moments-lambda.zip by hand
 ├── backend/
-│   ├── lambda_handler.py    # handler (API) + derivative_handler (S3 events)
+│   ├── lambda_handler.py    # API handler only
+│   ├── derivative_handler.py # S3-event derivative handler (no JWT secret)
 │   ├── app.py               # Flask API (auth, galleries, presign/complete, OG)
 │   ├── store.py             # DynamoDB records (users / galleries / media)
 │   ├── gallery_s3.py        # S3 keys, presigned URLs, derivatives
@@ -153,6 +155,18 @@ One-time setup:
      copy it straight into GitHub, never into chat or the repo).
    - Variable `ADMIN_EMAIL` — the photographer's admin login email.
    - Secret `ADMIN_PASSWORD` — admin login password (≥ 10 chars).
+     First-seed only: normal deploys do NOT put it in the Lambda
+     environment. To seed a fresh stack, run the workflow manually
+     with "seed_admin_password" checked. Changing the secret later
+     does not rotate an existing account's password.
+   - Secret `ADMIN_PASSWORD_EVENTS` (optional) — distinct first-seed
+     password for the Events admin account.
+   - Secret `PIN_ENCRYPTION_KEY` (optional, recommended) — separate
+     key for the owner-visible PIN display; set once and keep stable.
+     Without it a JWT-derived key is used; existing displays keep
+     decrypting either way and migrate on owner read.
+   - Variable `ALERT_EMAIL` (optional) — CloudWatch alarm email via
+     SNS (confirm the subscription email once).
    - Secret `JWT_SECRET` — ≥ 32 chars, e.g. `openssl rand -hex 32`.
 3. Push to `main` (or run the workflow manually). The job summary
    prints `ApiUrl` and `DerivativeFunctionArn` (needed for Vercel,
@@ -190,7 +204,7 @@ prompts:
 | Parameter JwtSecret | output of `openssl rand -hex 32` (run it first, save it in a password manager) |
 | Parameter FrontendUrl | `https://dknott.dknottphotography.in` |
 | Parameter BucketName | `dknott-moments-media` |
-| Parameter GalleryTokenTtlHours | `24` |
+| Parameter GalleryTokenTtlHours | `6` (guest token lifetime; max 12) |
 | Confirm changes before deploy | `y` |
 | Allow SAM CLI IAM role creation | `y` |
 | Disable rollback | `N` (default) |
@@ -219,8 +233,10 @@ Backend environment variables are set by the template: `S3_BUCKET`,
 `FRONTEND_URL` (from the `FrontendUrl` parameter), `BACKEND_URL`
 (derived from the HttpApi execute-api host unless the optional
 `BackendUrl` parameter is set for a custom API domain),
-`ADMIN_EMAIL` / `ADMIN_NAME` / `ADMIN_PASSWORD`, `JWT_SECRET`,
-`GALLERY_TOKEN_TTL_HOURS`. No AWS access keys anywhere — the Lambda
+`ADMIN_EMAIL` / `ADMIN_NAME`, `JWT_SECRET`,
+`GALLERY_TOKEN_TTL_HOURS`. `ADMIN_PASSWORD` /
+`ADMIN_PASSWORD_EVENTS` / `PIN_ENCRYPTION_KEY` are present only when
+their parameters are non-empty (first-seed / opted-in). No AWS access keys anywhere — the Lambda
 execution roles carry least-privilege DynamoDB + bucket policies.
 
 **DynamoDB capacity:** provisioned throughput totals **24 RCU / 24
@@ -245,6 +261,24 @@ only expired-event objects, plus `sqs:SendMessage` to its DLQ.
 `rekognition:CreateCollection` stays `Resource: "*"` — IAM offers
 no resource ARN for it.
 
+**Security notes (Dec 2026 audit):** PIN verification uses a peppered
+HMAC hash (legacy hashes migrate on first successful unlock); the
+owner-visible PIN display is encrypted at rest (separate
+`PIN_ENCRYPTION_KEY` when set) — a database read alone does not
+reveal PINs, but it is not "never stored". Public gallery metadata
+(name, date, photo count, theme, cover) is visible to anyone with
+the link before PIN entry; the share preview image is branded
+(no photo) whenever a PIN is set. New events require a guest PIN by
+default (auto-generated if not chosen; existing events unchanged,
+admin can turn it off). A selfie search cannot prove the selfie is
+live or belongs to the submitter — do not promise liveness to
+clients; mitigations are the PIN, per-IP/global rate limits, a
+500-photo match cap and audit logging. Point-in-time recovery
+retains deleted rows for up to 35 days. Bucket TLS-deny policy,
+Object Ownership and access logging are manual owner checks (the
+bucket is external to the stack); the workflow fails the deploy if
+public-access-block/versioning/encryption do not verify.
+
 **DLQ, logs, alarms:** DerivativeFunction async failures that
 exhaust Lambda retries go to the `DerivativeDLQ` SQS queue (14-day
 retention, no automatic redrive; inspect/replay manually). Note
@@ -253,13 +287,12 @@ per-photo failures surface as `status=failed` in DynamoDB, not in
 the DLQ. The workflow sets **30-day CloudWatch log retention** on
 both functions (applied via `put_retention_policy` because Lambda
 auto-created the log groups outside the stack; a template
-`AWS::Logs::LogGroup` would fail the stack update). **Alarms are
-documented, not created** — there is no SNS topic/alert email in
-this stack, and action-less alarms only look monitored. Once an
-alert target exists, create: DLQ
-`ApproximateNumberOfMessagesVisible > 0`, Lambda `Errors >= 1` and
-`Throttles > 0` (both functions), API Gateway `5xx > 0`, DynamoDB
-`ThrottledRequests > 0` per table.
+`AWS::Logs::LogGroup` would fail the stack update). **Alarms are created** for DLQ depth, Lambda errors (both
+functions) and API 5xx, with HTTP API access logs (30-day
+retention) and per-route throttles on login/unlock/search. They
+notify only when the optional `ALERT_EMAIL` variable is set (SNS
+email, confirm once); without it they exist without actions. No
+WAF (paid) — rate limiting is API throttles + app lockouts.
 
 ### 2. Verify the API
 

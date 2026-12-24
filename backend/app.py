@@ -37,7 +37,7 @@ from config import Config, is_production
 from store import (
     PRODUCTS, CoupleGallery, Event, EventMedia, GalleryMedia, User,
     decrypt_pin_display, get_store, migrate_pin_displays,
-    normalize_product, user_product,
+    normalize_product, pin_hash_status, user_product,
 )
 
 app = Flask(__name__)
@@ -347,6 +347,13 @@ GLOBAL_FAIL_WINDOW_SECONDS = int(
     os.environ.get("PIN_GLOBAL_FAIL_WINDOW_SECONDS", "3600"))
 SEARCH_LIMIT = 10         # guest selfie searches…
 SEARCH_WINDOW_SECONDS = 60 * 60  # …per hour per IP per event
+# Per-event global search rate: IP rotation cannot burn the whole
+# search cap / deny real guests in one burst. Generous for a wedding
+# (600/hr = 10/min sustained) on top of the per-IP limit + total cap.
+SEARCH_GLOBAL_LIMIT = int(os.environ.get("EVENT_SEARCH_GLOBAL_PER_HOUR", "600"))
+# Generous per-admin quotas (cost/abuse bound, far above studio use).
+MAX_GALLERIES_PER_ADMIN = int(os.environ.get("MAX_GALLERIES_PER_ADMIN", "500"))
+MAX_EVENTS_PER_ADMIN = int(os.environ.get("MAX_EVENTS_PER_ADMIN", "500"))
 
 
 def _client_ip() -> str:
@@ -423,47 +430,89 @@ def _pin_lock_status(kind: str, ident: str) -> dict:
 
 
 def _pin_lockout(kind: str, ident: str):
-    """Per-IP lockout AND global per-target budget, fail closed."""
+    """Per-IP lockout AND global per-target budget, fail closed.
+    Read-only check (status/legacy paths); attempt paths reserve
+    atomically via _reserve_attempt instead."""
     locked = _lockout_response(_rate_key(kind, ident))
     if locked:
         return locked
     return _lockout_response(_global_key(kind, ident), GLOBAL_FAIL_LIMIT)
 
 
-def _record_failure(key: str, limit=FAIL_LIMIT,
-                    window=FAIL_WINDOW_SECONDS):
-    """Record a failed attempt; 429 when this failure reaches the
-    limit (timer starts on the 5th wrong try, not the 6th), 503 if
-    the limiter is down (fail closed), else None."""
+def _reserve_attempt(kind: str, ident: str):
+    """Atomically reserve one PIN/password attempt BEFORE verifying.
+
+    Returns (locked_response_or_None, reservation). The reservation
+    counts against per-IP (5/15 min) and global (30/hr) budgets, so a
+    concurrent burst cannot overshoot either ceiling (the old
+    check-then-record race). On success call _attempt_succeeded
+    (per-IP cleared, global refunded); on failure the reservation
+    stands as the failure count. Fail closed if limiter is down.
+    """
+    ip_key = _rate_key(kind, ident)
+    global_key = _global_key(kind, ident)
     try:
-        hits = store().rate_limit_hit(key, window)
-        if hits >= limit:
-            retry = store().rate_limit_retry_after(key, limit) or window
+        allowed, retry, ip_count = store().rate_limit_reserve(
+            ip_key, FAIL_LIMIT, FAIL_WINDOW_SECONDS)
+        if not allowed:
+            return _too_many(retry), None
+        allowed, retry, global_count = store().rate_limit_reserve(
+            global_key, GLOBAL_FAIL_LIMIT, GLOBAL_FAIL_WINDOW_SECONDS)
+        if not allowed:
+            try:
+                store().rate_limit_decrement(ip_key)
+            except Exception:
+                pass
+            return _too_many(retry), None
+    except Exception:
+        return _limiter_unavailable(), None
+    return None, {"kind": kind, "ident": ident,
+                  "ip_count": ip_count, "global_count": global_count}
+
+
+def _attempt_failed(reservation):
+    """429 when this failure reached a ceiling (timer starts on the
+    5th wrong try, not the 6th), else None (caller returns 401)."""
+    if not reservation:
+        return None
+    kind, ident = reservation["kind"], reservation["ident"]
+    try:
+        if reservation["ip_count"] >= FAIL_LIMIT:
+            retry = store().rate_limit_retry_after(
+                _rate_key(kind, ident), FAIL_LIMIT) or FAIL_WINDOW_SECONDS
+            return _too_many(retry)
+        if reservation["global_count"] >= GLOBAL_FAIL_LIMIT:
+            retry = store().rate_limit_retry_after(
+                _global_key(kind, ident), GLOBAL_FAIL_LIMIT) \
+                or GLOBAL_FAIL_WINDOW_SECONDS
             return _too_many(retry)
     except Exception:
         return _limiter_unavailable()
     return None
 
 
-def _record_pin_failure(kind: str, ident: str):
-    """Record against per-IP and global budgets; the stricter
-    response wins."""
-    locked = _record_failure(_rate_key(kind, ident))
-    global_locked = _record_failure(
-        _global_key(kind, ident), GLOBAL_FAIL_LIMIT,
-        GLOBAL_FAIL_WINDOW_SECONDS)
-    # A 503 (limiter down) outranks a plain 401 path; either 429 wins.
-    return locked or global_locked
+def _attempt_succeeded(reservation):
+    """Clear this IP's failures and refund the global reservation:
+    a correct PIN/password is not a wrong attempt, and valid guests
+    must not consume the global wrong-PIN budget (wedding-day DoS)."""
+    if not reservation:
+        return
+    kind, ident = reservation["kind"], reservation["ident"]
+    _clear_failures(_rate_key(kind, ident))
+    try:
+        store().rate_limit_decrement(_global_key(kind, ident))
+    except Exception:
+        pass
 
 
 def _rate_limit_hit_or_429(kind: str, ident: str, limit: int,
-                           window: int):
+                           window: int, delta: int = 1):
     """Generic per-IP throttle for public/expensive endpoints.
     Fail-open here (availability) — PIN/login use the fail-closed
     helpers above; expensive work stays bounded by other caps."""
     key = _rate_key(kind, ident)
     try:
-        hits = store().rate_limit_hit(key, window)
+        hits = store().rate_limit_hit(key, window, delta=delta)
         if hits > limit:
             retry = store().rate_limit_retry_after(key, limit + 1) or window
             return _too_many(retry)
@@ -477,6 +526,13 @@ def _clear_failures(key: str) -> None:
         store().rate_limit_clear(key)
     except Exception:
         pass
+
+
+def _clear_global_lockout(kind: str, ident: str) -> None:
+    """Owner manual unlock: clears the global wrong-PIN budget (and
+    the owner's own IP counter). Guest IPs keep their own lockouts."""
+    _clear_failures(_global_key(kind, ident))
+    _clear_failures(_rate_key(kind, ident))
 
 
 # ------------------------------------------------- couple's gallery tokens
@@ -705,13 +761,24 @@ def gallery_folders(gallery):
 
 
 def _remember_gallery_folder(gallery, name):
+    """Add to stored folders in memory; True when changed (caller
+    persists folders_json field-level)."""
     name = (name or "").strip()[:80]
     if not name or name.lower() in ("general", "all", "all photos", "custom…"):
-        return
+        return False
     folders = gallery_stored_folders(gallery)
     if name.lower() not in {f.lower() for f in folders}:
         folders.append(name)
         gallery.folders_json = json.dumps(folders[:100])
+        return True
+    return False
+
+
+def _save_fields(kind, record, *fields):
+    """Persist only the named fields (M2: no whole-record rewrites
+    that can resurrect a rotated PIN / removed collaborator)."""
+    return store().update_fields(
+        kind, record.id, {f: getattr(record, f, None) for f in fields})
 
 
 def gallery_is_live(gallery) -> bool:
@@ -746,16 +813,20 @@ def _bump_event_counter(event, field):
         pass  # insights must never break guest access
 
 
-def _owner_pin_display(record, field, persist):
-    """Decrypted PIN for the OWNER only; migrates legacy plaintext
-    to ciphertext on read (persist = store put for the record)."""
+def _owner_pin_display(record, field, kind):
+    """Decrypted PIN for the OWNER only; migrates legacy plaintext /
+    legacy-key ciphertext on read via a field-level update (never a
+    whole-record rewrite that could resurrect stale state)."""
     value = getattr(record, field, None)
     if not value:
         return None
     plain = decrypt_pin_display(value)
     if migrate_pin_displays(record):
         try:
-            persist(record)
+            store().update_fields(kind, record.id, {
+                f: getattr(record, f, None)
+                for f in ("pin_display", "guest_pin_display")
+                if hasattr(record, f)})
         except Exception:
             pass  # display still works; next write migrates
     return plain
@@ -774,13 +845,11 @@ def gallery_payload(gallery, access="owner") -> dict:
         "share_url": _gallery_share_url(gallery),
         "qr_url": f"{_public_base()}/api/gallery/{gallery.slug}/qr.png",
         "has_passcode": gallery.has_passcode,
-        "pin_display": (_owner_pin_display(
-            gallery, "pin_display", store().put_gallery)
+        "pin_display": (_owner_pin_display(gallery, "pin_display", "galleries")
             if is_owner_access else None),
         "guest_pin_enabled": bool(getattr(gallery, "guest_pin_enabled", False)),
         "has_guest_pin": gallery.has_guest_pin,
-        "guest_pin_display": (_owner_pin_display(
-            gallery, "guest_pin_display", store().put_gallery)
+        "guest_pin_display": (_owner_pin_display(gallery, "guest_pin_display", "galleries")
             if is_owner_access else None),
         "client_download": getattr(gallery, "client_download", None) or "optimized",
         "guest_download": getattr(gallery, "guest_download", None) or "optimized",
@@ -840,6 +909,10 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
                 getattr(gallery, "client_download", None) if role == "client"
                 else getattr(gallery, "guest_download", None)) or "optimized"
             download_mode = mode
+            if mode == "off" and not admin:
+                # Download off is enforced, not advisory: guests get
+                # the preview only, never the full-size URL.
+                url = display_url
             if mode != "off":
                 download_optimized_url = gallery_s3.presigned_url(
                     full_key, download_filename=download_name) or url
@@ -851,28 +924,37 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
             download_url = download_original_url or download_optimized_url
     else:
         if status in ("uploaded", "ready"):
-            url = gallery_s3.presigned_url(item.s3_key) or ""
-            # Poster only if derivative Lambda actually made one.
-            # s3_preview_key is preset deterministically at presign
-            # time, so key-set does NOT mean the poster object exists
-            # (ffmpeg poster extraction can fail) — check existence,
-            # else poster points at a missing object = blank tile.
-            # Never fall back to the video URL either: frontend would
-            # use it as poster/<img> src. Empty means "no poster —
-            # show a video frame instead".
-            display_url = (
-                gallery_s3.presigned_url(item.s3_preview_key)
-                if item.s3_preview_key
-                and gallery_s3.object_exists(item.s3_preview_key)
-                else ""
-            ) or ""
             mode = "optimized" if admin or gallery is None else (
                 getattr(gallery, "client_download", None) if role == "client"
                 else getattr(gallery, "guest_download", None)) or "optimized"
             download_mode = mode
-            if mode != "off":
+            # View collaborators (admin payload, include_clean=False)
+            # never receive the original video URL — there is no
+            # watermarked video copy, so they get the poster only.
+            # Guests with download off likewise: poster only.
+            may_stream = include_clean if admin else mode != "off"
+            url = (gallery_s3.presigned_url(item.s3_key) or "") \
+                if may_stream else ""
+            # Poster only if derivative Lambda actually made one.
+            # poster_status records that at generation time; legacy
+            # records ("") fall back to an existence HEAD. Never fall
+            # back to the video URL: frontend would use it as poster.
+            poster_status = getattr(item, "poster_status", "") or ""
+            if poster_status == "ready":
+                display_url = gallery_s3.presigned_url(
+                    item.s3_preview_key) or ""
+            elif poster_status == "none":
+                display_url = ""
+            else:
+                display_url = (
+                    gallery_s3.presigned_url(item.s3_preview_key)
+                    if item.s3_preview_key
+                    and gallery_s3.object_exists(item.s3_preview_key)
+                    else ""
+                ) or ""
+            if mode != "off" and may_stream:
                 download_optimized_url = url
-            if mode == "originals":
+            if mode == "originals" and may_stream:
                 download_original_url = gallery_s3.presigned_url(
                     item.s3_key, download_filename=item.filename or "video.mp4"
                 ) or url
@@ -921,10 +1003,11 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
 
 
 def _slug_suffix() -> str:
-    """6-char random suffix so gallery/event links cannot be guessed
-    from the couple/event name alone (existing slugs are unchanged)."""
+    """10-char random suffix (~52 bits) so gallery/event links cannot
+    be guessed/enumerated from the couple/event name alone. Existing
+    slugs are unchanged; only new galleries/events get longer ones."""
     alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-    return "".join(secrets.choice(alphabet) for _ in range(6))
+    return "".join(secrets.choice(alphabet) for _ in range(10))
 
 
 def make_gallery_slug(name: str) -> str:
@@ -1013,28 +1096,45 @@ def gallery_unlock(slug):
     gallery = store().get_gallery_by_slug(slug.strip().lower())
     if not gallery:
         return jsonify({"error": "Gallery not found"}), 404
-    locked = _pin_lockout("gallery-pin", gallery.slug)
-    if locked:
-        return locked
     if not gallery_is_live(gallery):
         return jsonify({"error": "This gallery is currently offline. "
                                  "Please contact your photographer.",
                         "offline": True}), 403
+    locked, reservation = _reserve_attempt("gallery-pin", gallery.slug)
+    if locked:
+        return locked
     data = _json_body()
     passcode = _str_value(data, "passcode", 32)
-    if gallery.check_passcode(passcode):
+    client_ok, client_migrate = pin_hash_status(
+        gallery.passcode_hash, passcode)
+    guest_ok, guest_migrate = (False, False)
+    if client_ok:
         role = "client"
-    elif gallery.check_guest_pin(passcode):
-        role = "guest"
     else:
-        locked = _record_pin_failure("gallery-pin", gallery.slug)
+        guest_ok, guest_migrate = pin_hash_status(
+            gallery.guest_pin_hash if gallery.guest_pin_enabled else None,
+            passcode)
+        role = "guest" if guest_ok else None
+    if role is None:
+        locked = _attempt_failed(reservation)
         _bump_gallery_counter(gallery, "incorrect_pin_attempts")
         if locked:
             return locked
         return jsonify({"error": "Wrong passcode — ask your photographer for the gallery passcode."}), 401
-    # Clear only this IP's failures; the global budget stays so a
-    # guest-PIN holder cannot reset brute force against the client PIN.
-    _clear_failures(_rate_key("gallery-pin", gallery.slug))
+    # Migrate legacy/legacy-pepper PIN hash to current peppered format
+    # (field-level; pin_version untouched, tokens stay valid).
+    try:
+        if role == "client" and client_migrate:
+            gallery.rehash_passcode(passcode)
+            store().update_fields("galleries", gallery.id,
+                                  {"passcode_hash": gallery.passcode_hash})
+        elif role == "guest" and guest_migrate:
+            gallery.rehash_guest_pin(passcode)
+            store().update_fields("galleries", gallery.id,
+                                  {"guest_pin_hash": gallery.guest_pin_hash})
+    except Exception:
+        pass  # migration retries on next unlock
+    _attempt_succeeded(reservation)
     _bump_gallery_counter(gallery, "pin_opens")
     return jsonify({
         "token": make_gallery_token(gallery, role),
@@ -1095,8 +1195,11 @@ def gallery_share_image(slug):
         "gallery-share-img", gallery.slug, 120, 3600)
     if limited:
         return limited
-    if not gallery_is_live(gallery):
-        return _share_image_response(None)  # branded card, no cover
+    if not gallery_is_live(gallery) or gallery.has_passcode \
+            or gallery.has_guest_pin:
+        # PIN-protected: branded card only — a guest photo must not
+        # be public to anyone holding the link.
+        return _share_image_response(None)
     cover = _gallery_cover_media(gallery)
     # Watermarked preview only, never the clean original.
     return _share_image_response(
@@ -1112,6 +1215,9 @@ def gallery_media(slug):
     if not gallery_is_live(gallery):
         return jsonify({"error": "This gallery is currently offline.",
                         "offline": True}), 403
+    limited = _rate_limit_hit_or_429("gallery-media", gallery.slug, 120, 3600)
+    if limited:
+        return limited
     role = get_gallery_role()
     items = [m for m in _gallery_media(gallery)
              if m.status == "ready"
@@ -1156,16 +1262,29 @@ def gallery_visitor(slug):
         return jsonify({"error": "Please enter a valid email address."}), 400
     if phone and not PHONE_RE.match(phone):
         return jsonify({"error": "Please enter a valid phone number."}), 400
-    visitors = gallery_visitors(gallery)
-    if len(visitors) >= 500:
-        # Never evict legit visitors to make room for spam.
-        return jsonify({"error": "Visitor list is full."}), 429
-    visitors.append({"name": name, "email": email, "phone": phone,
-                     "role": get_gallery_role(),
-                     "at": datetime.now(timezone.utc).isoformat()})
-    gallery.visitors_json = json.dumps(visitors)
-    store().put_gallery(gallery)
-    return jsonify({"ok": True}), 201
+    entry = {"name": name, "email": email, "phone": phone,
+             "role": get_gallery_role(),
+             "at": datetime.now(timezone.utc).isoformat()}
+    # Field-level conditional append: only visitors_json is written,
+    # pinned to the value just read, so a concurrent PIN rotation /
+    # collaborator removal / settings change can never be reverted
+    # by a guest submit (and simultaneous visitors retry, not clobber).
+    for _ in range(3):
+        fresh = store().get_gallery(gallery.id)
+        if fresh is None:
+            return jsonify({"error": "Gallery not found"}), 404
+        visitors = gallery_visitors(fresh)
+        if len(visitors) >= 500:
+            # Never evict legit visitors to make room for spam.
+            return jsonify({"error": "Visitor list is full."}), 429
+        old_json = getattr(fresh, "visitors_json", "[]")
+        visitors.append(entry)
+        if store().update_fields(
+                "galleries", gallery.id,
+                {"visitors_json": json.dumps(visitors)},
+                expected={"visitors_json": old_json}):
+            return jsonify({"ok": True}), 201
+    return jsonify({"error": "Please try again."}), 409
 
 
 @app.post("/api/gallery/<slug>/download-count")
@@ -1254,11 +1373,12 @@ def login():
     email = _str_value(data, "email", 254).lower()
     password = data.get("password") if isinstance(
         data.get("password"), str) else ""
-    if not email or not password:
-        _check_hash(_DUMMY_PASSWORD_HASH, password or "x")
+    if not email or not password or len(password) > 200:
+        # Over-long passwords are rejected before any hashing work.
         return jsonify({"error": "Invalid email or password."}), 401
-    # Per-IP + global per-account budgets, fail closed.
-    locked = _pin_lockout("login", f"{product}:{email}")
+    # Per-IP + global per-account budgets, reserved atomically
+    # before verification, fail closed.
+    locked, reservation = _reserve_attempt("login", f"{product}:{email}")
     if locked:
         return locked
     ensure_admin()
@@ -1270,11 +1390,11 @@ def login():
         password_ok = user.check_password(password)
     if not password_ok or not user.is_active:
         # Disabled accounts get the same generic error (no oracle).
-        locked = _record_pin_failure("login", f"{product}:{email}")
+        locked = _attempt_failed(reservation)
         if locked:
             return locked
         return jsonify({"error": "Invalid email or password."}), 401
-    _clear_failures(_rate_key("login", f"{product}:{email}"))
+    _attempt_succeeded(reservation)
     return jsonify({
         "token": make_token(user), "user": user.to_dict(),
         "product": product, "scope": f"{product}:{user.role}",
@@ -1289,11 +1409,22 @@ def change_password():
     data = _json_body()
     current = data.get("current_password")
     new = data.get("new_password")
-    if not isinstance(current, str) or not isinstance(new, str):
+    if not isinstance(current, str) or not isinstance(new, str) \
+            or len(current) > 200:
         return jsonify({"error": "Send current_password and new_password."}), 400
     user = request.current_user
+    # Current-password guesses are throttled like logins (a stolen
+    # token must not become an offline-speed password oracle).
+    locked, reservation = _reserve_attempt(
+        "change-password", str(user.id))
+    if locked:
+        return locked
     if not user.check_password(current):
+        locked = _attempt_failed(reservation)
+        if locked:
+            return locked
         return jsonify({"error": "Current password is incorrect."}), 401
+    _attempt_succeeded(reservation)
     if len(new) < 12 or len(new) > 200:
         return jsonify(
             {"error": "New password must be at least 12 characters."}), 400
@@ -1302,7 +1433,9 @@ def change_password():
             {"error": "New password must differ from the current one."}), 400
     user.set_password(new)
     user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
-    store().put_user(user)
+    store().update_fields("users", user.id, {
+        "password_hash": user.password_hash,
+        "token_version": user.token_version})
     return jsonify({"ok": True, "token": make_token(user),
                     "user": user.to_dict()})
 
@@ -1313,7 +1446,8 @@ def logout_all():
     """Sign out everywhere: revoke all issued tokens for this account."""
     user = request.current_user
     user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
-    store().put_user(user)
+    store().update_fields("users", user.id,
+                          {"token_version": user.token_version})
     return jsonify({"ok": True})
 
 
@@ -1340,7 +1474,8 @@ def update_me():
     if error:
         return jsonify({"error": error}), 400
     request.current_user.default_contact_number = raw
-    store().put_user(request.current_user)
+    store().update_fields("users", request.current_user.id,
+                          {"default_contact_number": raw})
     u = request.current_user.to_dict()
     u["product"] = request.current_product
     u["scope"] = request.current_scope
@@ -1398,6 +1533,10 @@ def create_gallery():
         data.get("gallery_date"), "gallery_date", default_today=True)
     if error:
         return jsonify({"error": error}), 400
+    if len(store().list_galleries_by_admin(
+            request.current_user.id)) >= MAX_GALLERIES_PER_ADMIN:
+        return jsonify({"error": "Gallery limit reached for this "
+                                 "account. Delete an old gallery first."}), 429
     gallery = CoupleGallery(
         name=name, slug=make_gallery_slug(name),
         admin_id=request.current_user.id,
@@ -1413,10 +1552,30 @@ def delete_gallery(gallery_id):
     gallery = store().get_gallery(str(gallery_id))
     if gallery is None or gallery.admin_id != request.current_user.id:
         return jsonify({"error": "Only the gallery owner can delete it."}), 403
+    failed = 0
     for item in _gallery_media(gallery):
-        _delete_gallery_media_files(item)
-        store().delete_media(item.id)
+        if _delete_gallery_media_files(item):
+            store().delete_media(item.id)
+        else:
+            failed += 1  # row kept so delete can be retried
+    if failed:
+        return jsonify({"ok": False, "error": "Some files could not "
+                        "be deleted from storage yet; please retry.",
+                        "failed": failed}), 502
     store().delete_gallery(gallery.id)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/admin/galleries/<gallery_id>/unlock-reset")
+@admin_required("moments")
+def reset_gallery_lockout(gallery_id):
+    """Owner manual unlock after a global wrong-PIN lockout (DoS):
+    clears the global budget so valid guests can enter again."""
+    gallery = store().get_gallery(str(gallery_id))
+    if gallery is None or gallery.admin_id != request.current_user.id:
+        return jsonify({"error": "Only the gallery owner can reset "
+                                 "the PIN lockout."}), 403
+    _clear_global_lockout("gallery-pin", gallery.slug)
     return jsonify({"ok": True})
 
 
@@ -1439,6 +1598,11 @@ def set_gallery_passcode(gallery_id):
             gallery.clear_passcode()
         elif not re.fullmatch(r"\d{4}", passcode):
             return jsonify({"error": "The PIN must be exactly 4 digits."}), 400
+        elif gallery.check_guest_pin(passcode) or passcode == \
+                decrypt_pin_display(getattr(gallery, "guest_pin_display", None)):
+            # Both directions: guest PIN must never equal client PIN
+            # (hash check covers an undecryptable display value).
+            return jsonify({"error": "Client PIN must differ from guest PIN."}), 400
         else:
             gallery.set_passcode(passcode)
     if "guest_pin_enabled" in data and _bool_value(
@@ -1452,21 +1616,23 @@ def set_gallery_passcode(gallery_id):
             gallery.clear_guest_pin()
         elif not re.fullmatch(r"\d{4}", guest):
             return jsonify({"error": "The guest PIN must be exactly 4 digits."}), 400
-        elif guest == decrypt_pin_display(
+        elif gallery.check_passcode(guest) or guest == decrypt_pin_display(
                 getattr(gallery, "pin_display", None)):
             return jsonify({"error": "Guest PIN must differ from client PIN."}), 400
         else:
             gallery.set_guest_pin(guest)
     elif data.get("guest_pin_enabled") and not gallery.has_guest_pin:
         return jsonify({"error": "Set a 4-digit guest PIN when turning it on."}), 400
-    store().put_gallery(gallery)
+    _save_fields("galleries", gallery, "passcode_hash", "pin_display",
+                 "guest_pin_hash", "guest_pin_display",
+                 "guest_pin_enabled", "pin_version")
     return jsonify({"has_passcode": gallery.has_passcode,
                     "pin_display": _owner_pin_display(
-                        gallery, "pin_display", store().put_gallery),
+                        gallery, "pin_display", "galleries"),
                     "guest_pin_enabled": gallery.guest_pin_enabled,
                     "has_guest_pin": gallery.has_guest_pin,
                     "guest_pin_display": _owner_pin_display(
-                        gallery, "guest_pin_display", store().put_gallery),
+                        gallery, "guest_pin_display", "galleries"),
                     "gallery_url": _gallery_url(gallery),
                     "gallery": gallery_payload(gallery, _gallery_access(gallery))})
 
@@ -1483,14 +1649,14 @@ def set_gallery_cover(gallery_id):
         return jsonify({"error": "That photo is not in this gallery."}), 400
     if media_id is None:
         gallery.cover_media_id = None
-        store().put_gallery(gallery)
+        _save_fields("galleries", gallery, "cover_media_id")
         return jsonify({"cover_media_id": None,
                         "cover_url": _gallery_cover_url(gallery)})
     item = store().get_media(str(media_id))
     if item is None or item.gallery_id != gallery.id:
         return jsonify({"error": "That photo is not in this gallery."}), 400
     gallery.cover_media_id = item.id
-    store().put_gallery(gallery)
+    _save_fields("galleries", gallery, "cover_media_id")
     return jsonify({"cover_media_id": item.id,
                     "cover_url": _gallery_cover_url(gallery)})
 
@@ -1508,7 +1674,7 @@ def rename_gallery(gallery_id):
     if len(name) > 120:
         return jsonify({"error": "That name is too long."}), 400
     gallery.name = name
-    store().put_gallery(gallery)
+    _save_fields("galleries", gallery, "name")
     return jsonify({"gallery": gallery_payload(
         gallery, _gallery_access(gallery))})
 
@@ -1534,6 +1700,11 @@ def update_gallery_settings(gallery_id):
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
     data = _json_body()
+    _before = {f: getattr(gallery, f, None) for f in (
+        "name", "client_download", "guest_download", "is_online",
+        "gallery_date", "expiry_date", "visitor_form_enabled",
+        "cta_enabled", "cta_text", "cta_url", "theme",
+        "contact_number", "collaborators_json")}
     if "name" in data:
         name = _str_value(data, "name", 121)
         if not name or len(name) > 120:
@@ -1605,7 +1776,11 @@ def update_gallery_settings(gallery_id):
                 return jsonify({"error": f"{email} is not an existing Dknott admin account."}), 400
             collabs.append({"user_id": user.id, "email": email, "role": role})
         gallery.collaborators_json = json.dumps(collabs[:20])
-    store().put_gallery(gallery)
+    # Persist only what this request changed (field-level).
+    _changed = [f for f, old in _before.items()
+                if getattr(gallery, f, None) != old]
+    if _changed:
+        _save_fields("galleries", gallery, *_changed)
     return jsonify({"gallery": gallery_payload(gallery, _gallery_access(gallery))})
 
 
@@ -1624,8 +1799,8 @@ def create_gallery_folder(gallery_id):
         return jsonify({"ok": True, "folder": "General",
                         "folders": gallery_folders(gallery),
                         "gallery": gallery_payload(gallery, _gallery_access(gallery))})
-    _remember_gallery_folder(gallery, name)
-    store().put_gallery(gallery)
+    if _remember_gallery_folder(gallery, name):
+        _save_fields("galleries", gallery, "folders_json")
     return jsonify({"ok": True, "folder": name,
                     "folders": gallery_folders(gallery),
                     "gallery": gallery_payload(gallery, _gallery_access(gallery))}), 201
@@ -1646,12 +1821,19 @@ def delete_gallery_folder(gallery_id):
     gallery.folders_json = json.dumps(
         [f for f in gallery_stored_folders(gallery)
          if f.lower() != folder.lower()])
+    failed = 0
     for item in items:
-        if gallery.cover_media_id == item.id:
-            gallery.cover_media_id = None
-        _delete_gallery_media_files(item)
-        store().delete_media(item.id)
-    store().put_gallery(gallery)
+        if _delete_gallery_media_files(item):
+            if gallery.cover_media_id == item.id:
+                gallery.cover_media_id = None
+            store().delete_media(item.id)
+        else:
+            failed += 1
+    _save_fields("galleries", gallery, "folders_json", "cover_media_id")
+    if failed:
+        return jsonify({"ok": False, "error": "Some files could not "
+                        "be deleted from storage yet; please retry.",
+                        "failed": failed, "folder": folder}), 502
     return jsonify({"ok": True, "deleted": len(items), "folder": folder,
                     "folders": gallery_folders(gallery)})
 
@@ -1670,22 +1852,32 @@ def bulk_gallery_media(gallery_id):
     folder = _str_value(data, "folder", 80)
     if action == "move" and not folder:
         return jsonify({"error": "Choose a folder to move to."}), 400
-    done = 0
+    limited = _rate_limit_hit_or_429(
+        "gallery-bulk", request.current_user.id, 120, 3600)
+    if limited:
+        return limited
+    done = failed = 0
     for media_id in ids:
         item = store().get_media(str(media_id))
         if item is None or item.gallery_id != gallery.id:
             continue
         if action == "delete":
+            if not _delete_gallery_media_files(item):
+                failed += 1
+                continue
             if gallery.cover_media_id == item.id:
                 gallery.cover_media_id = None
-            _delete_gallery_media_files(item)
             store().delete_media(item.id)
         else:
             item.folder = _effective_folder(folder, item.media_type)
             _remember_gallery_folder(gallery, item.folder)
-            store().put_media(item)
+            _save_fields("media", item, "folder")
         done += 1
-    store().put_gallery(gallery)
+    _save_fields("galleries", gallery, "folders_json", "cover_media_id")
+    if failed:
+        return jsonify({"ok": False, "done": done, "failed": failed,
+                        "error": "Some files could not be deleted "
+                                 "from storage yet; please retry."}), 502
     return jsonify({"ok": True, "done": done})
 
 
@@ -1695,6 +1887,10 @@ def reorder_gallery_media(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
+    limited = _rate_limit_hit_or_429(
+        "gallery-reorder", request.current_user.id, 120, 3600)
+    if limited:
+        return limited
     data = _json_body()
     ids = _id_list(data, cap=2000)
     if not ids:
@@ -1715,7 +1911,7 @@ def reorder_gallery_media(gallery_id):
     done = 0
     for index, item in enumerate(full, start=1):
         item.sort_order = index
-        store().put_media(item)
+        _save_fields("media", item, "sort_order")
         done += 1
     return jsonify({"ok": True, "ordered": done,
                     "media": [gallery_media_payload(p, admin=True)
@@ -1734,12 +1930,15 @@ MAX_GALLERY_BYTES = int(os.environ.get(
     "MAX_GALLERY_BYTES", str(200 * 1024 ** 3)))
 MAX_EVENT_BYTES = int(os.environ.get(
     "MAX_EVENT_BYTES", str(100 * 1024 ** 3)))
-PRESIGN_LIMIT = int(os.environ.get("PRESIGN_LIMIT_PER_HOUR", "120"))
+# Presign budget counted in FILES, not calls (120 calls x 1000 files
+# was 120k records/hr). 10k files/hr is far above a wedding upload.
+PRESIGN_FILE_LIMIT = int(os.environ.get("PRESIGN_FILES_PER_HOUR", "10000"))
 
 
-def _presign_throttled():
+def _presign_throttled(file_count=1):
     return _rate_limit_hit_or_429(
-        "presign", request.current_user.id, PRESIGN_LIMIT, 3600)
+        "presign-files", request.current_user.id, PRESIGN_FILE_LIMIT,
+        3600, delta=max(1, int(file_count)))
 
 
 def _quota_error(existing, new_count, new_bytes, max_count, max_bytes):
@@ -1765,9 +1964,10 @@ def _cleanup_stale_processing(items, delete_record):
         except (TypeError, ValueError):
             continue
         if created < cutoff:
-            gallery_s3.delete_media(
-                [item.s3_key, item.s3_preview_key, item.s3_full_key])
-            delete_record(item.id)
+            if gallery_s3.delete_media(
+                    [item.s3_key, item.s3_preview_key, item.s3_full_key]):
+                delete_record(item.id)
+            # else keep the row; next presign retries the cleanup
 
 
 def _declared_size(entry):
@@ -1791,15 +1991,15 @@ def presign_gallery_media(gallery_id):
         return jsonify({"error": "Not your gallery."}), 403
     if not gallery_s3.configured():
         return jsonify({"error": "S3 storage is not configured (S3_BUCKET)."}), 503
-    limited = _presign_throttled()
-    if limited:
-        return limited
     data = _json_body()
     files = data.get("files")
     if not isinstance(files, list) or not files:
         return jsonify({"error": "No files received."}), 400
     if len(files) > MAX_PRESIGN_FILES:
         return jsonify({"error": f"Too many files at once (max {MAX_PRESIGN_FILES})."}), 400
+    limited = _presign_throttled(len(files))
+    if limited:
+        return limited
     existing = _gallery_media(gallery)
     _cleanup_stale_processing(existing, store().delete_media)
     quota = _quota_error(
@@ -1809,7 +2009,8 @@ def presign_gallery_media(gallery_id):
     if quota:
         return jsonify({"error": quota}), 413
     folder_name = _str_value(data, "folder", 80)
-    _remember_gallery_folder(gallery, folder_name); store().put_gallery(gallery)
+    if _remember_gallery_folder(gallery, folder_name):
+        _save_fields("galleries", gallery, "folders_json")
     folder_sub = _folder_sub(folder_name)
     uploads, errors = [], []
     for entry in files:
@@ -1859,7 +2060,9 @@ def presign_gallery_media(gallery_id):
             "filename": filename,
             "upload_url": url,
             "key": item.s3_key,
-            "headers": {"Content-Type": content_type},
+            # If-None-Match makes the presigned PUT single-use.
+            "headers": {"Content-Type": content_type,
+                        "If-None-Match": "*"},
             "expires_in": 3600,
         })
     status = 201 if uploads else 400
@@ -1878,6 +2081,10 @@ def complete_gallery_media(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
+    limited = _rate_limit_hit_or_429(
+        "gallery-complete", request.current_user.id, 600, 3600)
+    if limited:
+        return limited
     data = _json_body()
     media_ids = _id_list(data, cap=MAX_PRESIGN_FILES)
     if not media_ids:
@@ -1897,7 +2104,7 @@ def complete_gallery_media(gallery_id):
                 gallery_s3.delete_media([item.s3_key])
                 item.status = "failed"
                 item.processing_error = f"Upload rejected: {why}"
-                store().put_media(item)
+                _save_fields("media", item, "status", "processing_error")
             errors.append(f"{item.filename}: {why}")
             continue
         gallery_s3.tag_original(item.s3_key)
@@ -1917,7 +2124,9 @@ def complete_gallery_media(gallery_id):
         elif item.media_type == "video" and item.status == "uploaded":
             # Playable now; poster arrives via derivative Lambda.
             pass
-        store().put_media(item)
+        _save_fields("media", item, "status", "processing_error",
+                     "wm_variant", "poster_status", "has_logo",
+                     "logo_score")
         saved.append(item)
     return jsonify({
         "media": [gallery_media_payload(p, admin=True) for p in saved],
@@ -1959,7 +2168,8 @@ def upload_gallery_media(gallery_id):
     if quota:
         return jsonify({"error": quota}), 413
     folder_name = (request.form.get("folder") or "").strip()[:80]
-    _remember_gallery_folder(gallery, folder_name); store().put_gallery(gallery)
+    if _remember_gallery_folder(gallery, folder_name):
+        _save_fields("galleries", gallery, "folders_json")
     folder_sub = _folder_sub(folder_name)
     saved, errors = [], []
     for f in files:
@@ -1998,6 +2208,7 @@ def upload_gallery_media(gallery_id):
             s3_key=up["s3_key"], s3_preview_key=up.get("s3_preview_key"),
             s3_full_key=up.get("s3_full_key"),
             wm_variant=up.get("wm_variant") or wm_variant,
+            poster_status=up.get("poster_status", ""),
         )
         store().put_media(item)
         saved.append(item)
@@ -2022,11 +2233,9 @@ def list_gallery_media(gallery_id):
             for p in items],
         "gallery_url": _gallery_url(gallery),
         "has_passcode": gallery.has_passcode,
-        "pin_display": (_owner_pin_display(
-            gallery, "pin_display", store().put_gallery)
+        "pin_display": (_owner_pin_display(gallery, "pin_display", "galleries")
             if access == "owner" else None),
-        "guest_pin_display": (_owner_pin_display(
-            gallery, "guest_pin_display", store().put_gallery)
+        "guest_pin_display": (_owner_pin_display(gallery, "guest_pin_display", "galleries")
             if access == "owner" else None),
         "gallery": gallery_payload(gallery, access),
         "cover_media_id": gallery.cover_media_id,
@@ -2045,34 +2254,42 @@ def reprocess_gallery_media(media_id):
     gallery = store().get_gallery(item.gallery_id)
     if _gallery_access(gallery) not in ("owner", "edit"):
         return jsonify({"error": "Not your gallery."}), 403
-    if (item.media_type or "photo") != "photo":
-        return jsonify({"error": "Only photos can be reprocessed."}), 400
+    limited = _rate_limit_hit_or_429(
+        "media-reprocess", request.current_user.id, 300, 3600)
+    if limited:
+        return limited
     if not item.s3_key or not gallery_s3.object_exists(item.s3_key):
         item.status = "failed"
         item.processing_error = (
-            "Original file is missing from storage — re-upload this photo.")
-        store().put_media(item)
+            "Original file is missing from storage — re-upload this file.")
+        _save_fields("media", item, "status", "processing_error")
+
         return jsonify({"error": item.processing_error,
                         "media": gallery_media_payload(item, admin=True)}), 502
     # Keys are deterministic; rebuild if a legacy record lacks them.
     if not item.s3_preview_key or not item.s3_full_key:
-        keys = gallery_s3.build_keys(item.id, item.filename, "photo",
-                                     gallery.slug, _folder_sub(item.folder))
+        keys = gallery_s3.build_keys(
+            item.id, item.filename, item.media_type or "photo",
+            gallery.slug, _folder_sub(item.folder))
         item.s3_preview_key = item.s3_preview_key or keys["s3_preview_key"]
         item.s3_full_key = item.s3_full_key or keys["s3_full_key"]
+        _save_fields("media", item, "s3_preview_key", "s3_full_key")
     try:
+        # Photos: preview/full. Videos: magic validation + poster
+        # retry (poster_status none -> ready when extraction works).
         variant = gallery_s3.generate_derivatives(item)
     except GalleryStorageError as exc:
         item.status = "failed"
         item.processing_error = str(exc)[:300]
-        store().put_media(item)
+        _save_fields("media", item, "status", "processing_error")
         return jsonify({"error": str(exc),
                         "media": gallery_media_payload(item, admin=True)}), 502
     if variant:
         item.wm_variant = variant
     item.status = "ready"
     item.processing_error = None
-    store().put_media(item)
+    _save_fields("media", item, "status", "processing_error",
+                 "wm_variant", "poster_status", "has_logo", "logo_score")
     return jsonify({"ok": True,
                     "media": gallery_media_payload(item, admin=True)})
 
@@ -2086,10 +2303,12 @@ def delete_gallery_media(media_id):
     gallery = store().get_gallery(item.gallery_id)
     if _gallery_access(gallery) not in ("owner", "edit"):
         return jsonify({"error": "Not your gallery."}), 403
+    if not _delete_gallery_media_files(item):
+        return jsonify({"ok": False, "error": "The file could not be "
+                        "deleted from storage yet; please retry."}), 502
     if gallery.cover_media_id == item.id:
         gallery.cover_media_id = None
-        store().put_gallery(gallery)
-    _delete_gallery_media_files(item)
+        _save_fields("galleries", gallery, "cover_media_id")
     store().delete_media(item.id)
     return jsonify({"ok": True})
 
@@ -2163,7 +2382,9 @@ def set_media_watermark(media_id):
         item.wm_variant = variant
     item.status = "ready"
     item.processing_error = None
-    store().put_media(item)
+    _save_fields("media", item, "status", "processing_error",
+                 "wm_variant", "wm_size", "wm_position", "logo_override",
+                 "edit_json", "has_logo", "logo_score")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
 
@@ -2211,7 +2432,9 @@ def set_media_edit(media_id):
         item.wm_variant = variant
     item.status = "ready"
     item.processing_error = None
-    store().put_media(item)
+    _save_fields("media", item, "status", "processing_error",
+                 "wm_variant", "wm_size", "wm_position", "logo_override",
+                 "edit_json", "has_logo", "logo_score")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
 
@@ -2221,6 +2444,10 @@ def set_gallery_watermark(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
+    limited = _rate_limit_hit_or_429(
+        "gallery-watermark-all", request.current_user.id, 10, 3600)
+    if limited:
+        return limited
     data = _json_body()
     try:
         size = _parse_wm_size(data)
@@ -2241,7 +2468,8 @@ def set_gallery_watermark(gallery_id):
         if variant:
             item.wm_variant = variant
         item.status = "ready"
-        store().put_media(item)
+        _save_fields("media", item, "status", "wm_variant", "wm_size",
+                     "wm_position", "has_logo", "logo_score")
         updated += 1
     payload = {
         "media": [gallery_media_payload(p, admin=True) for p in items],
@@ -2257,8 +2485,12 @@ def set_gallery_watermark(gallery_id):
     return jsonify(payload)
 
 
-def _delete_gallery_media_files(item) -> None:
-    gallery_s3.delete_media(
+def _delete_gallery_media_files(item) -> bool:
+    """True when every object/version is gone (or storage is
+    unconfigured in local dev, where there is nothing to delete)."""
+    if not gallery_s3.configured():
+        return True
+    return gallery_s3.delete_media(
         [item.s3_key, item.s3_preview_key, item.s3_full_key])
 
 
@@ -2317,8 +2549,7 @@ def event_payload(event, media=None) -> dict:
         "has_pin": event.has_pin,
         # Events have no collaborators: payload is owner-only, and
         # the stored value is encrypted at rest.
-        "pin_display": _owner_pin_display(
-            event, "pin_display", store().put_event),
+        "pin_display": _owner_pin_display(event, "pin_display", "events"),
         "pin_required": event.pin_required,
         "search_cap": event.search_cap,
         "search_count": event.search_count or 0,
@@ -2382,9 +2613,13 @@ def _parse_event_int(data, field, default, lo, hi):
     return value
 
 
-def _apply_event_pin(event, data):
-    """PIN switch: default off. Sending a pin turns it on unless
-    pin_enabled is explicitly false; pin_enabled=false clears it."""
+def _apply_event_pin(event, data, creating=False):
+    """PIN switch. NEW events are PIN-on by default (H1: the link/QR
+    alone must not be enough to harvest another guest's photos):
+    creating without a pin auto-generates one (shown to the owner in
+    pin_display, shareable in the invite text); pin_enabled=false at
+    create is the explicit opt-out. Existing events are untouched
+    unless pin/pin_enabled is sent; pin_enabled=false clears it."""
     if "pin" in data and not isinstance(
             data.get("pin"), (str, int, type(None))):
         raise ValueError("The event PIN must be exactly 4 digits.")
@@ -2399,8 +2634,10 @@ def _apply_event_pin(event, data):
         if not re.fullmatch(r"\d{4}", pin):
             raise ValueError("The event PIN must be exactly 4 digits.")
         event.set_pin(pin)
-    elif data.get("pin_enabled") and not event.has_pin:
-        raise ValueError("Set a 4-digit pin when turning the PIN on.")
+    elif creating or data.get("pin_enabled"):
+        if not event.has_pin:
+            # Auto-generate (never a guessable default like 1234).
+            event.set_pin(f"{secrets.randbelow(10000):04d}")
 
 
 @app.post("/api/admin/events")
@@ -2416,7 +2653,7 @@ def create_event():
     try:
         search_cap = _parse_event_int(
             data, "search_cap", app.config["EVENTS_SEARCH_CAP_DEFAULT"],
-            1, 100000)
+            1, 20000)
         retention_days = _parse_event_int(
             data, "retention_days",
             app.config["EVENTS_RETENTION_DAYS_DEFAULT"], 1, 365)
@@ -2426,6 +2663,10 @@ def create_event():
         data.get("event_date"), "event_date", default_today=True)
     if error:
         return jsonify({"error": error}), 400
+    if len(store().list_events_by_admin(
+            request.current_user.id)) >= MAX_EVENTS_PER_ADMIN:
+        return jsonify({"error": "Event limit reached for this "
+                                 "account. Delete an old event first."}), 429
     event = Event(
         name=name, slug=make_event_slug(name),
         admin_id=request.current_user.id,
@@ -2433,7 +2674,7 @@ def create_event():
         search_cap=search_cap, retention_days=retention_days,
     )
     try:
-        _apply_event_pin(event, data)
+        _apply_event_pin(event, data, creating=True)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     event.expires_at = events_service.expiry_iso(
@@ -2466,7 +2707,14 @@ def update_event(event_id):
     event = _own_event_or_none(event_id)
     if event is None:
         return jsonify({"error": "Not your event."}), 403
+    if events_service.is_expired(event):
+        return jsonify({"error": "This event has expired and is "
+                                 "being deleted."}), 410
     data = _json_body()
+    _before = {f: getattr(event, f, None) for f in (
+        "name", "event_date", "search_cap", "retention_days",
+        "expires_at", "pin_enabled", "pin_hash", "pin_display",
+        "pin_version")}
     try:
         if "name" in data:
             name = _str_value(data, "name", 121)
@@ -2481,7 +2729,7 @@ def update_event(event_id):
             event.event_date = event_date
         if "search_cap" in data:
             event.search_cap = _parse_event_int(
-                data, "search_cap", event.search_cap, 1, 100000)
+                data, "search_cap", event.search_cap, 1, 20000)
         if "retention_days" in data:
             event.retention_days = _parse_event_int(
                 data, "retention_days", event.retention_days, 1, 365)
@@ -2491,8 +2739,22 @@ def update_event(event_id):
             _apply_event_pin(event, data)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    store().put_event(event)
+    _changed = [f for f, old in _before.items()
+                if getattr(event, f, None) != old]
+    if _changed:
+        _save_fields("events", event, *_changed)
     return jsonify({"event": event_payload(event)})
+
+
+@app.post("/api/admin/events/<event_id>/unlock-reset")
+@admin_required("events")
+def reset_event_lockout(event_id):
+    """Owner manual unlock after a global wrong-PIN lockout."""
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    _clear_global_lockout("event-pin", event.slug)
+    return jsonify({"ok": True})
 
 
 @app.delete("/api/admin/events/<event_id>")
@@ -2504,9 +2766,10 @@ def delete_event(event_id):
         return jsonify({"error": "Not your event."}), 403
     summary = events_service.delete_event_everything(store(), event)
     if not summary.get("deleted", True):
-        # Face collection could not be deleted; rows kept for retry.
+        # Face collection or storage could not be deleted; rows kept
+        # for retry (never orphaned silently).
         return jsonify({"ok": False,
-                        "error": "Could not delete the face data yet; "
+                        "error": "Could not delete everything yet; "
                                  "please retry.", **summary}), 502
     return jsonify({"ok": True, **summary})
 
@@ -2566,17 +2829,20 @@ def presign_event_media(event_id):
     event = _own_event_or_none(event_id)
     if event is None:
         return jsonify({"error": "Not your event."}), 403
+    if events_service.is_expired(event):
+        return jsonify({"error": "This event has expired and is "
+                                 "being deleted."}), 410
     if not gallery_s3.configured():
         return jsonify({"error": "S3 storage is not configured (S3_BUCKET)."}), 503
-    limited = _presign_throttled()
-    if limited:
-        return limited
     data = _json_body()
     files = data.get("files")
     if not isinstance(files, list) or not files:
         return jsonify({"error": "No files received."}), 400
     if len(files) > MAX_PRESIGN_FILES:
         return jsonify({"error": f"Too many files at once (max {MAX_PRESIGN_FILES})."}), 400
+    limited = _presign_throttled(len(files))
+    if limited:
+        return limited
     existing = _event_media(event)
     _cleanup_stale_processing(existing, store().delete_event_media)
     quota = _quota_error(
@@ -2624,7 +2890,8 @@ def presign_event_media(event_id):
             "filename": filename,
             "upload_url": url,
             "key": item.s3_key,
-            "headers": {"Content-Type": content_type},
+            "headers": {"Content-Type": content_type,
+                        "If-None-Match": "*"},
             "expires_in": 3600,
         })
     return jsonify({"uploads": uploads, "errors": errors}), \
@@ -2642,6 +2909,13 @@ def complete_event_media(event_id):
     event = _own_event_or_none(event_id)
     if event is None:
         return jsonify({"error": "Not your event."}), 403
+    if events_service.is_expired(event):
+        return jsonify({"error": "This event has expired and is "
+                                 "being deleted."}), 410
+    limited = _rate_limit_hit_or_429(
+        "event-complete", request.current_user.id, 600, 3600)
+    if limited:
+        return limited
     data = _json_body()
     media_ids = _id_list(data, cap=MAX_PRESIGN_FILES)
     if not media_ids:
@@ -2662,13 +2936,14 @@ def complete_event_media(event_id):
                 item.status = "failed"
                 item.index_status = "failed"
                 item.index_error = f"Upload rejected: {why}"
-                store().put_event_media(item)
+                _save_fields("event_media", item, "status",
+                             "index_status", "index_error")
             errors.append(f"{item.filename}: {why}")
             continue
         gallery_s3.tag_original(item.s3_key)
         if item.status == "processing":
             item.status = "uploaded"
-            store().put_event_media(item)
+            _save_fields("event_media", item, "status")
         if sync:
             try:
                 events_service.process_event_media(store(), event, item)
@@ -2702,6 +2977,17 @@ def reindex_event_media(event_id, media_id):
     event = _own_event_or_none(event_id)
     if event is None:
         return jsonify({"error": "Not your event."}), 403
+    if events_service.is_expired(event):
+        return jsonify({"error": "This event has expired and is "
+                                 "being deleted."}), 410
+    # Cooldown: reindex is a paid Rekognition call + full derivative
+    # regeneration; 6/hr/photo and 120/hr/admin bound loop abuse.
+    limited = _rate_limit_hit_or_429(
+        "event-reindex-media", str(media_id), 6, 3600) or \
+        _rate_limit_hit_or_429(
+            "event-reindex", request.current_user.id, 120, 3600)
+    if limited:
+        return limited
     item = store().get_event_media(str(media_id))
     if item is None or item.event_id != event.id:
         return jsonify({"error": "That photo is not in this event."}), 400
@@ -2722,9 +3008,13 @@ def delete_event_media(media_id):
     event = store().get_event(item.event_id)
     if event is None or event.admin_id != request.current_user.id:
         return jsonify({"error": "Not your event."}), 403
-    events_service.delete_faces(event.collection_id, item.face_ids)
-    gallery_s3.delete_media(
-        [item.s3_key, item.s3_preview_key, item.s3_full_key])
+    if not events_service.delete_faces(event.collection_id, item.face_ids):
+        return jsonify({"ok": False, "error": "Face data could not "
+                        "be deleted yet; please retry."}), 502
+    if gallery_s3.configured() and not gallery_s3.delete_media(
+            [item.s3_key, item.s3_preview_key, item.s3_full_key]):
+        return jsonify({"ok": False, "error": "The file could not "
+                        "be deleted from storage yet; please retry."}), 502
     store().delete_event_media(item.id)
     return jsonify({"ok": True})
 
@@ -2812,8 +3102,10 @@ def event_share_image(slug):
         "event-share-img", event.slug, 120, 3600)
     if limited:
         return limited
-    if events_service.is_expired(event):
-        return _share_image_response(None)  # branded, no guest photo
+    if events_service.is_expired(event) or event.pin_required:
+        # PIN-protected (or expired): branded card only, no guest
+        # photo public to link-holders.
+        return _share_image_response(None)
     ready = [m for m in _event_media(event)
              if (m.status or "ready") == "ready" and m.s3_preview_key]
     # Oldest ready photo = stable cover; watermarked preview only.
@@ -2831,7 +3123,7 @@ def event_public(slug):
         return limited
     media = _event_media(event)
     lock = (_pin_lock_status("event-pin", event.slug)
-            if event.pin_required else
+            if event.pin_required and not _event_token_ok(event) else
             {"locked": False, "retry_after": 0, "retry_until": None})
     return jsonify({"event": {
         "name": event.name,
@@ -2852,19 +3144,26 @@ def event_unlock(slug):
     if not event.pin_required:
         return jsonify({"pin_required": False, "token": None,
                         "event": {"name": event.name, "slug": event.slug}})
-    locked = _pin_lockout("event-pin", event.slug)
+    locked, reservation = _reserve_attempt("event-pin", event.slug)
     if locked:
         return locked
     data = _json_body()
     pin = _str_value(data, "pin", 32) or _str_value(data, "passcode", 32)
-    if not event.check_pin(pin):
-        locked = _record_pin_failure("event-pin", event.slug)
+    pin_ok, pin_migrate = pin_hash_status(event.pin_hash, pin)
+    if not pin_ok:
+        locked = _attempt_failed(reservation)
         _bump_event_counter(event, "incorrect_pin_attempts")
         if locked:
             return locked
         return jsonify({"error": "Wrong PIN — ask your photographer "
                                  "for the event PIN."}), 401
-    _clear_failures(_rate_key("event-pin", event.slug))
+    if pin_migrate:
+        try:
+            event.rehash_pin(pin)
+            _save_fields("events", event, "pin_hash")
+        except Exception:
+            pass
+    _attempt_succeeded(reservation)
     return jsonify({
         "pin_required": True,
         "token": make_event_token(event),
@@ -2876,14 +3175,61 @@ def event_unlock(slug):
 @app.post("/api/events/<slug>/search")
 def event_search(slug):
     """Selfie -> only-my-photos. Multipart field `selfie` (JPEG/PNG),
-    or JSON {selfie_base64}. PIN (when enabled) via form/JSON `pin`,
-    X-Event-Pin header, or Bearer token from /unlock. The selfie is
-    held in memory for the Rekognition call only — never stored."""
+    or JSON {selfie_base64}. PIN (when enabled) via X-Event-Pin
+    header (preferred: verified BEFORE the selfie body is read),
+    Bearer token from /unlock, or legacy form/JSON `pin`. The selfie
+    is held in memory for the Rekognition call only — never stored.
+
+    Honest limit (H1): the server cannot verify the selfie is live /
+    of the submitter. Mitigations: PIN on by default for new events,
+    match cap, per-IP + per-event search rates, audit log below.
+    """
     event, error = _guest_event_or_error(slug)
     if error:
         return error
+
+    def verify_pin(supplied_pin):
+        """(error_response_or_None). Valid guest token bypasses the
+        PIN lockout entirely, so a wrong-PIN flood cannot lock out
+        guests who already unlocked (M4)."""
+        if not event.pin_required or _event_token_ok(event):
+            return None
+        if not supplied_pin:
+            return jsonify({"error": "This event needs its PIN.",
+                            "pin_required": True}), 401
+        locked, reservation = _reserve_attempt("event-pin", event.slug)
+        if locked:
+            return locked
+        pin_ok, pin_migrate = pin_hash_status(
+            event.pin_hash, str(supplied_pin).strip())
+        if not pin_ok:
+            locked = _attempt_failed(reservation)
+            _bump_event_counter(event, "incorrect_pin_attempts")
+            if locked:
+                return locked
+            return jsonify({"error": "This event needs its PIN.",
+                            "pin_required": True}), 401
+        if pin_migrate:
+            try:
+                event.rehash_pin(str(supplied_pin).strip())
+                _save_fields("events", event, "pin_hash")
+            except Exception:
+                pass
+        _attempt_succeeded(reservation)
+        return None
+
+    header_pin = (request.headers.get("X-Event-Pin") or "")[:32] or None
+    # PIN/rate gate before parsing the selfie body when the PIN came
+    # via header/token (the current frontend sends the header).
+    pin_verified = False
+    if event.pin_required and (header_pin or _event_token_ok(event)):
+        err = verify_pin(header_pin)
+        if err:
+            return err
+        pin_verified = True
+
     selfie_bytes = None
-    supplied_pin = (request.headers.get("X-Event-Pin") or "")[:32] or None
+    supplied_pin = header_pin
     for field in ("selfie", "photo", "image", "file"):
         upload = request.files.get(field)
         if upload is not None and upload.filename:
@@ -2910,32 +3256,24 @@ def event_search(slug):
             return jsonify({"error": "Selfie must be a JPEG or PNG photo."}), 400
     supplied_pin = supplied_pin or (request.form.get("pin") or "")[:32] \
         or (request.form.get("passcode") or "")[:32] or None
-    if event.pin_required:
-        locked = _pin_lockout("event-pin", event.slug)
-        if locked:
-            return locked
-        if not _guest_pin_ok(event, supplied_pin):
-            if supplied_pin:
-                locked = _record_pin_failure("event-pin", event.slug)
-                _bump_event_counter(event, "incorrect_pin_attempts")
-                if locked:
-                    return locked
-            return jsonify({"error": "This event needs its PIN.",
-                            "pin_required": True}), 401
-        if supplied_pin:
-            _clear_failures(_rate_key("event-pin", event.slug))
-    # Per-IP limit first (10/hour/event), metered even for invalid
-    # selfies so junk uploads are not free: one guest/abuser cannot
-    # burn the whole event cap or run up Rekognition cost.
-    search_key = _rate_key("event-search", event.slug)
-    try:
-        hits = store().rate_limit_hit(search_key, SEARCH_WINDOW_SECONDS)
-        if hits > SEARCH_LIMIT:
-            retry = store().rate_limit_retry_after(
-                search_key, SEARCH_LIMIT + 1) or SEARCH_WINDOW_SECONDS
-            return _too_many(retry)
-    except Exception:
-        pass  # limiter down: event cap below still bounds spend
+    if event.pin_required and not pin_verified:
+        err = verify_pin(supplied_pin)
+        if err:
+            return err
+    # Per-IP limit (10/hour/event) AND per-event global rate, metered
+    # even for invalid selfies so junk uploads are not free: IP
+    # rotation cannot burn the whole event cap in one burst.
+    for key, limit in (
+            (_rate_key("event-search", event.slug), SEARCH_LIMIT),
+            (_global_key("event-search", event.slug), SEARCH_GLOBAL_LIMIT)):
+        try:
+            hits = store().rate_limit_hit(key, SEARCH_WINDOW_SECONDS)
+            if hits > limit:
+                retry = store().rate_limit_retry_after(
+                    key, limit + 1) or SEARCH_WINDOW_SECONDS
+                return _too_many(retry)
+        except Exception:
+            pass  # limiter down: event cap below still bounds spend
     try:
         events_service.validate_selfie(selfie_bytes or b"")
     except SelfieError as exc:
@@ -2953,26 +3291,35 @@ def event_search(slug):
     try:
         matches = events_service.search_event_faces(event, selfie_bytes)
     except SelfieError as exc:
-        # No clear face: refund the event search cap (the per-IP
-        # meter above still counts, so retries stay bounded).
+        # No clear face: refund the event search cap (the per-IP /
+        # global meters above still count, so retries stay bounded).
         try:
             store().decrement_event_search_count(event.id)
         except Exception:
             pass
         return jsonify({"error": str(exc)}), 400
     except EventServiceError:
+        # Rekognition service error: the guest got nothing, so the
+        # cap is refunded too (generic error, no service detail).
+        try:
+            store().decrement_event_search_count(event.id)
+        except Exception:
+            pass
         return jsonify(
             {"error": "Face search is unavailable right now. "
                       "Please try again."}), 502
     finally:
         selfie_bytes = None  # drop the only reference promptly
     results = []
-    for match in matches:
+    for match in matches[:events_service.SEARCH_MAX_FACES]:
         item = store().get_event_media(match["media_id"])
         if item is None or item.event_id != event.id \
                 or item.status != "ready":
             continue
         results.append(event_media_payload(item, match["similarity"]))
+    # Audit log (no selfie data, no IP): makes harvesting visible.
+    print(f"[event-search] slug={event.slug} matches={len(results)} "
+          f"search_count={new_count}")
     return jsonify({
         "matches": results,
         "count": len(results),
@@ -3085,7 +3432,8 @@ def _update_user(product, user_id):
                                  "{role} and/or {password}."}), 400
     # Revoke the user's existing tokens on role/active/password change.
     user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
-    store().put_user(user)
+    _save_fields("users", user, "is_active", "role", "password_hash",
+                 "token_version")
     d = user.to_dict()
     d["is_owner"] = is_owner(user, product)
     return jsonify({"user": d})

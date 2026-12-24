@@ -11,7 +11,7 @@
  * Bump CACHE_VERSION whenever the allowlist assets change; old caches
  * are deleted on activate.
  */
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v3";
 const CACHE_NAME = `dknott-pwa-${CACHE_VERSION}`;
 // Vercel cleanUrls serves public/offline.html at /offline;
 // /offline.html itself 404s in production, which would fail precache.
@@ -19,6 +19,7 @@ const OFFLINE_URL = "/offline";
 
 const PRECACHE_URLS = [
   OFFLINE_URL,
+  "/offline.js",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -33,7 +34,27 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then(async (cache) => {
+        // Cache only verified responses: no redirects, and the
+        // content type must match the asset (a hijacked/misrouted
+        // response must never become the offline page).
+        for (const url of PRECACHE_URLS) {
+          const response = await fetch(url, { redirect: "error" });
+          if (!response.ok || response.redirected) {
+            throw new Error(`precache rejected: ${url}`);
+          }
+          const type = response.headers.get("content-type") || "";
+          const expected = url.endsWith(".png") ? "image/png"
+            : url.endsWith(".svg") ? "image/svg+xml"
+            : url.endsWith(".js") ? "javascript"
+            : url.endsWith(".webmanifest") ? "json"
+            : "text/html";
+          if (!type.includes(expected)) {
+            throw new Error(`precache wrong type: ${url} ${type}`);
+          }
+          await cache.put(url, response);
+        }
+      })
       .then(() => self.skipWaiting())
   );
 });
@@ -93,7 +114,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && !response.redirected) {
             const copy = response.clone();
             caches
               .open(CACHE_NAME)

@@ -61,6 +61,9 @@ MAX_VIDEO_MB = int(os.environ.get("MAX_VIDEO_MB", "2048"))
 # pixels (100 MP covers pro wedding bodies with headroom).
 MAX_IMAGE_PIXELS = int(os.environ.get("MAX_IMAGE_PIXELS", "100000000"))
 MAX_IMAGE_DIMENSION = int(os.environ.get("MAX_IMAGE_DIMENSION", "30000"))
+# Extreme aspect ratios (e.g. 640x30000) blow up grid/loop processing
+# long before the pixel cap bites; real panoramas are far below this.
+MAX_IMAGE_ASPECT = float(os.environ.get("MAX_IMAGE_ASPECT", "100"))
 
 
 def max_bytes_for(media_type: str) -> int:
@@ -98,7 +101,8 @@ def check_image_pixels(img) -> None:
     except Exception:
         return
     if w > MAX_IMAGE_DIMENSION or h > MAX_IMAGE_DIMENSION \
-            or w * h > MAX_IMAGE_PIXELS:
+            or w * h > MAX_IMAGE_PIXELS \
+            or max(w, h) > MAX_IMAGE_ASPECT * max(1, min(w, h)):
         raise GalleryStorageError(
             "This photo is too large to process "
             f"({w}x{h}); please export it at a smaller size.")
@@ -489,6 +493,10 @@ def detect_existing_logo(img):
         if work.width > 640:
             work = work.resize((640, max(1, int(work.height * 640 / work.width))),
                                Image.LANCZOS)
+        if work.height > 960:
+            # Logo lives in a bottom corner; a tall-aspect image must
+            # not turn the feature grid into a 640x30000 loop.
+            work = work.crop((0, work.height - 960, work.width, work.height))
         W, H = work.size
         # Feature channels built once.
         px = work.load()
@@ -577,11 +585,11 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
     if len(image_bytes) > max_bytes_for("photo"):
         raise GalleryStorageError(
             f"This photo is over the {MAX_PHOTO_MB} MB limit.")
-    fmt = size = None
+    fmt = img_size = None
     try:
         Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
         img = Image.open(io.BytesIO(image_bytes))
-        fmt, size = img.format, img.size
+        fmt, img_size = img.format, img.size
         check_image_pixels(img)  # before any full decode
         img = ImageOps.exif_transpose(img)
         img.load()
@@ -590,13 +598,16 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
     except Exception as exc:
         # Curated admin-facing reason only; raw decoder detail goes to
         # logs, not API clients.
-        print(f"[derivative] decode failed fmt={fmt} size={size} "
+        print(f"[derivative] decode failed fmt={fmt} size={img_size} "
               f"bytes={len(image_bytes)}: {type(exc).__name__}: {exc}")
         raise GalleryStorageError(
             "Could not read this photo to create its watermarked copies."
         ) from exc
     variant = variant if variant in LOGO_FILES else "white"
     img = apply_image_edit(_to_rgb(img), edit)
+    # Derivatives are re-encoded JPEGs: drop any source metadata
+    # (EXIF/GPS/JPEG comment) so it can never ride along.
+    img.info.clear()
 
     full = img.copy() if skip_watermark else _apply_watermark(img.copy(), variant, size, position)
     full_buf = io.BytesIO()
@@ -627,9 +638,9 @@ def extract_video_poster(video_path: str):
         for seek in ("1", "0"):
             result = subprocess.run(
                 [
-                    ffmpeg, "-y", "-v", "error",
+                    ffmpeg, "-y", "-v", "error", "-nostdin",
                     "-ss", seek, "-i", video_path,
-                    "-frames:v", "1",
+                    "-frames:v", "1", "-an", "-threads", "2",
                     "-vf", "scale='min(900,iw)':-2",
                     "-q:v", "3", out_path,
                 ],
@@ -749,6 +760,7 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
             "s3_preview_key": result_preview_key,
             "s3_full_key": None,
             "wm_variant": None,
+            "poster_status": "ready" if result_preview_key else "none",
         }
     except GalleryStorageError:
         _delete_keys_best_effort(client, uploaded)
@@ -826,10 +838,17 @@ def delete_media(keys) -> bool:
                             {"Key": key, "VersionId": entry["VersionId"]}
                         )
             if versions:
-                client.delete_objects(
-                    Bucket=bucket_name(),
-                    Delete={"Objects": versions, "Quiet": True},
-                )
+                # DeleteObjects caps at 1000 keys per call; chunk so
+                # heavily-versioned objects are fully purged, and
+                # surface per-object errors instead of claiming ok.
+                for start in range(0, len(versions), 1000):
+                    resp = client.delete_objects(
+                        Bucket=bucket_name(),
+                        Delete={"Objects": versions[start:start + 1000],
+                                "Quiet": True},
+                    )
+                    if resp.get("Errors"):
+                        ok = False
             else:
                 client.delete_object(Bucket=bucket_name(), Key=key)
         except Exception:
@@ -878,6 +897,7 @@ def share_image_jpeg(image_bytes=None) -> bytes:
                              (630 - logo.height) // 2), logo)
         except Exception:
             pass
+    img.info.clear()  # no source EXIF/comment in the public share image
     img.thumbnail((1200, 1200), Image.LANCZOS)
     for quality in (82, 72, 62, 52, 42):
         buf = io.BytesIO()
@@ -965,7 +985,9 @@ def presigned_put_url(key: str, content_type: str, expires: int = 3600,
     spoofed larger), so an upload cannot exceed its declared size.
     Tagging is applied by the derivative step / complete step, not the
     browser (a Tagging header in the presign would force the browser
-    to send it).
+    to send it). The signed If-None-Match: * header IS sent by the
+    browser (it is in the presign response headers) and makes the
+    URL single-use. Bucket CORS must allow the if-none-match header.
     """
     if not key or not configured():
         return None
@@ -973,6 +995,13 @@ def presigned_put_url(key: str, content_type: str, expires: int = 3600,
         "Bucket": bucket_name(),
         "Key": key,
         "ContentType": content_type or "application/octet-stream",
+        # Single-use: S3 conditional write. A leaked/replayed URL
+        # cannot overwrite (substitute) an object that already
+        # landed; the browser must send If-None-Match: * (returned
+        # in the presign response headers). Retry of a PUT that
+        # never landed still works; retry after success gets 412
+        # and the complete step registers the stored object.
+        "IfNoneMatch": "*",
     }
     if content_length:
         params["ContentLength"] = int(content_length)
@@ -1057,9 +1086,11 @@ def generate_derivatives(media) -> str:
 
     `media` is a store.GalleryMedia-like record with s3_* keys set.
     Returns the watermark variant used (photos) or None. Raises
-    GalleryStorageError when the original cannot be read/decoded.
-    Video poster failure is tolerated (returns None, no poster key
-    change) — caller marks the record ready either way.
+    GalleryStorageError when the original cannot be read/decoded, or
+    a video's magic bytes do not match its type (fail closed: an
+    unvalidated object is never marked ready/deliverable). Video
+    poster failure sets media.poster_status="none" (retryable via
+    reprocess) but does not fail a validated video.
     """
     client = get_client()
     if media.media_type == "photo":
@@ -1104,11 +1135,20 @@ def generate_derivatives(media) -> str:
                    "image/jpeg", tier="full")
         return variant
 
-    # Video poster: download to /tmp (Lambda-writable), ffmpeg if present.
+    # Video: validate magic bytes BEFORE anything is deliverable
+    # (the S3 trigger path bypasses the /complete validation).
     size = object_size(media.s3_key)
-    if size is not None and size > max_bytes_for("video"):
+    if size is None:
+        raise GalleryStorageError(
+            "Could not read the original video from S3.")
+    if size <= 0 or size > max_bytes_for("video"):
         raise GalleryStorageError(
             f"This video is over the {MAX_VIDEO_MB} MB limit.")
+    if not magic_matches(object_head_bytes(media.s3_key, 16),
+                         media.filename or media.s3_key or ""):
+        raise GalleryStorageError(
+            "This file's content does not match its video type.")
+    # Poster: download to /tmp (Lambda-writable), ffmpeg if present.
     suffix = os.path.splitext(media.s3_key or "")[1] or ".mp4"
     tmp_path = None
     try:
@@ -1124,10 +1164,12 @@ def generate_derivatives(media) -> str:
                 os.unlink(tmp_path)
             except OSError:
                 pass
+    media.poster_status = "none"
     if poster and media.s3_preview_key:
         try:
             _put_bytes(client, media.s3_preview_key, poster,
                        "image/jpeg", tier="preview")
+            media.poster_status = "ready"
         except Exception:
             pass
     return None

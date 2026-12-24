@@ -83,14 +83,10 @@
         Dknott needs internet to load your studio and galleries.
         Reconnect, then try again — nothing is lost.
       </p>
-      <button type="button" onclick="window.location.reload()">
+      <button type="button" id="retry">
         Try again
       </button>
     </main>
-    <script>
-      window.addEventListener("online", function () {
-        window.location.reload();
-      });
-    </script>
+    <script src="/offline.js"></script>
   </body>
 </html>

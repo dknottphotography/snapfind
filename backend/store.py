@@ -27,6 +27,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field, asdict
@@ -74,24 +75,53 @@ def _checked_product(product) -> str:
 
 # ------------------------------------------------------- PIN display crypto
 # pin_display is reversible by design (photographer sees/shares the PIN
-# in admin), so it is encrypted at rest with a key derived from the
-# server JWT_SECRET (HKDF-style HMAC labels; encrypt-then-MAC with an
-# HMAC-SHA256 keystream, random nonce). A DynamoDB read/backup alone
-# therefore yields no usable PIN. Legacy plaintext values are migrated
-# to ciphertext on any write (store put) and on owner read (app layer).
+# in admin), so it is encrypted at rest. The key comes from
+# PIN_ENCRYPTION_KEY when set (separate from JWT_SECRET, so either can
+# rotate without breaking the other); records encrypted under the old
+# JWT-derived key still decrypt (migration-safe: decrypt tries the
+# current key first, then the legacy JWT-derived key, and owner reads
+# re-encrypt under the current key). Encrypt-then-MAC with an
+# HMAC-SHA256 keystream, random nonce.
+#
+# PIN *verification* hashes are peppered HMACs keyed the same way
+# (hash_pin/verify_pin_hash below), so a DynamoDB read/backup alone
+# yields neither the PIN display plaintext nor an enumerable hash of
+# a 4-digit PIN. Legacy werkzeug scrypt hashes still verify and are
+# migrated to the peppered format on the next successful unlock.
 _PIN_ENC_PREFIX = "enc:v1:"
+_PIN_HASH_PREFIX = "pin-hmac-v1$"
 
 
-def _pin_key(label: bytes) -> bytes:
-    secret = (os.environ.get("JWT_SECRET")
-              or os.environ.get("SECRET_KEY") or "").encode()
-    if not secret:
-        # Non-production fallback only; config.py refuses to start in
-        # production without a real JWT_SECRET, so this never protects
-        # real PINs. Derivative Lambda (no JWT_SECRET) never decrypts.
-        secret = b"dev-secret-change-me"
-    master = hmac.new(secret, b"dknott-pin-display-v1", hashlib.sha256).digest()
-    return hmac.new(master, label, hashlib.sha256).digest()
+def _pin_secrets():
+    """[(label, secret_bytes)] current first, legacy second.
+
+    Current = PIN_ENCRYPTION_KEY if set, else JWT_SECRET. Legacy =
+    JWT_SECRET (only listed when it differs from current). With
+    neither set (local dev / derivative Lambda, which never decrypts
+    PINs) a dev fallback keeps local behaviour working; config.py
+    refuses production API startup without a real JWT_SECRET.
+    """
+    pin_key = (os.environ.get("PIN_ENCRYPTION_KEY") or "").strip()
+    jwt_secret = (os.environ.get("JWT_SECRET")
+                  or os.environ.get("SECRET_KEY") or "").strip()
+    out = []
+    if pin_key:
+        out.append(("pin-key", pin_key.encode()))
+    if jwt_secret and jwt_secret != pin_key:
+        out.append(("jwt", jwt_secret.encode()))
+    if not out:
+        out.append(("dev", b"dev-secret-change-me"))
+    return out
+
+
+def _pin_master(secret: bytes) -> bytes:
+    return hmac.new(secret, b"dknott-pin-display-v1", hashlib.sha256).digest()
+
+
+def _pin_key(label: bytes, secret: bytes = None) -> bytes:
+    if secret is None:
+        secret = _pin_secrets()[0][1]
+    return hmac.new(_pin_master(secret), label, hashlib.sha256).digest()
 
 
 def _pin_keystream(key: bytes, nonce: bytes, length: int) -> bytes:
@@ -105,7 +135,7 @@ def _pin_keystream(key: bytes, nonce: bytes, length: int) -> bytes:
 
 def encrypt_pin_display(plain):
     """Ciphertext for a PIN display value; None/empty/already-encrypted
-    pass through unchanged."""
+    pass through unchanged. Always encrypts under the current key."""
     if not plain or not isinstance(plain, str):
         return plain
     if plain.startswith(_PIN_ENC_PREFIX):
@@ -119,26 +149,35 @@ def encrypt_pin_display(plain):
     return f"{_PIN_ENC_PREFIX}{enc(nonce)}:{enc(cipher)}:{enc(tag)}"
 
 
+def _decrypt_pin_with(value, secret):
+    try:
+        dec = lambda t: base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))
+        nonce_b, cipher_b, tag_b = value[len(_PIN_ENC_PREFIX):].split(":")
+        nonce, cipher, tag = dec(nonce_b), dec(cipher_b), dec(tag_b)
+        expect = hmac.new(_pin_key(b"mac", secret), nonce + cipher,
+                          hashlib.sha256).digest()
+        if not hmac.compare_digest(tag, expect):
+            return None
+        stream = _pin_keystream(_pin_key(b"enc", secret), nonce, len(cipher))
+        return bytes(a ^ b for a, b in zip(cipher, stream)).decode()
+    except Exception:
+        return None
+
+
 def decrypt_pin_display(value):
     """Plain PIN for an owner payload. Legacy plaintext returns as-is
-    (caller migrates); undecryptable ciphertext returns None rather
+    (caller migrates); ciphertext is tried under the current key then
+    the legacy JWT-derived key; undecryptable returns None rather
     than leaking/garbling."""
     if not value or not isinstance(value, str):
         return None
     if not value.startswith(_PIN_ENC_PREFIX):
         return value  # legacy plaintext, pre-encryption record
-    try:
-        dec = lambda t: base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))
-        nonce_b, cipher_b, tag_b = value[len(_PIN_ENC_PREFIX):].split(":")
-        nonce, cipher, tag = dec(nonce_b), dec(cipher_b), dec(tag_b)
-        expect = hmac.new(_pin_key(b"mac"), nonce + cipher,
-                          hashlib.sha256).digest()
-        if not hmac.compare_digest(tag, expect):
-            return None
-        stream = _pin_keystream(_pin_key(b"enc"), nonce, len(cipher))
-        return bytes(a ^ b for a, b in zip(cipher, stream)).decode()
-    except Exception:
-        return None
+    for _label, secret in _pin_secrets():
+        plain = _decrypt_pin_with(value, secret)
+        if plain is not None:
+            return plain
+    return None
 
 
 def is_encrypted_pin_display(value) -> bool:
@@ -149,15 +188,75 @@ _PIN_DISPLAY_FIELDS = ("pin_display", "guest_pin_display")
 
 
 def migrate_pin_displays(record) -> bool:
-    """Encrypt any legacy-plaintext PIN display fields in place.
-    Returns True when something changed (caller persists on read)."""
+    """Encrypt legacy-plaintext PIN displays in place, and re-encrypt
+    ciphertext that only decrypts under the legacy key when a separate
+    PIN_ENCRYPTION_KEY is now current. Returns True when changed
+    (caller persists). Never touches ciphertext it cannot decrypt
+    (e.g. derivative Lambda has no keys), so it cannot corrupt it."""
     changed = False
+    secrets_list = _pin_secrets()
     for field_name in _PIN_DISPLAY_FIELDS:
         value = getattr(record, field_name, None)
-        if value and not is_encrypted_pin_display(value):
+        if not value:
+            continue
+        if not is_encrypted_pin_display(value):
             setattr(record, field_name, encrypt_pin_display(value))
             changed = True
+        elif len(secrets_list) > 1 and \
+                _decrypt_pin_with(value, secrets_list[0][1]) is None:
+            plain = decrypt_pin_display(value)
+            if plain is not None:
+                setattr(record, field_name, encrypt_pin_display(plain))
+                changed = True
     return changed
+
+
+# ------------------------------------------------------- peppered PIN hash
+def _pepper(secret: bytes) -> bytes:
+    return hmac.new(secret, b"dknott-pin-pepper-v1", hashlib.sha256).digest()
+
+
+def hash_pin(pin: str) -> str:
+    """Peppered HMAC hash of a 4-digit PIN. Without the server secret
+    the 10,000-candidate space cannot be enumerated from a DB leak."""
+    salt = secrets.token_bytes(16)
+    digest = hmac.new(_pepper(_pin_secrets()[0][1]),
+                      salt + str(pin).encode(), hashlib.sha256).hexdigest()
+    return f"{_PIN_HASH_PREFIX}{salt.hex()}${digest}"
+
+
+def pin_hash_status(stored, pin):
+    """(ok, needs_migration) for a stored PIN hash + candidate.
+
+    Accepts the peppered format (current or legacy pepper) and legacy
+    werkzeug scrypt hashes; anything not in the current peppered
+    format needs migration after a successful unlock.
+    """
+    if not stored or not pin:
+        return False, False
+    pin = str(pin)
+    if isinstance(stored, str) and stored.startswith(_PIN_HASH_PREFIX):
+        try:
+            _prefix, salt_hex, digest = stored.split("$", 2)
+            salt = bytes.fromhex(salt_hex)
+        except (ValueError, AttributeError):
+            return False, False
+        for index, (_label, secret) in enumerate(_pin_secrets()):
+            expect = hmac.new(_pepper(secret), salt + pin.encode(),
+                              hashlib.sha256).hexdigest()
+            if hmac.compare_digest(digest, expect):
+                return True, index != 0
+        return False, False
+    # Legacy salted scrypt (enumerable offline if the DB leaks).
+    try:
+        ok = check_password_hash(stored, pin)
+    except Exception:
+        ok = False
+    return ok, ok
+
+
+def verify_pin_hash(stored, pin) -> bool:
+    return pin_hash_status(stored, pin)[0]
 
 
 # ------------------------------------------------------------------- records
@@ -242,7 +341,7 @@ class CoupleGallery:
     created_at: str = field(default_factory=_now_iso)
 
     def set_passcode(self, passcode: str) -> None:
-        self.passcode_hash = generate_password_hash(passcode)
+        self.passcode_hash = hash_pin(passcode)
         self.pin_display = encrypt_pin_display(passcode)
         self.pin_version = int(getattr(self, "pin_version", 0) or 0) + 1
 
@@ -252,16 +351,19 @@ class CoupleGallery:
         self.pin_version = int(getattr(self, "pin_version", 0) or 0) + 1
 
     def check_passcode(self, passcode: str) -> bool:
-        if not self.passcode_hash or not passcode:
-            return False
-        return check_password_hash(self.passcode_hash, passcode)
+        return verify_pin_hash(self.passcode_hash, passcode)
+
+    def rehash_passcode(self, passcode: str) -> None:
+        # Migration only: new peppered hash, PIN/display/version
+        # unchanged so issued guest tokens stay valid.
+        self.passcode_hash = hash_pin(passcode)
 
     @property
     def has_passcode(self) -> bool:
         return bool(self.passcode_hash)
 
     def set_guest_pin(self, pin: str) -> None:
-        self.guest_pin_hash = generate_password_hash(pin)
+        self.guest_pin_hash = hash_pin(pin)
         self.guest_pin_display = encrypt_pin_display(pin)
         self.guest_pin_enabled = True
         self.pin_version = int(getattr(self, "pin_version", 0) or 0) + 1
@@ -273,9 +375,12 @@ class CoupleGallery:
         self.pin_version = int(getattr(self, "pin_version", 0) or 0) + 1
 
     def check_guest_pin(self, pin: str) -> bool:
-        if not self.guest_pin_enabled or not self.guest_pin_hash or not pin:
+        if not self.guest_pin_enabled:
             return False
-        return check_password_hash(self.guest_pin_hash, pin)
+        return verify_pin_hash(self.guest_pin_hash, pin)
+
+    def rehash_guest_pin(self, pin: str) -> None:
+        self.guest_pin_hash = hash_pin(pin)
 
     @property
     def has_guest_pin(self) -> bool:
@@ -304,6 +409,10 @@ class GalleryMedia:
     logo_score: float = 0.0
     logo_override: str = ""  # "" auto | "force" always print | "none" never
     processing_error: str = None  # derivative failure reason (status=failed)
+    # Video poster: "" unknown (legacy, HEAD-checked once per payload)
+    # | "ready" poster object exists | "none" extraction failed/absent
+    # (retryable via reprocess). Avoids a HEAD per video per request.
+    poster_status: str = ""
     size_bytes: int = 0  # declared upload size, for storage quotas
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
@@ -313,8 +422,9 @@ class GalleryMedia:
 class Event:
     """SnapFind guest event (QR -> selfie -> only-my-photos).
 
-    Guest access is QR/link-only by default; pin_enabled is an opt-in
-    switch (default off). search_count/search_cap bound Rekognition
+    New events get a PIN by default (auto-generated when the admin
+    does not choose one; the admin can turn it off). Existing events
+    keep whatever they had. search_count/search_cap bound Rekognition
     spend per event. expires_at = created_at + retention_days; the
     expiry job deletes S3 objects, rows and the Rekognition collection.
     """
@@ -336,7 +446,7 @@ class Event:
     created_at: str = field(default_factory=_now_iso)
 
     def set_pin(self, pin: str) -> None:
-        self.pin_hash = generate_password_hash(pin)
+        self.pin_hash = hash_pin(pin)
         self.pin_display = encrypt_pin_display(pin)
         self.pin_enabled = True
         self.pin_version = int(getattr(self, "pin_version", 0) or 0) + 1
@@ -348,9 +458,10 @@ class Event:
         self.pin_version = int(getattr(self, "pin_version", 0) or 0) + 1
 
     def check_pin(self, pin: str) -> bool:
-        if not self.pin_hash or not pin:
-            return False
-        return check_password_hash(self.pin_hash, pin)
+        return verify_pin_hash(self.pin_hash, pin)
+
+    def rehash_pin(self, pin: str) -> None:
+        self.pin_hash = hash_pin(pin)
 
     @property
     def has_pin(self) -> bool:
@@ -435,6 +546,26 @@ def _sort_gallery_media(rows):
     return ordered + rest
 
 
+def _validated_fields(kind, fields):
+    """Field-level update payload, validated against the dataclass.
+    PIN display values are encrypted here too (never write plaintext)."""
+    allowed = set(_RECORD_TYPES[kind].__dataclass_fields__)
+    out = {}
+    for k, v in (fields or {}).items():
+        if k not in allowed or k == "id":
+            raise ValueError(f"not an updatable field: {kind}.{k}")
+        if k in _PIN_DISPLAY_FIELDS and v and not is_encrypted_pin_display(v):
+            v = encrypt_pin_display(v)
+        out[k] = v
+    return out
+
+
+def _is_conditional_failure(exc) -> bool:
+    code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+    return code == "ConditionalCheckFailedException" or \
+        exc.__class__.__name__ == "ConditionalCheckFailedException"
+
+
 # ------------------------------------------------------------------- stores
 class MemoryStore:
     """In-memory store with the DynamoDB store's interface (tests/local)."""
@@ -445,6 +576,9 @@ class MemoryStore:
         self._data = {"users": {}, "galleries": {}, "media": {},
                       "events": {}, "event_media": {}}
         self._rate_limits = {}  # key -> {count, expires_at(epoch)}
+        # Guards reserve/counter read-modify-write so the in-memory
+        # store has the same atomicity contract as DynamoDB.
+        self._lock = threading.Lock()
 
     # generic
     def _put(self, kind, record):
@@ -460,6 +594,24 @@ class MemoryStore:
 
     def _find(self, kind, attr, value):
         return [r for r in self._data[kind].values() if getattr(r, attr) == value]
+
+    def update_fields(self, kind, rid, fields, expected=None):
+        """Set only `fields` on the stored record (never a whole-record
+        rewrite, so a stale caller copy cannot resurrect a rotated
+        PIN / removed collaborator / changed settings). `expected`
+        optionally pins current values (optimistic concurrency).
+        Returns True when the record exists (and expected matched)."""
+        fields = _validated_fields(kind, fields)
+        with self._lock:
+            record = self._data[kind].get(rid)
+            if record is None:
+                return False
+            for k, v in (expected or {}).items():
+                if getattr(record, k, None) != v:
+                    return False
+            for k, v in fields.items():
+                setattr(record, k, v)
+            return True
 
     # users
     def put_user(self, u): return self._put("users", u)
@@ -513,11 +665,12 @@ class MemoryStore:
     def delete_event(self, eid): self._delete("events", eid)
     def increment_event_search_count(self, eid, cap):
         """Atomically consume one search; new count, or None at cap."""
-        event = self._get("events", eid)
-        if event is None or (event.search_count or 0) >= cap:
-            return None
-        event.search_count = (event.search_count or 0) + 1
-        return event.search_count
+        with self._lock:
+            event = self._get("events", eid)
+            if event is None or (event.search_count or 0) >= cap:
+                return None
+            event.search_count = (event.search_count or 0) + 1
+            return event.search_count
 
     # event media
     def put_event_media(self, m): return self._put("event_media", m)
@@ -535,24 +688,43 @@ class MemoryStore:
             return 0
         return max(1, int(row["expires_at"] - now + 0.999))
 
-    def rate_limit_hit(self, key, window_seconds):
-        now = time.time()
-        row = self._rate_limits.get(key)
-        if not row or row["expires_at"] <= now:
-            row = {"count": 0, "expires_at": now + window_seconds}
-            self._rate_limits[key] = row
-        row["count"] += 1
-        return row["count"]
+    def rate_limit_hit(self, key, window_seconds, delta=1):
+        with self._lock:
+            now = time.time()
+            row = self._rate_limits.get(key)
+            if not row or row["expires_at"] <= now:
+                row = {"count": 0, "expires_at": now + window_seconds}
+                self._rate_limits[key] = row
+            row["count"] += int(delta)
+            return row["count"]
+
+    def rate_limit_reserve(self, key, limit, window_seconds):
+        """Atomically reserve one attempt BEFORE verifying a PIN /
+        password: (allowed, retry_after, count). A concurrent burst
+        can never exceed `limit` reservations; refund on success via
+        rate_limit_decrement / clear."""
+        with self._lock:
+            now = time.time()
+            row = self._rate_limits.get(key)
+            if not row or row["expires_at"] <= now:
+                row = {"count": 0, "expires_at": now + window_seconds}
+                self._rate_limits[key] = row
+            if row["count"] >= limit:
+                return False, max(1, int(row["expires_at"] - now + 0.999)), row["count"]
+            row["count"] += 1
+            return True, 0, row["count"]
 
     def rate_limit_clear(self, key):
-        self._rate_limits.pop(key, None)
+        with self._lock:
+            self._rate_limits.pop(key, None)
 
     def rate_limit_decrement(self, key):
-        row = self._rate_limits.get(key)
-        if row and row["expires_at"] > time.time() and row["count"] > 0:
-            row["count"] -= 1
-            return row["count"]
-        return 0
+        with self._lock:
+            row = self._rate_limits.get(key)
+            if row and row["expires_at"] > time.time() and row["count"] > 0:
+                row["count"] -= 1
+                return row["count"]
+            return 0
 
     # atomic counters (no whole-record put: a counter bump must never
     # resurrect a cleared PIN/settings from a stale in-memory copy)
@@ -565,12 +737,13 @@ class MemoryStore:
     def increment_counter(self, kind, rid, field, delta=1):
         if field not in self._COUNTER_FIELDS.get(kind, set()):
             raise ValueError(f"not a counter: {kind}.{field}")
-        record = self._get(kind, rid)
-        if record is None:
-            return None
-        value = max(0, int(getattr(record, field, 0) or 0) + int(delta))
-        setattr(record, field, value)
-        return value
+        with self._lock:
+            record = self._get(kind, rid)
+            if record is None:
+                return None
+            value = max(0, int(getattr(record, field, 0) or 0) + int(delta))
+            setattr(record, field, value)
+            return value
 
     def decrement_event_search_count(self, eid):
         return self.increment_counter("events", eid, "search_count", -1)
@@ -611,10 +784,75 @@ class DynamoStore:
     def _query(self, kind, index, attr, value):
         from boto3.dynamodb.conditions import Key
 
-        resp = self._table(kind).query(
-            IndexName=index, KeyConditionExpression=Key(attr).eq(value)
-        )
-        return [_from_item(kind, i) for i in resp.get("Items", [])]
+        # Follow LastEvaluatedKey: a single Query page is ~1 MB, so
+        # galleries/events with >~1-2k media would silently truncate
+        # (quota, deletion and expiry all broke at that scale).
+        items, start_key = [], None
+        while True:
+            kwargs = {"IndexName": index,
+                      "KeyConditionExpression": Key(attr).eq(value)}
+            if start_key:
+                kwargs["ExclusiveStartKey"] = start_key
+            resp = self._table(kind).query(**kwargs)
+            items.extend(resp.get("Items", []))
+            start_key = resp.get("LastEvaluatedKey")
+            if not start_key:
+                break
+        return [_from_item(kind, i) for i in items]
+
+    def _scan(self, kind):
+        items, start_key = [], None
+        while True:
+            kwargs = {"ExclusiveStartKey": start_key} if start_key else {}
+            resp = self._table(kind).scan(**kwargs)
+            items.extend(resp.get("Items", []))
+            start_key = resp.get("LastEvaluatedKey")
+            if not start_key:
+                break
+        return [_from_item(kind, i) for i in items]
+
+    def update_fields(self, kind, rid, fields, expected=None):
+        """Field-level UpdateItem (see MemoryStore.update_fields).
+        Conditional on the record still existing (and on `expected`
+        values when given), so a deleted record is never resurrected
+        and a stale writer cannot clobber fields it did not touch."""
+        fields = _validated_fields(kind, fields)
+        if not fields:
+            return self._get(kind, rid) is not None
+        names, values, sets, removes = {}, {}, [], []
+        for i, (k, v) in enumerate(fields.items()):
+            names[f"#f{i}"] = k
+            if v is None:
+                removes.append(f"#f{i}")
+            else:
+                if isinstance(v, float):
+                    v = Decimal(str(v))
+                values[f":v{i}"] = v
+                sets.append(f"#f{i} = :v{i}")
+        condition = "attribute_exists(id)"
+        for j, (k, v) in enumerate((expected or {}).items()):
+            names[f"#e{j}"] = k
+            if v is None:
+                condition += f" AND attribute_not_exists(#e{j})"
+            else:
+                values[f":e{j}"] = Decimal(str(v)) if isinstance(v, float) else v
+                condition += f" AND #e{j} = :e{j}"
+        expr = ""
+        if sets:
+            expr += "SET " + ", ".join(sets)
+        if removes:
+            expr += (" " if expr else "") + "REMOVE " + ", ".join(removes)
+        try:
+            self._table(kind).update_item(
+                Key={"id": rid}, UpdateExpression=expr,
+                ConditionExpression=condition,
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values or None)
+            return True
+        except Exception as exc:
+            if _is_conditional_failure(exc):
+                return False
+            raise
 
     def _delete(self, kind, rid):
         self._table(kind).delete_item(Key={"id": rid})
@@ -631,8 +869,7 @@ class DynamoStore:
                 if user_product(r) == product]
         return rows[0] if rows else None
     def list_users(self, product=None):
-        resp = self._table("users").scan()
-        rows = [_from_item("users", i) for i in resp.get("Items", [])]
+        rows = self._scan("users")
         if product is not None:
             product = _checked_product(product)
             rows = [r for r in rows if user_product(r) == product]
@@ -649,8 +886,7 @@ class DynamoStore:
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def delete_gallery(self, gid): self._delete("galleries", gid)
     def list_all_galleries(self):
-        resp = self._table("galleries").scan()
-        rows = [_from_item("galleries", i) for i in resp.get("Items", [])]
+        rows = self._scan("galleries")
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
 
     # media
@@ -671,8 +907,7 @@ class DynamoStore:
         rows = self._query("events", "admin-index", "admin_id", admin_id)
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def list_all_events(self):
-        resp = self._table("events").scan()
-        rows = [_from_item("events", i) for i in resp.get("Items", [])]
+        rows = self._scan("events")
         return sorted(rows, key=lambda r: r.created_at)
     def delete_event(self, eid): self._delete("events", eid)
     def increment_event_search_count(self, eid, cap):
@@ -708,14 +943,19 @@ class DynamoStore:
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def delete_event_media(self, mid): self._delete("event_media", mid)
 
-    # rate limiting: moments-rate-limits (PK id = sha256(key) so raw
-    # IPs/emails/slugs are never stored; expires_at is the TTL attr)
+    # rate limiting: moments-rate-limits (PK id = HMAC(key) under the
+    # server secret, so raw IPs/emails/slugs are never stored and the
+    # small IP/email space cannot be enumerated from a DB leak;
+    # expires_at is the TTL attr). Changing the secret resets live
+    # lockout windows once — acceptable, windows are <=1 h.
     def _rate_table(self):
         return self._table("rate_limits")
 
     @staticmethod
     def _rate_id(key):
-        return hashlib.sha256(str(key).encode()).hexdigest()
+        secret = _pin_secrets()[0][1]
+        return hmac.new(secret, b"dknott-rate-limit-v1:" + str(key).encode(),
+                        hashlib.sha256).hexdigest()
 
     def rate_limit_retry_after(self, key, limit):
         resp = self._rate_table().get_item(Key={"id": self._rate_id(key)})
@@ -726,7 +966,7 @@ class DynamoStore:
             return 0
         return max(1, int(expires - now + 0.999))
 
-    def rate_limit_hit(self, key, window_seconds):
+    def rate_limit_hit(self, key, window_seconds, delta=1):
         table = self._rate_table()
         rid = self._rate_id(key)
         now = int(time.time())
@@ -738,7 +978,7 @@ class DynamoStore:
                     ConditionExpression=(
                         "attribute_exists(id) AND expires_at > :now"),
                     ExpressionAttributeNames={"#c": "count"},
-                    ExpressionAttributeValues={":one": 1, ":now": now},
+                    ExpressionAttributeValues={":one": int(delta), ":now": now},
                     ReturnValues="UPDATED_NEW")
                 return int(resp["Attributes"]["count"])
             except Exception as exc:
@@ -750,12 +990,12 @@ class DynamoStore:
                     raise
             try:
                 table.put_item(
-                    Item={"id": rid, "count": 1,
+                    Item={"id": rid, "count": int(delta),
                           "expires_at": now + int(window_seconds)},
                     ConditionExpression=(
                         "attribute_not_exists(id) OR expires_at <= :now"),
                     ExpressionAttributeValues={":now": now})
-                return 1
+                return int(delta)
             except Exception as exc:
                 code = getattr(exc, "response", {}).get(
                     "Error", {}).get("Code", "")
@@ -765,6 +1005,50 @@ class DynamoStore:
                     raise
                 # Lost a race to create/reset the window; retry ADD.
         raise RuntimeError("rate limit update failed")
+
+    def rate_limit_reserve(self, key, limit, window_seconds):
+        """Atomically reserve one attempt (see MemoryStore). The
+        conditional ADD (count < limit, window live) is the atomic
+        gate a concurrent burst cannot overshoot."""
+        table = self._rate_table()
+        rid = self._rate_id(key)
+        now = int(time.time())
+        for _ in range(4):
+            try:
+                resp = table.update_item(
+                    Key={"id": rid},
+                    UpdateExpression="ADD #c :one",
+                    ConditionExpression=(
+                        "attribute_exists(id) AND expires_at > :now "
+                        "AND #c < :limit"),
+                    ExpressionAttributeNames={"#c": "count"},
+                    ExpressionAttributeValues={
+                        ":one": 1, ":now": now, ":limit": int(limit)},
+                    ReturnValues="UPDATED_NEW")
+                return True, 0, int(resp["Attributes"]["count"])
+            except Exception as exc:
+                if not _is_conditional_failure(exc):
+                    raise
+            try:
+                table.put_item(
+                    Item={"id": rid, "count": 1,
+                          "expires_at": now + int(window_seconds)},
+                    ConditionExpression=(
+                        "attribute_not_exists(id) OR expires_at <= :now"),
+                    ExpressionAttributeValues={":now": now})
+                return True, 0, 1
+            except Exception as exc:
+                if not _is_conditional_failure(exc):
+                    raise
+            # Window exists and is live but at the limit (or a race
+            # just created it): report the real retry-after. If the
+            # count is actually below the limit we lost a create race;
+            # loop and ADD again.
+            retry = self.rate_limit_retry_after(key, limit)
+            if retry:
+                item = table.get_item(Key={"id": rid}).get("Item") or {}
+                return False, retry, int(item.get("count") or limit)
+        return False, 60, int(limit)
 
     def rate_limit_clear(self, key):
         self._rate_table().delete_item(Key={"id": self._rate_id(key)})

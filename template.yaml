@@ -23,12 +23,42 @@ Parameters:
   AdminPassword:
     Type: String
     NoEcho: true
-    MinLength: 10
+    Default: ""
     Description: >-
-      Password for the seeded admin account. Entered at deploy time,
-      never committed to git. Note samconfig.toml (written by
-      `sam deploy --guided`) stores it in plain text — it is
-      gitignored; do not commit or share it.
+      FIRST-SEED ONLY: password for the seeded Moments admin account.
+      Leave empty on normal deploys — empty means ADMIN_PASSWORD is
+      not present in the Lambda environment at all (the account is
+      already seeded; rotation is via change-password). Set it only
+      for a brand-new stack / first seed, then clear it again.
+      Never committed to git; samconfig.toml stores parameters in
+      plain text — it is gitignored, do not commit or share it.
+  AdminPasswordEvents:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: >-
+      FIRST-SEED ONLY: distinct initial password for the Events
+      admin account (same email, separate login). Empty = not in
+      the Lambda environment; if the Events account is seeded while
+      this is empty it falls back to AdminPassword.
+  PinEncryptionKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: >-
+      Separate key for PIN-display encryption + peppered PIN hashes
+      (openssl rand -hex 32). Empty = legacy JWT-derived key (existing
+      PIN displays/hashes keep working either way; setting this later
+      migrates on owner read / next unlock). Set it once and keep it
+      stable: losing it loses PIN display + PIN verification.
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional email for CloudWatch alarm notifications (DLQ depth,
+      Lambda errors, API 5xx) via SNS. Empty = alarms are created
+      without actions (visible in console only). SNS sends a
+      confirmation email that must be accepted.
   JwtSecret:
     Type: String
     NoEcho: true
@@ -69,34 +99,44 @@ Parameters:
       name; it does not create, modify or delete the bucket.
   GalleryTokenTtlHours:
     # String (not Number) so it can be used directly as a Lambda
-    # environment variable value.
+    # environment variable value. Bounded 1-12 h (app also clamps);
+    # 6 h is the stated guest-token lifetime.
     Type: String
-    Default: "24"
-    AllowedPattern: "^[0-9]+$"
-    ConstraintDescription: Must be a whole number of hours.
-    Description: How long a couple's gallery unlock (PIN) token lasts.
+    Default: "6"
+    AllowedValues: ["1", "2", "3", "4", "6", "8", "12"]
+    Description: How long a couple's gallery/event unlock (PIN) token lasts.
 
   EventsFaceThreshold:
     Type: String
     Default: "90"
+    # 80.0-99.9 only (app clamps too): a stray value must not weaken
+    # face matching.
+    AllowedPattern: "^(8[0-9]|9[0-9])(\\.[0-9])?$"
+    ConstraintDescription: Must be between 80 and 99.9.
     Description: >-
       Rekognition SearchFacesByImage threshold for guest selfie
       search. 90 is the Phase 0 PASS value; lower only with evidence.
   EventsSearchCapDefault:
     Type: String
     Default: "2000"
-    AllowedPattern: "^[0-9]+$"
+    AllowedPattern: "^[0-9]{1,5}$"
+    ConstraintDescription: Must be 1-20000 (app clamps too).
     Description: Default per-event guest search cap (paid-call bound).
   EventsRetentionDaysDefault:
     Type: String
     Default: "60"
-    AllowedPattern: "^[0-9]+$"
+    AllowedPattern: "^[0-9]{1,3}$"
+    ConstraintDescription: Must be 1-365 days (app clamps too).
     Description: >-
       Default days before an event (S3 + DynamoDB + face collection)
       is auto-deleted by the daily expiry schedule.
 
 Conditions:
   HasBackendUrl: !Not [!Equals [!Ref BackendUrl, ""]]
+  HasAdminPassword: !Not [!Equals [!Ref AdminPassword, ""]]
+  HasAdminPasswordEvents: !Not [!Equals [!Ref AdminPasswordEvents, ""]]
+  HasPinEncryptionKey: !Not [!Equals [!Ref PinEncryptionKey, ""]]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
 
 Globals:
   Function:
@@ -118,6 +158,28 @@ Resources:
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10
+      # Per-route throttles for the abuse-prone guest/auth routes
+      # (explicit routes on ApiFunction below): a PIN/login/search
+      # flood is capped below the stage limit so it cannot 429 every
+      # other guest. No WAF (paid) — this + app lockouts are the
+      # free-tier equivalent.
+      RouteSettings:
+        "POST /api/auth/login":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+        "POST /api/gallery/{slug}/unlock":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+        "POST /api/events/{slug}/unlock":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+        "POST /api/events/{slug}/search":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+        Format: >-
+          {"requestId":"$context.requestId","ip":"$context.identity.sourceIp","time":"$context.requestTime","method":"$context.httpMethod","path":"$context.path","route":"$context.routeKey","status":"$context.status","latency":"$context.responseLatency"}
       CorsConfiguration:
         # Single origin, from the FrontendUrl parameter only.
         AllowOrigins:
@@ -170,7 +232,20 @@ Resources:
             - !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
           ADMIN_EMAIL: !Ref AdminEmail
           ADMIN_NAME: !Ref AdminName
-          ADMIN_PASSWORD: !Ref AdminPassword
+          # Seed passwords only when explicitly passed for a first
+          # seed; omitted from the environment on normal deploys.
+          ADMIN_PASSWORD: !If
+            - HasAdminPassword
+            - !Ref AdminPassword
+            - !Ref AWS::NoValue
+          ADMIN_PASSWORD_EVENTS: !If
+            - HasAdminPasswordEvents
+            - !Ref AdminPasswordEvents
+            - !Ref AWS::NoValue
+          PIN_ENCRYPTION_KEY: !If
+            - HasPinEncryptionKey
+            - !Ref PinEncryptionKey
+            - !Ref AWS::NoValue
           JWT_SECRET: !Ref JwtSecret
           GALLERY_TOKEN_TTL_HOURS: !Ref GalleryTokenTtlHours
       # Least privilege, matched to actual backend calls (app.py /
@@ -182,10 +257,13 @@ Resources:
       Policies:
         - Statement:
             - Sid: DynamoUsersGalleries
+              # UpdateItem = field-level writes + atomic counters
+              # (whole-record puts are create-only now).
               Effect: Allow
               Action:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
+                - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
                 - dynamodb:Query
                 - dynamodb:Scan
@@ -199,6 +277,7 @@ Resources:
               Action:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
+                - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
                 - dynamodb:Query
               Resource:
@@ -287,6 +366,32 @@ Resources:
             ApiId: !Ref HttpApi
             Path: /
             Method: ANY
+        # Explicit routes so RouteSettings throttles above apply
+        # (most-specific route wins; Flask still sees the full path).
+        LoginRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/auth/login
+            Method: POST
+        GalleryUnlockRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/gallery/{slug}/unlock
+            Method: POST
+        EventUnlockRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/events/{slug}/unlock
+            Method: POST
+        EventSearchRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/events/{slug}/search
+            Method: POST
 
   DerivativeFunction:
     Type: AWS::Serverless::Function
@@ -298,7 +403,7 @@ Resources:
         Watermarked previews/full copies on S3 upload, DKNOTT Events
         face indexing, and daily expired-event cleanup.
       CodeUri: backend/
-      Handler: lambda_handler.derivative_handler
+      Handler: derivative_handler.derivative_handler
       MemorySize: 1536
       Timeout: 300
       # Async failures (S3 notification / daily schedule) that exhaust
@@ -335,10 +440,13 @@ Resources:
       Policies:
         - Statement:
             - Sid: DynamoMedia
+              # UpdateItem = field-level status writes (conditional,
+              # never resurrects a deleted record).
               Effect: Allow
               Action:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
+                - dynamodb:UpdateItem
               Resource: !GetAtt MediaTable.Arn
             - Sid: DynamoEvents
               # GetItem (event lookup), Scan (list_all_events for the
@@ -354,6 +462,7 @@ Resources:
               Action:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
+                - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
                 - dynamodb:Query
               Resource:
@@ -423,20 +532,113 @@ Resources:
   # Dead-letter queue for DerivativeFunction async invocations.
   # 14-day retention (SQS max) so a failed expiry/indexing event can
   # be inspected and replayed manually; there is no automatic
-  # redrive consumer. Alarm note (not created here, no SNS topic in
-  # this stack): CloudWatch alarm on
-  # ApproximateNumberOfMessagesVisible > 0 for 5 min -> notify.
-  # Other recommended alarms, same reason documented not created:
-  # Lambda Errors >= 1 (both functions), Lambda Throttles > 0,
-  # API Gateway 5xx > 0, DynamoDB ThrottledRequests > 0 per table.
-  # Create them once an SNS topic / alert email exists; alarms with
-  # no actions would only look monitored.
+  # redrive consumer. Alarms below watch DLQ depth, Lambda errors
+  # and API 5xx; they notify via SNS only when AlertEmail is set.
   DerivativeDLQ:
     Type: AWS::SQS::Queue
     Properties:
       MessageRetentionPeriod: 1209600
       SqsManagedSseEnabled: true
       VisibilityTimeout: 60
+
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 30
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasAlertEmail
+    Properties:
+      DisplayName: Dknott backend alarms
+
+  AlertSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  DerivativeDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Derivative DLQ has messages (failed async work)
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt DerivativeDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  ApiFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: API Lambda errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  DerivativeFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Derivative Lambda errors (indexing/expiry)
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DerivativeFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  HttpApi5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: HTTP API 5xx responses
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref HttpApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
 
   # Lets S3 invoke the derivative function. The notification itself is
   # configured on the pre-existing bucket with one CLI command after
@@ -725,7 +927,7 @@ Outputs:
       Full JSON + verification in README; this is the short form.
     Value: !Sub >-
       aws s3api put-bucket-cors --bucket ${BucketName}
-      --cors-configuration '{"CORSRules":[{"AllowedOrigins":["${FrontendUrl}"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["content-type"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":3600}]}'
+      --cors-configuration '{"CORSRules":[{"AllowedOrigins":["${FrontendUrl}"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["content-type","if-none-match"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":3600}]}'
   BucketNotificationCommand:
     Description: >-
       One-time bucket notification so originals trigger the derivative

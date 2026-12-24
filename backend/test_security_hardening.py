@@ -159,11 +159,11 @@ class HardeningTest(unittest.TestCase):
             self.mod.GLOBAL_FAIL_LIMIT = old
 
     def test_limiter_fails_closed_pin_and_login(self):
-        original = self.store.rate_limit_retry_after
+        original = self.store.rate_limit_reserve
 
-        def boom(key, limit):
+        def boom(key, limit, window):
             raise RuntimeError("limiter down")
-        self.store.rate_limit_retry_after = boom
+        self.store.rate_limit_reserve = boom
         try:
             resp = self.client.post(f"/api/gallery/{self.g['slug']}/unlock",
                                     json={"passcode": "4021"})
@@ -171,7 +171,7 @@ class HardeningTest(unittest.TestCase):
             resp = self._login("admin@test.local", "admin-pass-123")
             self.assertEqual(resp.status_code, 503)
         finally:
-            self.store.rate_limit_retry_after = original
+            self.store.rate_limit_reserve = original
 
     # ------------------------------------------------ JWT secret
     def test_jwt_secret_fails_closed_in_production(self):
@@ -235,7 +235,7 @@ class HardeningTest(unittest.TestCase):
             gallery_s3.MAX_IMAGE_PIXELS = old
 
     def test_quota_and_presign_throttle(self):
-        old_q, old_p = self.mod.MAX_MEDIA_PER_GALLERY, self.mod.PRESIGN_LIMIT
+        old_q, old_p = self.mod.MAX_MEDIA_PER_GALLERY, self.mod.PRESIGN_FILE_LIMIT
         self.mod.MAX_MEDIA_PER_GALLERY = 1
         try:
             resp = self.client.post(
@@ -247,7 +247,7 @@ class HardeningTest(unittest.TestCase):
         finally:
             self.mod.MAX_MEDIA_PER_GALLERY = old_q
         self.store._rate_limits.clear()
-        self.mod.PRESIGN_LIMIT = 1
+        self.mod.PRESIGN_FILE_LIMIT = 1
         try:
             body = {"files": [{"filename": "a.jpg", "size": 10}]}
             first = self.client.post(
@@ -259,7 +259,7 @@ class HardeningTest(unittest.TestCase):
             self.assertEqual(first.status_code, 201)
             self.assertEqual(second.status_code, 429)
         finally:
-            self.mod.PRESIGN_LIMIT = old_p
+            self.mod.PRESIGN_FILE_LIMIT = old_p
 
     def test_legacy_multipart_gate(self):
         os.environ["LEGACY_MULTIPART_UPLOADS"] = "0"
@@ -501,7 +501,8 @@ class HardeningTest(unittest.TestCase):
 
     def test_search_no_face_refunds_cap(self):
         eh = self._events_h()
-        ev = self.client.post("/api/admin/events", json={"name": "Party"},
+        ev = self.client.post("/api/admin/events",
+                              json={"name": "Party", "pin_enabled": False},
                               headers=eh).get_json()["event"]
         import events_service
         original = events_service.search_event_faces
