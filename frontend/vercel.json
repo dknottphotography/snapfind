@@ -107,7 +107,7 @@
       ]
     },
     {
-      "source": "/offline.html",
+      "source": "/offline",
       "headers": [
         {
           "key": "Cache-Control",
