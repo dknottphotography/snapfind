@@ -119,7 +119,7 @@ function todayIST() {
   }).format(new Date());
 }
 
-export default function GallerySettings({ gallery, folders, onChanged, onMediaChanged, defaultContactNumber = "" }) {
+export default function GallerySettings({ gallery, folders, onChanged, onMediaChanged, defaultContactNumber = "", inPanel = false }) {
   const [g, setG] = useState(gallery);
   const [visitors, setVisitors] = useState([]);
   const [note, setNote] = useState("");
@@ -165,8 +165,22 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
     finally { setBusy(false); }
   };
 
+  const livePill = (
+    <span className={`inline-flex shrink-0 items-center gap-2 rounded-full px-3.5 py-1.5 text-[12.5px] font-bold ${
+      g.is_live ? "bg-sage text-[#1E6B45]" : "bg-[#FDF1F1] text-[#B32626]"}`}>
+      <span className={`h-2 w-2 rounded-full ${g.is_live ? "bg-success" : "bg-danger"}`} />
+      {g.is_live ? "Live for guests" : "Hidden from guests"}
+    </span>
+  );
+
   return (
-    <div className="mt-10 min-w-0">
+    <div className={inPanel ? "min-w-0" : "mt-10 min-w-0"}>
+      {inPanel ? (
+        <div className="flex items-center justify-between gap-3">
+          <p className={help}>Changes save instantly — no save button to hunt for.</p>
+          {livePill}
+        </div>
+      ) : (
       <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-3">
         <div>
           <p className="eyebrow">Control room</p>
@@ -175,19 +189,16 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
           </h2>
           <p className={help}>Changes save instantly — no save button to hunt for.</p>
         </div>
-        <span className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12.5px] font-bold ${
-          g.is_live ? "bg-sage text-[#1E6B45]" : "bg-[#FDF1F1] text-[#B32626]"}`}>
-          <span className={`h-2 w-2 rounded-full ${g.is_live ? "bg-success" : "bg-danger"}`} />
-          {g.is_live ? "Live for guests" : "Hidden from guests"}
-        </span>
+        {livePill}
       </div>
+      )}
       {readOnly && (
         <p className="mt-3 rounded-[14px] bg-lavender px-4 py-3 text-sm text-ink">
           You have view access — settings are read-only for you.
         </p>
       )}
 
-      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-3.5 sm:gap-4 min-[1700px]:grid-cols-2">
+      <div className={inPanel ? "mt-4 grid grid-cols-[minmax(0,1fr)] gap-3.5" : "mt-5 grid grid-cols-[minmax(0,1fr)] gap-3.5 sm:gap-4 min-[1700px]:grid-cols-2"}>
         {/* Access / PINs */}
         <Section icon={IconLock} title="Who can open it"
           sub="The couple uses the client PIN. Family & friends can get a separate guest PIN.">
@@ -431,7 +442,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
         {/* Insights */}
         <Section icon={IconChart} title="Insights"
           sub="How this gallery is being enjoyed.">
-          <div className="grid grid-cols-2 gap-3 min-[1700px]:grid-cols-4">
+          <div className={inPanel ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-3 min-[1700px]:grid-cols-4"}>
             {[["Views", g.insights?.views, "Gallery opened"],
               ["PIN opens", g.insights?.pin_opens, "Unlocked"],
               ["Downloads", g.insights?.downloads, "Photos saved"],
