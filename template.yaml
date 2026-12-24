@@ -96,10 +96,11 @@ Parameters:
     Default: ""
     Description: >-
       Optional public backend base URL (no trailing slash), only if a
-      custom API domain is added. Empty (default) derives
-      https://<api-id>.execute-api.<region>.amazonaws.com from the
-      HttpApi resource, so BACKEND_URL never depends on the request
-      Host header.
+      custom API domain is added. Empty (default) uses the literal
+      known execute-api URL pinned in the Lambda env below (a !Sub
+      reference to HttpApi there creates a circular dependency with
+      the HttpApi RouteSettings), so BACKEND_URL never depends on
+      the request Host header.
   BucketName:
     Type: String
     Default: dknott-moments-media
@@ -244,10 +245,16 @@ Resources:
           # Literal, not !Ref FrontendUrl: remote workflow passes the
           # dead dknottai origin (stale; workflow needs owner commit).
           FRONTEND_URL: https://dknott.dknottphotography.in
+          # Literal known API URL, NOT a Sub reference to HttpApi: HttpApi stage
+          # RouteSettings depend on ApiFunction routes, so a Lambda env
+          # reference back to HttpApi is a CloudFormation circular
+          # dependency (CreateChangeSet failed 24 Dec 2026). If the API
+          # is ever recreated, update this literal (same value already
+          # pinned in frontend/vercel.json) or pass BackendUrl.
           BACKEND_URL: !If
             - HasBackendUrl
             - !Ref BackendUrl
-            - !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+            - "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com"
           ADMIN_EMAIL: !Ref AdminEmail
           ADMIN_NAME: !Ref AdminName
           # Seed passwords only when explicitly passed for a first
@@ -450,10 +457,16 @@ Resources:
           # Literal, not !Ref FrontendUrl: remote workflow passes the
           # dead dknottai origin (stale; workflow needs owner commit).
           FRONTEND_URL: https://dknott.dknottphotography.in
+          # Literal known API URL, NOT a Sub reference to HttpApi: HttpApi stage
+          # RouteSettings depend on ApiFunction routes, so a Lambda env
+          # reference back to HttpApi is a CloudFormation circular
+          # dependency (CreateChangeSet failed 24 Dec 2026). If the API
+          # is ever recreated, update this literal (same value already
+          # pinned in frontend/vercel.json) or pass BackendUrl.
           BACKEND_URL: !If
             - HasBackendUrl
             - !Ref BackendUrl
-            - !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+            - "https://vd79o8u56e.execute-api.ap-southeast-2.amazonaws.com"
           # Deliberately NO admin password / JWT secret here: this
           # function only reacts to S3 events.
       # Least privilege for derivative_handler + daily expiry only:
