@@ -83,10 +83,12 @@ class Config:
     # PASS value (62 photos / 114 faces / 0 wrong-person matches).
     # Clamped so a stray env value cannot weaken face matching.
     EVENTS_FACE_THRESHOLD = _clamped_float("EVENTS_FACE_THRESHOLD", 90, 80, 99.9)
-    EVENTS_SEARCH_CAP_DEFAULT = int(
-        os.environ.get("EVENTS_SEARCH_CAP_DEFAULT", "2000"))
-    EVENTS_RETENTION_DAYS_DEFAULT = int(
-        os.environ.get("EVENTS_RETENTION_DAYS_DEFAULT", "60"))
+    # Clamped: a stray env value cannot create an unbounded paid-call
+    # cap or near-permanent face-data retention.
+    EVENTS_SEARCH_CAP_DEFAULT = _clamped_int(
+        "EVENTS_SEARCH_CAP_DEFAULT", 2000, 1, 20000)
+    EVENTS_RETENTION_DAYS_DEFAULT = _clamped_int(
+        "EVENTS_RETENTION_DAYS_DEFAULT", 60, 1, 365)
     EVENT_TOKEN_TTL_HOURS = _clamped_int(
         "EVENT_TOKEN_TTL_HOURS", GALLERY_TOKEN_TTL_HOURS, 1, 12)
 
@@ -98,3 +100,6 @@ class Config:
     ADMIN_NAME = os.environ.get("ADMIN_NAME", "Admin")
     ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
     ADMIN_PASSWORD_EVENTS = os.environ.get("ADMIN_PASSWORD_EVENTS", "")
+    # Separate PIN-display/pepper key (store.py reads the env directly);
+    # empty = legacy JWT-derived key, existing ciphertext still works.
+    PIN_ENCRYPTION_KEY = os.environ.get("PIN_ENCRYPTION_KEY", "")

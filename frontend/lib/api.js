@@ -165,10 +165,21 @@ export function productForPath(path) {
 
 // ---------- core request helper ----------
 
-async function api(path, { method = "GET", body, formData, product } = {}) {
+async function api(path, { method = "GET", body, formData, product, headers: extraHeaders } = {}) {
   assertNotDemo();
   const resolvedProduct = product || productForPath(path);
-  const headers = { ...authHeaders(resolvedProduct) };
+  // Admin token is opt-in by route: only admin/account endpoints
+  // receive it. Guest/public calls (gallery/event unlock, search,
+  // login) must never carry the photographer credential.
+  const needsAuth =
+    path.startsWith("/api/admin/") ||
+    path.startsWith("/api/auth/me") ||
+    path.startsWith("/api/auth/change-password") ||
+    path.startsWith("/api/auth/logout-all");
+  const headers = {
+    ...(needsAuth ? authHeaders(resolvedProduct) : {}),
+    ...(extraHeaders || {}),
+  };
   let payload;
   if (formData) {
     payload = formData; // browser sets multipart boundary automatically
@@ -799,10 +810,12 @@ export async function getEventPublic(slug) {
 export async function searchEventPhotos(slug, selfieFile, pin) {
   const formData = new FormData();
   formData.append("selfie", selfieFile, selfieFile.name || "selfie.jpg");
-  if (pin) formData.append("pin", pin);
+  // PIN in a header (not the form) so the backend verifies it before
+  // reading/parsing the selfie body.
   const data = await api(`/api/events/${encodeURIComponent(slug)}/search`, {
     method: "POST",
     formData,
+    headers: pin ? { "X-Event-Pin": pin } : undefined,
   });
   const list = data.photos || data.matches || data.results || [];
   return {
@@ -828,12 +841,25 @@ export async function createEvent({ name, date, retentionDays, pinRequired, pin 
       // omit only when caller did not specify a date at all.
       ...(date !== undefined ? { event_date: date || "" } : {}),
       retention_days: retentionDays ?? 60,
+      // PIN on by default: pinRequired with no pin = backend
+      // auto-generates one (returned as pin_display for the owner).
       pin_enabled: !!pinRequired,
       ...(pinRequired && pin ? { pin } : {}),
     },
   });
   return { event: normalizeEvent(data) };
 }
+
+// Owner manual unlock after a global wrong-PIN lockout.
+export const resetEventLockout = (eventId) =>
+  api(`/api/admin/events/${encodeURIComponent(eventId)}/unlock-reset`, {
+    method: "POST",
+  });
+
+export const resetGalleryLockout = (galleryId) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/unlock-reset`, {
+    method: "POST",
+  });
 
 export const deleteEvent = (eventId) =>
   api(`/api/admin/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });

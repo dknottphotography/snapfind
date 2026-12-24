@@ -85,8 +85,9 @@ function PinBoxes({ value, onChange, disabled }) {
           ref={(el) => (refs.current[i] = el)}
           value={d}
           disabled={disabled}
+          type="password"
           inputMode="numeric"
-          autoComplete="one-time-code"
+          autoComplete="off"
           aria-label={`PIN digit ${i + 1}`}
           maxLength={1}
           onChange={(e) => {

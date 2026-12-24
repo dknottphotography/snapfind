@@ -12,6 +12,7 @@ import {
   listEventMedia,
   listEvents,
   reindexEventMedia,
+  resetEventLockout,
   resolveUrl,
   updateEvent,
   uploadEventPhotosProgress,
@@ -76,7 +77,9 @@ export default function AdminEvents({ demoMode = false }) {
   // Auto-filled with today (IST); admin can change or clear it.
   const [date, setDate] = useState(todayIST);
   const [retentionDays, setRetentionDays] = useState(60);
-  const [pinEnabled, setPinEnabled] = useState(false);
+  // PIN on by default for new events (backend auto-generates one
+  // when left blank); admin can switch it off per event.
+  const [pinEnabled, setPinEnabled] = useState(true);
   const [pin, setPin] = useState("");
   const [creating, setCreating] = useState(false);
 
@@ -222,8 +225,8 @@ export default function AdminEvents({ demoMode = false }) {
   const handleCreate = async (e) => {
     e.preventDefault();
     if (!name.trim() || creating) return;
-    if (pinEnabled && !/^\d{4}$/.test(pin)) {
-      setError("Event PIN must be exactly 4 digits.");
+    if (pinEnabled && pin && !/^\d{4}$/.test(pin)) {
+      setError("Event PIN must be exactly 4 digits, or leave it blank to auto-generate.");
       return;
     }
     setCreating(true);
@@ -258,7 +261,7 @@ export default function AdminEvents({ demoMode = false }) {
           date: date || null,
           retentionDays: Number(retentionDays) || 60,
           pinRequired: pinEnabled,
-          pin: pinEnabled ? pin : undefined,
+          pin: pinEnabled && pin ? pin : undefined,
         });
         setEvents((prev) => [event, ...prev]);
         setSelectedId(event.id);
@@ -267,7 +270,7 @@ export default function AdminEvents({ demoMode = false }) {
       setName("");
       setDate(todayIST());
       setRetentionDays(60);
-      setPinEnabled(false);
+      setPinEnabled(true);
       setPin("");
     } catch (err) {
       setError(err.message);
@@ -598,14 +601,18 @@ export default function AdminEvents({ demoMode = false }) {
               </button>
             </div>
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-warmgrey">
-              Off by default — the QR code alone lets guests in.
+              On by default — guests need the PIN as well as the QR/link.
+              Leave the PIN blank and one is generated for you (shown
+              after creating, included in the share text).
             </p>
             {pinEnabled && (
               <input
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                type="password"
                 inputMode="numeric"
-                placeholder="4-digit PIN"
+                autoComplete="off"
+                placeholder="4-digit PIN (blank = auto)"
                 aria-label="Event PIN"
                 maxLength={4}
                 className={`${fieldCls} mt-3 w-full text-center text-[17px] font-semibold tracking-[0.35em]`}
@@ -816,6 +823,18 @@ export default function AdminEvents({ demoMode = false }) {
                           >
                             {pinSaving ? "Saving…" : "Remove PIN"}
                           </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                if (!demo) await resetEventLockout(selected.id);
+                                setNote("PIN lockout cleared — guests can try again.");
+                              } catch (err) { setError(err.message); }
+                            }}
+                            className={btnOutlineCls}
+                          >
+                            Clear PIN lockout
+                          </button>
                         </div>
                       ) : (
                         <div className="mt-2 flex flex-wrap items-center gap-2.5">
@@ -824,7 +843,9 @@ export default function AdminEvents({ demoMode = false }) {
                             onChange={(e) =>
                               setNewPin(e.target.value.replace(/\D/g, "").slice(0, 4))
                             }
+                            type="password"
                             inputMode="numeric"
+                            autoComplete="off"
                             placeholder="4-digit PIN"
                             aria-label="New event PIN"
                             maxLength={4}

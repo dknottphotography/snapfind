@@ -27,7 +27,7 @@ unchanged; this document covers only the new Events endpoints.
 | Thing | Default | Notes |
 |---|---|---|
 | Event slug | from name, deduped (`reshma-wedding`, `-2`, …) | guest URL `{FRONTEND}/event?slug=<slug>` |
-| PIN | off | 4 digits when enabled |
+| PIN | **on for new events** (auto-generated if not chosen; explicit opt-out; existing events unchanged) | 4 digits |
 | Search cap | 2000 searches/event | hard cap; each search = 1 paid Rekognition call |
 | Retention | 60 days | then S3 + DynamoDB + face collection auto-deleted (daily job) |
 | Face threshold | 90 | server-side env, not per-event |
@@ -95,7 +95,7 @@ in new code.
   "name": "Reshma Wedding",
   "event_date": "2026-12-25",     // optional, free-form date string
   "pin": "4321",                  // optional; sending it turns PIN on
-  "pin_enabled": true,            // optional switch (default false)
+  "pin_enabled": true,            // default true on create; false = opt out
   "search_cap": 2000,             // optional, 1..100000
   "retention_days": 60            // optional, 1..365
 }
@@ -103,8 +103,9 @@ in new code.
 { "event": { …event object, see below… } }
 ```
 
-`400` on missing name, non-4-digit PIN, `pin_enabled:true` without a
-PIN, or out-of-range cap/retention.
+`400` on missing name, non-4-digit PIN, or out-of-range
+cap/retention. `pin_enabled:true` without a PIN auto-generates one
+(owner sees it as `pin_display`).
 
 ### List / get events
 `GET /api/admin/events` · admin → `{ "events": [event, …] }` (newest first)
@@ -242,7 +243,7 @@ Events are **not** publicly listable — guests arrive via QR/link.
 ### Unlock (only when PIN enabled)
 `POST /api/events/<slug>/unlock`  `{ "pin": "4321" }` →
 ```json
-{ "pin_required": true, "token": "<jwt>", "expires_in_hours": 24,
+{ "pin_required": true, "token": "<jwt>", "expires_in_hours": 6,
   "event": { "name": "…", "slug": "…" } }
 ```
 Wrong PIN → `401`. PIN off → `{ "pin_required": false, "token": null, … }`.
@@ -280,7 +281,7 @@ Notes for the guest UI:
 - Each search that reaches Rekognition consumes 1 from the cap,
   including no-face `400`s after validation. Invalid files and
   PIN failures do not consume.
-- Presigned photo URLs last 24 h; re-searching mints fresh ones
+- Presigned photo URLs last 1 h; re-searching mints fresh ones
   (and consumes cap), so cache matches in the page session.
 
 ---
@@ -294,7 +295,7 @@ Notes for the guest UI:
 | `EVENTS_FACE_THRESHOLD` | `90` | SearchFacesByImage threshold |
 | `EVENTS_SEARCH_CAP_DEFAULT` | `2000` | default per-event search cap |
 | `EVENTS_RETENTION_DAYS_DEFAULT` | `60` | default retention days |
-| `EVENT_TOKEN_TTL_HOURS` | = `GALLERY_TOKEN_TTL_HOURS` (24) | guest PIN token lifetime |
+| `EVENT_TOKEN_TTL_HOURS` | = `GALLERY_TOKEN_TTL_HOURS` (6, max 12) | guest PIN token lifetime |
 | `EVENTS_PROCESS_SYNC` | unset | local dev only: process uploads inline on complete |
 | `S3_BUCKET`, `AWS_REGION`, `FRONTEND_URL`, `JWT_SECRET` | existing | shared with Moments |
 
@@ -332,8 +333,9 @@ SAM parameters mirror the three `EVENTS_*` defaults
 
 ## Security notes (23 Dec 2026 hardening)
 
-- Event PIN display is encrypted at rest (key derived from
-  `JWT_SECRET`; legacy plaintext migrates on read/write) and returned
+- Event PIN display is encrypted at rest (`PIN_ENCRYPTION_KEY` when
+  set, else JWT-derived; legacy values migrate on read/write) and
+  returned
   only on owner admin payloads.
 - Guest event/gallery tokens live 6 h by default and are revoked
   when the PIN changes (token-version claim).
@@ -349,3 +351,12 @@ SAM parameters mirror the three `EVENTS_*` defaults
   list/create/role/disable/password-reset, owner-only).
 - Search responses no longer include similarity scores; a no-face
   selfie refunds the event search cap (per-IP meter still counts).
+
+
+Search guarantees: at most 500 matched photos per search; per-IP
+10/hour plus a per-event global 600/hour; the search cap is refunded
+when no face is found or the face service errors. Send the PIN in
+the `X-Event-Pin` header so it is verified before the selfie body is
+parsed. The server cannot verify the selfie is live or belongs to
+the submitter — PIN + rate limits + match cap are the mitigations;
+do not promise liveness.

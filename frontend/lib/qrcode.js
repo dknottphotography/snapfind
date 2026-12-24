@@ -358,7 +358,11 @@ export function qrMatrix(text) {
 }
 
 /** SVG markup string for the QR code, with a 4-module quiet zone. */
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 export function qrSvg(text, { dark = "#171214", light = "#FFFFFF" } = {}) {
+  // Colors land inside SVG markup: hex only, never raw caller strings.
+  if (!HEX_COLOR.test(dark)) dark = "#171214";
+  if (!HEX_COLOR.test(light)) light = "#FFFFFF";
   const { size, modules } = qrMatrix(text);
   const quiet = 4;
   const total = size + quiet * 2;

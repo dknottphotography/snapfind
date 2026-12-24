@@ -186,6 +186,7 @@ export default function EventsPage() {
   return (
     <>
       <Head>
+        <meta name="robots" content="noindex, nofollow" />
         <title>Dknott</title>
         <meta
           name="description"

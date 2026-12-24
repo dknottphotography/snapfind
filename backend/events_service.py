@@ -33,7 +33,11 @@ from gallery_s3 import GalleryStorageError
 # Rekognition IndexFaces/SearchFacesByImage accept JPEG/PNG only.
 EVENT_IMAGE_EXTS = {"jpg", "jpeg", "png"}
 SELFIE_MAX_BYTES = 5 * 1024 * 1024  # Rekognition Bytes-input limit
-SEARCH_MAX_FACES = 4096
+# Cap matches returned per search. A guest's own photos at one
+# wedding are dozens, rarely a few hundred (group shots); 500 is
+# generous headroom while bounding bulk harvesting with someone
+# else's photo (H1) and presigned-URL minting per search.
+SEARCH_MAX_FACES = 500
 
 # Test hook: tests inject a fake Rekognition client here.
 _rekognition_override = None
@@ -60,16 +64,18 @@ def face_threshold() -> float:
 
 def default_search_cap() -> int:
     try:
-        return int(os.environ.get("EVENTS_SEARCH_CAP_DEFAULT", "2000"))
+        value = int(os.environ.get("EVENTS_SEARCH_CAP_DEFAULT", "2000"))
     except ValueError:
         return 2000
+    return max(1, min(20000, value))
 
 
 def default_retention_days() -> int:
     try:
-        return int(os.environ.get("EVENTS_RETENTION_DAYS_DEFAULT", "60"))
+        value = int(os.environ.get("EVENTS_RETENTION_DAYS_DEFAULT", "60"))
     except ValueError:
         return 60
+    return max(1, min(365, value))
 
 
 def expiry_iso(created_at_iso: str, retention_days: int) -> str:
@@ -77,14 +83,29 @@ def expiry_iso(created_at_iso: str, retention_days: int) -> str:
     return (created + timedelta(days=int(retention_days))).isoformat()
 
 
-def is_expired(event, now: datetime = None) -> bool:
-    if not getattr(event, "expires_at", None):
-        return False
-    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+def _expiry_datetime(event):
+    """Expiry instant, fail-closed: a missing/corrupt expires_at is
+    derived from created_at + retention_days; if even that is
+    unusable the event counts as expired (retention must not fail
+    open and keep face data forever)."""
+    raw = getattr(event, "expires_at", None)
+    if raw:
+        try:
+            return datetime.fromisoformat(str(raw)).replace(tzinfo=None)
+        except ValueError:
+            pass
     try:
-        return datetime.fromisoformat(event.expires_at) <= now
-    except ValueError:
-        return False
+        created = datetime.fromisoformat(str(event.created_at))
+        days = int(getattr(event, "retention_days", 60) or 60)
+        return (created + timedelta(days=max(1, min(365, days)))
+                ).replace(tzinfo=None)
+    except (TypeError, ValueError, AttributeError):
+        return datetime.min
+
+
+def is_expired(event, now: datetime = None) -> bool:
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    return _expiry_datetime(event) <= now
 
 
 # ------------------------------------------------------------- S3 key layout
@@ -191,16 +212,28 @@ def delete_collection(collection_id: str) -> bool:
             f"Could not delete face collection: {_error_code(exc)}") from exc
 
 
-def delete_faces(collection_id: str, face_ids) -> None:
-    """Best-effort removal of one photo's faces (media delete/reindex)."""
+def delete_faces(collection_id: str, face_ids) -> bool:
+    """Remove one photo's faces (media delete/reindex). Returns True
+    when deleted (or nothing to delete / collection already gone);
+    False on failure so callers can keep the row and surface it —
+    face data must not be orphaned silently. Collection delete at
+    event expiry remains the backstop."""
     face_ids = [f for f in (face_ids or []) if f]
     if not face_ids:
-        return
+        return True
     try:
-        get_rekognition_client().delete_faces(
-            CollectionId=collection_id, FaceIds=face_ids)
-    except Exception:
-        pass  # collection delete at event expiry is the backstop
+        client = get_rekognition_client()
+        for start in range(0, len(face_ids), 1000):
+            client.delete_faces(
+                CollectionId=collection_id,
+                FaceIds=face_ids[start:start + 1000])
+        return True
+    except Exception as exc:
+        if _error_code(exc) == "ResourceNotFoundException":
+            return True
+        print(f"[events] delete_faces failed collection={collection_id}: "
+              f"{_error_code(exc)}")
+        return False
 
 
 # ------------------------------------------------- derivatives + indexing
@@ -254,7 +287,9 @@ def process_event_media(store, event, media, force_reindex: bool = False):
     media.status = "ready"
 
     if force_reindex and media.face_ids:
-        delete_faces(event.collection_id, media.face_ids)
+        if not delete_faces(event.collection_id, media.face_ids):
+            raise GalleryStorageError(
+                "Could not remove the old face data; please retry.")
         media.face_ids = []
         media.face_count = 0
     try:
@@ -282,7 +317,14 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         media.index_error = "Face indexing failed; please retry."
         media.face_count = 0
         media.face_ids = []
-    store.put_event_media(media)
+    # Field-level, conditional on the row still existing: a photo
+    # deleted mid-processing is never resurrected.
+    store.update_fields("event_media", media.id, {
+        "status": media.status, "index_status": media.index_status,
+        "index_error": media.index_error, "face_count": media.face_count,
+        "face_ids": media.face_ids, "wm_variant": media.wm_variant,
+        "has_logo": media.has_logo, "logo_score": media.logo_score,
+    })
     return media
 
 
@@ -297,6 +339,10 @@ def process_event_object(store, key: str) -> dict:
     event = store.get_event(media.event_id)
     if event is None:
         return {"key": key, "status": "ignored-no-event"}
+    if is_expired(event):
+        # Expired events accept no new indexing; expiry sweep owns
+        # deletion. Prevents delete/expiry races resurrecting faces.
+        return {"key": key, "status": "ignored-event-expired"}
     if media.status == "ready" and media.index_status in ("indexed", "no_faces"):
         return {"key": key, "status": "already-ready"}
     if media.status == "processing":
@@ -336,8 +382,8 @@ def search_event_faces(event, selfie_bytes: bytes, threshold: float = None):
         resp = get_rekognition_client().search_faces_by_image(
             CollectionId=event.collection_id,
             Image={"Bytes": selfie_bytes},
-            FaceMatchThreshold=float(
-                face_threshold() if threshold is None else threshold),
+            FaceMatchThreshold=max(80.0, min(99.9, float(
+                face_threshold() if threshold is None else threshold))),
             MaxFaces=SEARCH_MAX_FACES,
         )
     except Exception as exc:
@@ -359,14 +405,17 @@ def search_event_faces(event, selfie_bytes: bytes, threshold: float = None):
         if media_id not in best or similarity > best[media_id]:
             best[media_id] = similarity
     return [{"media_id": mid, "similarity": sim}
-            for mid, sim in sorted(best.items(), key=lambda kv: -kv[1])]
+            for mid, sim in sorted(best.items(), key=lambda kv: -kv[1])
+            ][:SEARCH_MAX_FACES]
 
 
 # ------------------------------------------------------------ delete/expiry
-def _delete_prefix_objects(slug: str) -> int:
-    """Best-effort sweep of orphan objects under the event prefix."""
+def _delete_prefix_objects(slug: str):
+    """Sweep orphan objects under the event prefix.
+    Returns (count, ok); ok=False means listing/deleting failed and
+    the caller must keep rows for retry."""
     if not gallery_s3.configured():
-        return 0
+        return 0, True
     keys = []
     try:
         client = gallery_s3.get_client()
@@ -382,10 +431,9 @@ def _delete_prefix_objects(slug: str) -> int:
                 break
             token = resp.get("NextContinuationToken")
     except Exception:
-        return 0
-    if keys:
-        gallery_s3.delete_media(keys)  # version-purging delete
-    return len(keys)
+        return 0, False
+    ok = gallery_s3.delete_media(keys) if keys else True
+    return len(keys), ok
 
 
 def delete_event_everything(store, event) -> dict:
@@ -415,9 +463,18 @@ def delete_event_everything(store, event) -> dict:
     keys = []
     for item in media:
         keys.extend([item.s3_key, item.s3_preview_key, item.s3_full_key])
-    if keys:
-        gallery_s3.delete_media(keys)
-    orphans = _delete_prefix_objects(event.slug)
+    s3_ok = gallery_s3.delete_media(keys) if keys else True
+    orphans, sweep_ok = _delete_prefix_objects(event.slug)
+    if not (s3_ok and sweep_ok):
+        # Keep every row (tombstone) so admin delete / daily expiry
+        # retries instead of orphaning objects with no record.
+        print(f"[events] S3 delete incomplete event={event.slug}; "
+              "rows kept for retry")
+        return {"slug": event.slug, "media_deleted": 0,
+                "orphan_objects_swept": orphans,
+                "collection_deleted": collection_deleted,
+                "s3_error": "Storage deletion failed.",
+                "deleted": False}
     for item in media:
         store.delete_event_media(item.id)
     store.delete_event(event.id)
@@ -431,7 +488,18 @@ def delete_event_everything(store, event) -> dict:
 
 
 def expire_events(store, now: datetime = None) -> list:
-    """Delete every event past its retention expiry. Returns summaries."""
+    """Delete every event past its retention expiry. Returns summaries.
+    One poison event must not block the rest of the sweep."""
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
-    return [delete_event_everything(store, event)
-            for event in store.list_all_events() if is_expired(event, now)]
+    summaries = []
+    for event in store.list_all_events():
+        try:
+            if is_expired(event, now):
+                summaries.append(delete_event_everything(store, event))
+        except Exception as exc:
+            print(f"[events-expiry] event={getattr(event, 'slug', '?')} "
+                  f"failed: {type(exc).__name__}: {exc}")
+            summaries.append({"slug": getattr(event, "slug", None),
+                              "deleted": False,
+                              "error": "Expiry failed; will retry."})
+    return summaries

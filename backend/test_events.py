@@ -189,6 +189,10 @@ class EventsApiTest(unittest.TestCase):
 
     # helpers -------------------------------------------------------
     def _event(self, name="Reshma Wedding", **extra):
+        # Most tests are not about the PIN: opt out explicitly.
+        # (New events are PIN-on by default — tested separately.)
+        if "pin" not in extra:
+            extra.setdefault("pin_enabled", False)
         resp = self.client.post("/api/admin/events",
                                 json={"name": name, **extra}, headers=self.h)
         self.assertEqual(resp.status_code, 201, resp.get_json())
@@ -220,8 +224,22 @@ class EventsApiTest(unittest.TestCase):
 
     # tests ---------------------------------------------------------
     def test_create_event_defaults_and_qr(self):
+        # PIN-on by default for new events, auto-generated + shown
+        # to the owner; admin can turn it off.
+        resp = self.client.post("/api/admin/events",
+                                json={"name": "Default PIN"},
+                                headers=self.h)
+        self.assertEqual(resp.status_code, 201, resp.get_json())
+        default_ev = resp.get_json()["event"]
+        self.assertTrue(default_ev["pin_enabled"])
+        self.assertTrue(default_ev["pin_required"])
+        self.assertRegex(default_ev["pin_display"], r"^\d{4}$")
+        resp = self.client.patch(
+            f"/api/admin/events/{default_ev['id']}",
+            json={"pin_enabled": False}, headers=self.h)
+        self.assertFalse(resp.get_json()["event"]["pin_required"])
         ev = self._event()
-        self.assertRegex(ev["slug"], r"^reshma-wedding-[a-z0-9]{6}$")
+        self.assertRegex(ev["slug"], r"^reshma-wedding-[a-z0-9]{10}$")
         self.assertFalse(ev["pin_enabled"])
         self.assertFalse(ev["pin_required"])
         self.assertEqual(ev["search_cap"], 2000)
@@ -239,10 +257,10 @@ class EventsApiTest(unittest.TestCase):
         self.assertEqual(ev["stats"]["searches_remaining"], 2000)
         # slug dedupe + list + detail + qr data/png
         ev2 = self._event()
-        self.assertRegex(ev2["slug"], r"^reshma-wedding-[a-z0-9]{6}$")
+        self.assertRegex(ev2["slug"], r"^reshma-wedding-[a-z0-9]{10}$")
         self.assertNotEqual(ev["slug"], ev2["slug"])
         resp = self.client.get("/api/admin/events", headers=self.h)
-        self.assertEqual(len(resp.get_json()["events"]), 2)
+        self.assertEqual(len(resp.get_json()["events"]), 3)
         resp = self.client.get(f"/api/admin/events/{ev['id']}/qr",
                                headers=self.h)
         self.assertEqual(resp.get_json()["join_url"], ev["join_url"])
@@ -479,7 +497,7 @@ class EventsApiTest(unittest.TestCase):
         self.assertIn("clear face", resp.get_json()["error"])
 
     def test_pin_off_and_on(self):
-        # PIN off (default): unlock is a no-op, search needs no PIN
+        # PIN explicitly off: unlock is a no-op, search needs no PIN
         ev = self._event()
         self._upload_photo(ev)
         resp = self.client.post(f"/api/events/{ev['slug']}/unlock", json={})

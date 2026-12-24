@@ -130,8 +130,8 @@ class ApiFlowTest(unittest.TestCase):
         g1 = self._gallery()
         g2 = self._gallery()
         # Unguessable slug: name + 6-char random suffix, unique per gallery.
-        self.assertRegex(g1["slug"], r"^reshma-prakash-[a-z0-9]{6}$")
-        self.assertRegex(g2["slug"], r"^reshma-prakash-[a-z0-9]{6}$")
+        self.assertRegex(g1["slug"], r"^reshma-prakash-[a-z0-9]{10}$")
+        self.assertRegex(g2["slug"], r"^reshma-prakash-[a-z0-9]{10}$")
         self.assertNotEqual(g1["slug"], g2["slug"])
         self.assertIsInstance(g1["id"], str)
         resp = self.client.put(f"/api/admin/galleries/{g1['id']}/passcode",

@@ -1,0 +1,89 @@
+"""Derivative Lambda entry point (S3 ObjectCreated + daily schedule).
+
+Deliberately imports NOTHING from the Flask app / config: this
+function has no JWT_SECRET / ADMIN_PASSWORD in its environment (by
+design — least privilege), and config.py refuses to start in Lambda
+without a JWT secret. Importing app here previously killed the
+function at cold start before the handler was even defined (H2):
+no derivatives, no face indexing, no expiry deletion.
+
+Handler: derivative_handler.derivative_handler (template.yaml).
+"""
+import urllib.parse
+
+import events_service
+import gallery_s3
+from store import get_store
+
+
+def derivative_handler(event, context):
+    store = get_store()
+    # Daily EventBridge schedule (template.yaml): expire old events.
+    if (event or {}).get("source") == "aws.events" or \
+            (event or {}).get("detail-type") == "Scheduled Event":
+        expired = events_service.expire_events(store)
+        for summary in expired:
+            print(f"[events-expiry] {summary}")
+        return {"expired": expired}
+    results = []
+    for record in (event or {}).get("Records", []):
+        try:
+            key = urllib.parse.unquote_plus(
+                record["s3"]["object"]["key"])
+        except Exception:
+            continue
+        if key.startswith("snapfind/events/"):
+            # Event originals get derivatives + face indexing;
+            # previews/full writes under the same prefix are ignored
+            # inside process_event_object.
+            results.append(events_service.process_event_object(store, key))
+            continue
+        if not key.startswith("originals/"):
+            continue
+        media_id = gallery_s3.media_id_from_key(key)
+        if not media_id:
+            results.append({"key": key, "status": "ignored-no-media-id"})
+            continue
+        item = store.get_media(media_id)
+        if item is None:
+            results.append({"key": key, "status": "ignored-no-record"})
+            continue
+        if item.status == "ready" and item.media_type == "photo":
+            results.append({"key": key, "status": "already-ready"})
+            continue
+        try:
+            # generate_derivatives fail-closed validates magic bytes
+            # (photo decode / video ftyp etc.) before anything is
+            # marked ready; the S3 trigger bypasses /complete.
+            variant = gallery_s3.generate_derivatives(item)
+            fields = {
+                "status": "ready",
+                "processing_error": None,
+                "has_logo": bool(getattr(item, "has_logo", False)),
+                "logo_score": float(getattr(item, "logo_score", 0) or 0),
+                "poster_status": getattr(item, "poster_status", "") or "",
+            }
+            if variant:
+                fields["wm_variant"] = variant
+            # Field-level + conditional: a record deleted while
+            # processing is never resurrected.
+            if not store.update_fields("media", item.id, fields):
+                results.append({"key": key, "status": "ignored-deleted"})
+                continue
+            results.append({"key": key, "status": "ready",
+                            "poster_status": fields["poster_status"]})
+        except Exception as exc:
+            # Record failed + reason (was: stuck "uploaded" forever,
+            # blank tile, no explanation). Admin Retry reprocesses.
+            # Never fail the whole batch.
+            try:
+                store.update_fields("media", item.id, {
+                    "status": "failed",
+                    "processing_error": str(exc)[:300],
+                })
+            except Exception:
+                pass
+            print(f"[derivative] {key} failed: {exc}")
+            results.append({"key": key, "status": "failed",
+                            "error": "Derivative generation failed."})
+    return {"results": results}
