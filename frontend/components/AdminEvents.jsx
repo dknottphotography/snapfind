@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import UploadDropzone from "./UploadDropzone";
 import SearchBar, { matchesQuery } from "./SearchBar";
 import ShareSheet from "./ShareSheet";
@@ -17,6 +17,9 @@ import {
   updateEvent,
   uploadEventPhotosProgress,
   eventShareUrl,
+  listEventUsers,
+  createEventUser,
+  updateEventUser,
 } from "../lib/api";
 import { DEMO_ADMIN_EVENTS, DEMO_ADMIN_MEDIA, isApiUnreachable } from "../lib/events-demo";
 import { qrPngDataUrl, qrSvg } from "../lib/qrcode";
@@ -97,10 +100,48 @@ export default function AdminEvents({ demoMode = false }) {
   const [eventSearch, setEventSearch] = useState("");
   const [mediaSearch, setMediaSearch] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
+  // Upload queue (H4): batches dropped during an upload queue up for
+  // their event instead of vanishing; cancel + retry included.
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [uploadEventId, setUploadEventId] = useState(null);
+  const [uploadEventName, setUploadEventName] = useState("");
+  const [failedUpload, setFailedUpload] = useState(null); // {eventId, files}
+  const [dropzoneKey, setDropzoneKey] = useState(0);
+  const queueRef = useRef([]);
+  const uploadingRef = useRef(false);
+  const cancelRef = useRef({ cancelled: false, xhrs: new Set() });
+  // Media race guard (H12): only the latest load may paint.
+  const mediaGenRef = useRef(0);
+  const selectedIdRef = useRef(null);
+  const detailRef = useRef(null);
+  // Selected-event settings drafts (rename/retention/cap/date/cover/
+  // online were backend-only — H9).
+  const [settingsSaving, setSettingsSaving] = useState("");
+  const [nameDraft, setNameDraft] = useState("");
+  const [dateDraft, setDateDraft] = useState("");
+  const [retentionDraft, setRetentionDraft] = useState(60);
+  const [searchCapDraft, setSearchCapDraft] = useState(2000);
+  const [pinReveal, setPinReveal] = useState(false);
+  const settingsForRef = useRef(null);
 
   const selected = events.find((e) => e.id === selectedId) || null;
+  useEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
+  // Sync settings drafts when a different event is opened (not on
+  // every refresh of the same event, which would eat typing).
+  useEffect(() => {
+    if (selected && settingsForRef.current !== selected.id) {
+      settingsForRef.current = selected.id;
+      setNameDraft(selected.name || "");
+      setDateDraft(selected.date || "");
+      setRetentionDraft(selected.retention_days || 60);
+      setSearchCapDraft(selected.search_cap || 2000);
+      setNewPin("");
+      setPinReveal(false);
+    }
+    if (!selected) settingsForRef.current = null;
+  }, [selected]);
   const filteredEvents = events.filter((ev) =>
-    matchesQuery(eventSearch, ev.name, ev.slug, ev.pin_display, ev.date));
+    matchesQuery(eventSearch, ev.name, ev.slug, ev.date));
   const visibleMedia = media.filter((item) =>
     matchesQuery(mediaSearch, item.filename));
 
@@ -108,6 +149,8 @@ export default function AdminEvents({ demoMode = false }) {
     () => (selected && !demo
       ? selected.share_url || eventShareUrl(selected.slug) : ""),
     [selected, demo]);
+  // Direct guest page (preview button). Copy/QR/WhatsApp all use the
+  // pretty /e/<slug> share link so every route matches.
   const joinUrl = useMemo(() => {
     if (!selected) return "";
     if (selected.join_url && !demo) return selected.join_url;
@@ -115,6 +158,19 @@ export default function AdminEvents({ demoMode = false }) {
       typeof window !== "undefined" ? window.location.origin : "";
     return `${origin}/event?slug=${selected.slug}`;
   }, [selected, demo]);
+  const guestUrl = demo ? "" : shareUrl || joinUrl;
+
+  const selectEvent = (ev) => {
+    setSelectedId(ev.id);
+    setMediaSearch("");
+    // Mobile stacks create+list above the detail: bring the event
+    // the admin just tapped into view instead of leaving them at
+    // the list wondering if the tap worked.
+    if (typeof window !== "undefined" && window.innerWidth < 1280) {
+      setTimeout(() => detailRef.current?.scrollIntoView(
+        { behavior: "smooth", block: "start" }), 60);
+    }
+  };
 
   const load = async () => {
     setLoading(true);
@@ -155,20 +211,27 @@ export default function AdminEvents({ demoMode = false }) {
   }, [demoMode]);
 
   const loadMedia = async (eventId = selectedId) => {
-    if (!eventId) { setMedia([]); return; }
+    const gen = ++mediaGenRef.current;
+    if (!eventId) { setMedia([]); setMediaLoading(false); return; }
     if (demo) { setMedia(DEMO_ADMIN_MEDIA[eventId] || []); return; }
     setMediaLoading(true);
     try {
       const data = await listEventMedia(eventId);
+      if (gen !== mediaGenRef.current) return; // stale: another event won
       setMedia(data.media);
     } catch (err) {
-      setError(err.message);
+      if (gen === mediaGenRef.current) setError(err.message);
     } finally {
-      setMediaLoading(false);
+      if (gen === mediaGenRef.current) setMediaLoading(false);
     }
   };
 
-  useEffect(() => { loadMedia(selectedId); /* eslint-disable-next-line */ }, [selectedId, demo]);
+  useEffect(() => {
+    // Never show the previous event's photos under a new event.
+    setMedia([]);
+    loadMedia(selectedId);
+    /* eslint-disable-next-line */
+  }, [selectedId, demo]);
 
   // Poll while any photo is still processing / indexing.
   useEffect(() => {
@@ -195,11 +258,13 @@ export default function AdminEvents({ demoMode = false }) {
     });
   };
   const deleteMediaNow = async (item) => {
+    const eventId = selectedIdRef.current;
     setMediaBusyId(item.id); setError("");
     try {
       if (!demo) await deleteEventMedia(item.id);
-      setMedia((prev) => prev.filter((m) => m.id !== item.id));
-      setEvents((prev) => prev.map((ev) => ev.id === selectedId
+      if (selectedIdRef.current === eventId)
+        setMedia((prev) => prev.filter((m) => m.id !== item.id));
+      setEvents((prev) => prev.map((ev) => ev.id === eventId
         ? { ...ev, photo_count: Math.max(0, (ev.photo_count || 1) - 1) } : ev));
       setNote("Photo deleted.");
     } catch (err) { throw err; }
@@ -207,15 +272,17 @@ export default function AdminEvents({ demoMode = false }) {
   };
 
   const handleReindexMedia = async (item) => {
+    const eventId = selectedIdRef.current;
     setMediaBusyId(item.id); setError("");
     try {
       if (demo) {
         setMedia((prev) => prev.map((m) => m.id === item.id
           ? { ...m, index_status: "indexed", face_count: m.face_count || 2 } : m));
       } else {
-        const { media: updated } = await reindexEventMedia(selectedId, item.id);
+        const { media: updated } = await reindexEventMedia(eventId, item.id);
+        if (selectedIdRef.current !== eventId) return;
         if (updated) setMedia((prev) => prev.map((m) => (m.id === item.id ? updated : m)));
-        else await loadMedia(selectedId);
+        else await loadMedia(eventId);
       }
       setNote("Face indexing re-run for that photo.");
     } catch (err) { setError(err.message); }
@@ -279,72 +346,139 @@ export default function AdminEvents({ demoMode = false }) {
     }
   };
 
-  const handleFiles = async (files) => {
-    if (!selected || uploading || !files?.length) return;
-    const photosOnly = files.filter((f) =>
-      ["image/jpeg", "image/png"].includes(f.type)
-    );
-    if (photosOnly.length !== files.length) {
-      setError(
-        "Event photos must be JPEG or PNG (face matching cannot index other formats). Other files were skipped."
-      );
-      if (!photosOnly.length) return;
-    } else {
-      setError("");
-    }
-    setNote("");
+  const processUploadBatch = async ({ eventId, eventName, files }) => {
+    uploadingRef.current = true;
     setUploading(true);
-    setProgress({ done: 0, total: photosOnly.length, loadedBytes: 0, totalBytes: 1 });
+    setUploadEventId(eventId);
+    setUploadEventName(eventName);
+    cancelRef.current = { cancelled: false, xhrs: new Set() };
+    setProgress({ done: 0, total: files.length, loadedBytes: 0, totalBytes: 1 });
     try {
       if (demo) {
         // DEMO ONLY: simulate progress, no files leave the browser.
-        for (let i = 1; i <= photosOnly.length; i++) {
+        for (let i = 1; i <= files.length; i++) {
+          if (cancelRef.current.cancelled) break;
           await new Promise((r) => setTimeout(r, 160));
           setProgress({
-            done: i,
-            total: photosOnly.length,
-            loadedBytes: i,
-            totalBytes: photosOnly.length,
+            done: i, total: files.length,
+            loadedBytes: i, totalBytes: files.length,
           });
         }
-        setEvents((prev) =>
-          prev.map((ev) =>
-            ev.id === selected.id
-              ? { ...ev, photo_count: (ev.photo_count || 0) + photosOnly.length }
-              : ev
-          )
-        );
-        setMedia((prev) => [
-          ...photosOnly.map((f, i) => ({
-            id: `demo-upload-${Date.now()}-${i}`,
-            url: URL.createObjectURL(f),
-            full_url: "",
-            filename: f.name,
-            status: "ready",
-            index_status: "indexed",
-            face_count: 2,
-          })),
-          ...prev,
-        ]);
-        setNote(`Demo upload finished — ${photosOnly.length} photo(s) counted locally.`);
+        if (!cancelRef.current.cancelled) {
+          setEvents((prev) =>
+            prev.map((ev) =>
+              ev.id === eventId
+                ? { ...ev, photo_count: (ev.photo_count || 0) + files.length }
+                : ev
+            )
+          );
+          if (selectedIdRef.current === eventId) {
+            setMedia((prev) => [
+              ...files.map((f, i) => ({
+                id: `demo-upload-${Date.now()}-${i}`,
+                url: URL.createObjectURL(f),
+                full_url: "",
+                filename: f.name,
+                status: "ready",
+                index_status: "indexed",
+                face_count: 2,
+              })),
+              ...prev,
+            ]);
+          }
+          setNote(`Demo upload finished — ${files.length} photo(s) counted locally.`);
+        } else {
+          setNote("Demo upload cancelled.");
+        }
       } else {
-        const data = await uploadEventPhotosProgress(
-          selected.id,
-          photosOnly,
-          setProgress
-        );
-        if (data.errors.length) setError(data.errors.join(" "));
-        setNote(
-          `${data.uploaded} photo(s) uploaded. Watermarked previews and face indexing run in the background — guests can search in a few minutes.`
-        );
+        const data = await uploadEventPhotosProgress(eventId, files, setProgress, {
+          isCancelled: () => cancelRef.current.cancelled,
+          onXhr: (xhr) => cancelRef.current.xhrs.add(xhr),
+        });
+        if (data.errors.length) {
+          setError(data.errors.join(" "));
+          const failed = files.filter((f) =>
+            data.errors.some((e) => e.includes(f.name)));
+          setFailedUpload({ eventId, files: failed.length ? failed : files });
+        } else {
+          setFailedUpload(null);
+        }
+        setNote(data.cancelled
+          ? `Upload cancelled — ${data.uploaded} photo(s) already saved to ${eventName}.`
+          : `${data.uploaded} photo(s) uploaded to ${eventName}. Watermarked previews and face indexing run in the background — guests can search in a few minutes.`);
         await load();
-        await loadMedia(selected.id);
+        if (selectedIdRef.current === eventId) await loadMedia(eventId);
       }
     } catch (err) {
       setError(err.message);
+      setFailedUpload({ eventId, files });
     } finally {
+      uploadingRef.current = false;
       setUploading(false);
       setProgress(null);
+      setUploadEventId(null);
+      setUploadEventName("");
+      // Remount the dropzone so its selected-file tray clears
+      // instead of looking like the batch is still pending.
+      setDropzoneKey((k) => k + 1);
+      const next = queueRef.current.shift();
+      setQueuedCount(queueRef.current.reduce((n, b) => n + b.files.length, 0));
+      if (next) processUploadBatch(next);
+    }
+  };
+
+  const handleFiles = (files) => {
+    if (!selected || !files?.length) return;
+    const target = selected;
+    const heic = files.filter((f) =>
+      /\.(heic|heif)$/i.test(f.name) || /heic|heif/i.test(f.type));
+    let photosOnly = files.filter((f) =>
+      ["image/jpeg", "image/png"].includes(f.type)
+    );
+    // Duplicate check: same name+size twice in the batch, or a name
+    // already in this event, would double-index the same photo.
+    const seen = new Set();
+    const existingNames = new Set(media.map((m) => m.filename));
+    const duplicates = [];
+    photosOnly = photosOnly.filter((f) => {
+      const key = `${f.name}:${f.size}`;
+      if (seen.has(key) || existingNames.has(f.name)) {
+        duplicates.push(f.name);
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+    const skipped = [];
+    if (heic.length)
+      skipped.push(`${heic.length} HEIC/HEIF file(s) skipped — face matching needs JPEG/PNG. On iPhone: Settings → Camera → Formats → Most Compatible, or export as JPG.`);
+    const other = files.length - heic.length
+      - files.filter((f) => ["image/jpeg", "image/png"].includes(f.type)).length;
+    if (other > 0)
+      skipped.push(`${other} file(s) skipped — event photos must be JPEG or PNG.`);
+    if (duplicates.length)
+      skipped.push(`${duplicates.length} duplicate(s) skipped (${duplicates.slice(0, 3).join(", ")}${duplicates.length > 3 ? "…" : ""}).`);
+    if (skipped.length) setError(skipped.join(" "));
+    else setError("");
+    if (!photosOnly.length) return;
+    setNote("");
+    const batch = { eventId: target.id, eventName: target.name, files: photosOnly };
+    if (uploadingRef.current) {
+      // Queue, never silently lose a batch dropped mid-upload.
+      queueRef.current.push(batch);
+      setQueuedCount(queueRef.current.reduce((n, b) => n + b.files.length, 0));
+      setNote(`Queued ${photosOnly.length} photo(s) for ${target.name} — they upload automatically when the current upload finishes.`);
+      return;
+    }
+    processUploadBatch(batch);
+  };
+
+  const cancelUpload = () => {
+    cancelRef.current.cancelled = true;
+    cancelRef.current.xhrs.forEach((xhr) => { try { xhr.abort(); } catch {} });
+    if (queueRef.current.length) {
+      queueRef.current = [];
+      setQueuedCount(0);
     }
   };
 
@@ -376,6 +510,30 @@ export default function AdminEvents({ demoMode = false }) {
     }
   };
 
+  // One saver for rename / retention / search cap / cover / online /
+  // date / PIN: demo edits local state, real edits PATCH and swap in
+  // the server's event (never another event's row).
+  const saveSettings = async (fields, noteText, demoPatch) => {
+    if (!selected) return false;
+    const eventId = selected.id;
+    setError("");
+    try {
+      if (demo) {
+        setEvents((prev) => prev.map((ev) =>
+          ev.id === eventId ? { ...ev, ...demoPatch } : ev));
+      } else {
+        const { event } = await updateEvent(eventId, fields);
+        setEvents((prev) => prev.map((ev) =>
+          ev.id === eventId ? event : ev));
+      }
+      if (noteText) setNote(noteText);
+      return true;
+    } catch (err) {
+      setError(err.message);
+      return false;
+    }
+  };
+
   const handlePinToggle = async (enable) => {
     if (!selected || pinSaving) return;
     if (enable && !/^\d{4}$/.test(newPin)) {
@@ -383,53 +541,44 @@ export default function AdminEvents({ demoMode = false }) {
       return;
     }
     setPinSaving(true);
-    setError("");
-    try {
-      if (demo) {
-        setEvents((prev) =>
-          prev.map((ev) =>
-            ev.id === selected.id ? { ...ev, pin_required: enable, pin_display: enable ? newPin : null } : ev
-          )
-        );
-      } else {
-        const { event } = await updateEvent(
-          selected.id,
-          enable ? { pin_enabled: true, pin: newPin } : { pin_enabled: false }
-        );
-        setEvents((prev) =>
-          prev.map((ev) => (ev.id === selected.id ? event : ev))
-        );
-      }
-      setNewPin("");
-      setNote(enable ? "Event PIN set — guests will need it to search." : "Event PIN removed — QR-only guest access.");
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setPinSaving(false);
-    }
+    const ok = await saveSettings(
+      enable ? { pin_enabled: true, pin: newPin } : { pin_enabled: false },
+      enable
+        ? (selected.pin_required
+            ? "Event PIN changed — guests need the new PIN from now."
+            : "Event PIN set — guests will need it to search.")
+        : "Event PIN removed — QR-only guest access.",
+      { pin_required: enable, pin_display: enable ? newPin : null });
+    if (ok) setNewPin("");
+    setPinSaving(false);
   };
 
-  const handleDateChange = async (value) => {
+  const confirmRemovePin = () => {
+    setConfirmDialog({
+      title: "Remove the event PIN?",
+      body: "Anyone with the QR/link will be able to search with a selfie. You can turn a PIN back on any time.",
+      confirmLabel: "Remove PIN",
+      onConfirm: async () => {
+        setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
+        await handlePinToggle(false);
+        setConfirmDialog(null);
+      },
+    });
+  };
+
+  const handleDateSave = async () => {
     if (!selected || dateSaving) return;
     setDateSaving(true);
-    setError("");
-    try {
-      if (demo) {
-        setEvents((prev) => prev.map((ev) =>
-          ev.id === selected.id ? { ...ev, date: value || null } : ev));
-      } else {
-        const { event } = await updateEvent(selected.id, { event_date: value });
-        setEvents((prev) => prev.map((ev) =>
-          ev.id === selected.id ? event : ev));
-      }
-      setNote(value ? "Event date updated." : "Event date cleared.");
-    } catch (err) { setError(err.message); }
-    finally { setDateSaving(false); }
+    await saveSettings(
+      { event_date: dateDraft },
+      dateDraft ? "Event date updated." : "Event date cleared.",
+      { date: dateDraft || null });
+    setDateSaving(false);
   };
 
   const copyJoinLink = async () => {
     try {
-      await navigator.clipboard.writeText(shareUrl || joinUrl);
+      await navigator.clipboard.writeText(guestUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -439,15 +588,63 @@ export default function AdminEvents({ demoMode = false }) {
 
   const downloadQrPng = () => {
     const a = document.createElement("a");
-    a.href = qrPngDataUrl(joinUrl, 1024);
+    a.href = qrPngDataUrl(guestUrl, 1024);
     a.download = `${selected.slug}-qr.png`;
     document.body.appendChild(a);
     a.click();
     a.remove();
   };
 
+  // Branded printable standee (PNG): logo, event name, pretty-link
+  // QR and PIN — ready to print for the venue table.
+  const downloadStandee = async () => {
+    const W = 1080, H = 1440;
+    const canvas = document.createElement("canvas");
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#FAF7F2"; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "#521324"; ctx.lineWidth = 6;
+    ctx.strokeRect(36, 36, W - 72, H - 72);
+    ctx.fillStyle = "#171214"; ctx.textAlign = "center";
+    const loadImg = (src) => new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+    const logo = await loadImg("/dknott-logo-round.svg");
+    if (logo) ctx.drawImage(logo, W / 2 - 70, 80, 140, 140);
+    ctx.font = "600 34px Georgia, serif";
+    ctx.fillText("Dknott Events", W / 2, 280);
+    ctx.font = "64px Georgia, serif";
+    ctx.fillText("Scan here, get", W / 2, 380);
+    ctx.fillStyle = "#521324";
+    ctx.fillText("your photos", W / 2, 460);
+    ctx.fillStyle = "#171214";
+    const qr = await loadImg(qrPngDataUrl(guestUrl, 1024));
+    if (qr) ctx.drawImage(qr, W / 2 - 260, 520, 520, 520);
+    ctx.font = "44px Georgia, serif";
+    const name = selected.name.length > 34
+      ? `${selected.name.slice(0, 33)}…` : selected.name;
+    ctx.fillText(name, W / 2, 1130);
+    ctx.font = "30px sans-serif"; ctx.fillStyle = "#6F6A64";
+    ctx.fillText("One selfie finds only the photos you are in.", W / 2, 1190);
+    if (selected.pin_required && selected.pin_display) {
+      ctx.font = "bold 40px sans-serif"; ctx.fillStyle = "#521324";
+      ctx.fillText(`Event PIN: ${selected.pin_display}`, W / 2, 1270);
+    }
+    ctx.font = "26px sans-serif"; ctx.fillStyle = "#6F6A64";
+    ctx.fillText("by Dknott Photography", W / 2, 1350);
+    const a = document.createElement("a");
+    a.href = canvas.toDataURL("image/png");
+    a.download = `${selected.slug}-standee.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
   const downloadQrSvg = () => {
-    const blob = new Blob([qrSvg(joinUrl)], { type: "image/svg+xml" });
+    const blob = new Blob([qrSvg(guestUrl)], { type: "image/svg+xml" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -635,7 +832,7 @@ export default function AdminEvents({ demoMode = false }) {
 
           <p className="eyebrow eyebrow-grey mt-8">Your events</p>
           <SearchBar className="mt-3" id="event-search" value={eventSearch}
-            onChange={setEventSearch} placeholder="Search name, link or PIN…"
+            onChange={setEventSearch} placeholder="Search name or link…"
             resultCount={filteredEvents.length} totalCount={events.length} />
           <div className="mt-3 space-y-1">
             {loading && <p className="text-sm text-warmgrey">Loading events…</p>}
@@ -654,7 +851,7 @@ export default function AdminEvents({ demoMode = false }) {
               <button
                 key={ev.id}
                 type="button"
-                onClick={() => { setSelectedId(ev.id); setMediaSearch(""); }}
+                onClick={() => selectEvent(ev)}
                 className="flex min-h-[52px] w-full items-center gap-3 rounded-[14px] px-3.5 py-2.5 text-left text-sm transition"
                 style={{
                   borderLeft: `3px solid ${ev.id === selectedId ? "#521324" : "transparent"}`,
@@ -685,7 +882,8 @@ export default function AdminEvents({ demoMode = false }) {
                   </span>
                   <span className="block text-xs text-warmgrey">
                     {ev.photo_count ?? 0} photos
-                    {ev.pin_required ? ` · PIN ${ev.pin_display || "••••"}` : ""}
+                    {ev.pin_required ? " · PIN on" : ""}
+                    {ev.is_online === false ? " · Offline" : ""}
                     {ev.date ? ` · ${formatDate(ev.date)}` : ""}
                   </span>
                 </span>
@@ -695,7 +893,7 @@ export default function AdminEvents({ demoMode = false }) {
         </div>
 
         {/* ------- right: selected event ------- */}
-        <div className="min-w-0">
+        <div className="min-w-0 scroll-mt-24" ref={detailRef}>
           {!selected && !loading && (
             <div className="card p-8 text-center">
               <p className="text-sm text-warmgrey">
@@ -716,7 +914,11 @@ export default function AdminEvents({ demoMode = false }) {
                     <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-warmgrey">
                       {selected.pin_required ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-sage px-2.5 py-0.5 text-xs font-semibold text-[#1E6B45]">
-                          <IconLock size={11} /> PIN {selected.pin_display || "••••"}
+                          <IconLock size={11} /> PIN {pinReveal ? (selected.pin_display || "••••") : "••••"}
+                          <button type="button" onClick={() => setPinReveal((v) => !v)}
+                            className="ml-1 font-bold underline underline-offset-2">
+                            {pinReveal ? "Hide" : "Show"}
+                          </button>
                         </span>
                       ) : (
                         <span className="rounded-full bg-peach px-2.5 py-0.5 text-xs font-semibold text-[#8A5A12]">
@@ -735,11 +937,16 @@ export default function AdminEvents({ demoMode = false }) {
                       )}
                       {selected.date && <span>{formatDate(selected.date)}</span>}
                       <span>
-                        Kept {selected.retention_days} days
+                        Kept {selected.retention_days} days from creation
                         {selected.expires_at
                           ? ` · deletes ${formatDate(selected.expires_at)}`
                           : ""}
                       </span>
+                      {selected.is_online === false && (
+                        <span className="rounded-full bg-[#FDF1F1] px-2.5 py-0.5 text-xs font-semibold text-[#B32626]">
+                          Offline for guests
+                        </span>
+                      )}
                     </div>
 
                     <p className="mt-6 text-[13px] font-medium text-warmgrey">
@@ -747,95 +954,263 @@ export default function AdminEvents({ demoMode = false }) {
                     </p>
                     <div className="mt-1.5 flex gap-2">
                       <p className="min-w-0 flex-1 truncate rounded-[14px] border border-hairline bg-ivory px-3.5 py-3 text-sm text-ink">
-                        {joinUrl}
+                        {demo ? "Demo preview — no real guest link" : guestUrl}
                       </p>
-                      <button type="button" onClick={copyJoinLink} className={`${btnOutlineCls} shrink-0`}>
+                      <button type="button" onClick={copyJoinLink} disabled={demo}
+                        className={`${btnOutlineCls} shrink-0 disabled:opacity-50`}>
                         <IconCopy size={15} /> {copied ? "Copied" : "Copy"}
                       </button>
                     </div>
                     <div className="mt-3 flex flex-wrap gap-2.5">
-                      <a
-                        href={`https://wa.me/?text=${encodeURIComponent(
-                          `Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${shareUrl || joinUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`
-                        )}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className={btnOutlineCls}
-                      >
-                        Share on WhatsApp
-                      </a>
-                      <a
-                        href={joinUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className={btnOutlineCls}
-                      >
-                        Preview guest page
-                      </a>
-                      <button type="button" onClick={() => setShareOpen(true)}
-                        className={btnOutlineCls}><span className="inline-flex items-center gap-2"><IconShare size={16} /> Share…</span></button>
-                      <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
-                        title={selected.name} url={shareUrl || joinUrl}
-                        text={`Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${shareUrl || joinUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`}
-                        qrUrl={qrPngDataUrl(joinUrl, 1024)} />
+                      {demo ? (
+                        <span className="text-[13px] text-warmgrey">
+                          WhatsApp / QR sharing is disabled in demo preview
+                          so a sample link is never printed by mistake.
+                        </span>
+                      ) : (
+                        <>
+                          <a
+                            href={`https://wa.me/?text=${encodeURIComponent(
+                              `Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${guestUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={btnOutlineCls}
+                          >
+                            Share on WhatsApp
+                          </a>
+                          <a
+                            href={joinUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={btnOutlineCls}
+                          >
+                            Preview guest page
+                          </a>
+                          <button type="button" onClick={() => setShareOpen(true)}
+                            className={btnOutlineCls}><span className="inline-flex items-center gap-2"><IconShare size={16} /> Share…</span></button>
+                          <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
+                            title={selected.name} url={guestUrl}
+                            text={`Your event photos are ready. Open this link, take one selfie, and get only the photos you are in: ${guestUrl}${selected.pin_required && selected.pin_display ? `\nEvent PIN: ${selected.pin_display}` : ""}`}
+                            qrUrl={qrPngDataUrl(guestUrl, 1024)} />
+                        </>
+                      )}
                     </div>
 
-                    {/* Event date — auto-filled on creation, editable */}
+                    {/* Event settings: rename / date / retention /
+                        search cap / online (backend existed, UI did not) */}
                     <div className="mt-7 border-t border-hairline pt-5">
-                      <label className="block text-[13px] font-semibold text-ink" htmlFor="selected-event-date">
-                        Event date
-                      </label>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                        <input id="selected-event-date" type="date"
-                          value={selected.date || ""} disabled={dateSaving}
-                          onChange={(e) => handleDateChange(e.target.value)}
-                          className={`${fieldCls} w-[190px]`} />
-                        {selected.date !== todayIST() && (
-                          <button type="button" disabled={dateSaving}
-                            className={btnOutlineCls}
-                            onClick={() => handleDateChange(todayIST())}>
-                            Use today</button>)}
-                        {selected.date && (
-                          <button type="button" disabled={dateSaving}
-                            className={btnOutlineCls}
-                            onClick={() => handleDateChange("")}>
-                            Clear date</button>)}
+                      <p className="text-[13px] font-semibold text-ink">Event settings</p>
+                      <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                        <div className="min-w-0">
+                          <label className="block text-[13px] font-semibold text-ink" htmlFor="selected-event-name">
+                            Event name
+                          </label>
+                          <div className="mt-1.5 flex gap-2">
+                            <input id="selected-event-name" value={nameDraft}
+                              onChange={(e) => setNameDraft(e.target.value)}
+                              maxLength={120} className={`${fieldCls} min-w-0 flex-1`} />
+                            <button type="button"
+                              disabled={settingsSaving === "name" || !nameDraft.trim() || nameDraft.trim() === selected.name}
+                              onClick={async () => {
+                                setSettingsSaving("name");
+                                await saveSettings({ name: nameDraft.trim() },
+                                  "Event renamed. The guest link stays the same.",
+                                  { name: nameDraft.trim() });
+                                setSettingsSaving("");
+                              }}
+                              className={`${btnOutlineCls} shrink-0`}>
+                              {settingsSaving === "name" ? "Saving…" : "Rename"}
+                            </button>
+                          </div>
+                          <p className="mt-1.5 text-[12.5px] text-warmgrey">
+                            Renaming does not change the QR/link.
+                          </p>
+                        </div>
+                        <div className="min-w-0">
+                          <label className="block text-[13px] font-semibold text-ink" htmlFor="selected-event-date">
+                            Event date
+                          </label>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                            <input id="selected-event-date" type="date"
+                              value={dateDraft} disabled={dateSaving}
+                              onChange={(e) => setDateDraft(e.target.value)}
+                              className={`${fieldCls} w-[170px]`} />
+                            <button type="button" disabled={dateSaving || dateDraft === (selected.date || "")}
+                              onClick={handleDateSave} className={btnOutlineCls}>
+                              {dateSaving ? "Saving…" : "Save date"}
+                            </button>
+                            {dateDraft !== todayIST() && (
+                              <button type="button" className="text-[13px] font-bold text-wine underline underline-offset-2"
+                                onClick={() => setDateDraft(todayIST())}>Use today</button>)}
+                            {dateDraft && (
+                              <button type="button" className="text-[13px] font-bold text-wine underline underline-offset-2"
+                                onClick={() => setDateDraft("")}>Clear</button>)}
+                          </div>
+                          <p className="mt-1.5 text-[12.5px] text-warmgrey">
+                            Guests see this date. Nothing saves until you tap Save date.
+                          </p>
+                        </div>
+                        <div className="min-w-0">
+                          <label className="block text-[13px] font-semibold text-ink" htmlFor="selected-event-retention">
+                            Keep photos for
+                          </label>
+                          <div className="mt-1.5 flex gap-2">
+                            <Dropdown id="selected-event-retention" className="min-w-0 flex-1"
+                              ariaLabel="Keep photos for"
+                              value={String(retentionDraft)}
+                              options={[...new Set([30, 60, 90, 180, 365, retentionDraft])]
+                                .sort((a, b) => a - b)
+                                .map((d) => ({ value: String(d), label: `${d} days` }))}
+                              onChange={(v) => setRetentionDraft(Number(v))} />
+                            <button type="button"
+                              disabled={settingsSaving === "retention" || retentionDraft === selected.retention_days}
+                              onClick={async () => {
+                                setSettingsSaving("retention");
+                                await saveSettings({ retention_days: retentionDraft },
+                                  `Retention set to ${retentionDraft} days from creation.`,
+                                  { retention_days: retentionDraft });
+                                setSettingsSaving("");
+                              }}
+                              className={`${btnOutlineCls} shrink-0`}>
+                              {settingsSaving === "retention" ? "Saving…" : "Save"}
+                            </button>
+                          </div>
+                          <p className="mt-1.5 text-[12.5px] leading-relaxed text-warmgrey">
+                            Counted from the day the event was created
+                            {selected.expires_at ? ` — deletes ${formatDate(selected.expires_at)}` : ""}.
+                            Shortening it can delete photos sooner.
+                          </p>
+                        </div>
+                        <div className="min-w-0">
+                          <label className="block text-[13px] font-semibold text-ink" htmlFor="selected-event-search-cap">
+                            Guest search limit
+                          </label>
+                          <div className="mt-1.5 flex gap-2">
+                            <input id="selected-event-search-cap" type="number"
+                              min={1} max={20000} value={searchCapDraft}
+                              onChange={(e) => setSearchCapDraft(e.target.value)}
+                              className={`${fieldCls} min-w-0 flex-1`} />
+                            <button type="button"
+                              disabled={settingsSaving === "cap" || Number(searchCapDraft) === selected.search_cap
+                                || !(Number(searchCapDraft) >= 1 && Number(searchCapDraft) <= 20000)}
+                              onClick={async () => {
+                                setSettingsSaving("cap");
+                                await saveSettings({ search_cap: Number(searchCapDraft) },
+                                  `Search limit set to ${Number(searchCapDraft)}.`,
+                                  { search_cap: Number(searchCapDraft) });
+                                setSettingsSaving("");
+                              }}
+                              className={`${btnOutlineCls} shrink-0`}>
+                              {settingsSaving === "cap" ? "Saving…" : "Save"}
+                            </button>
+                          </div>
+                          <p className="mt-1.5 text-[12.5px] text-warmgrey">
+                            {selected.searches ?? 0} searches used
+                            {selected.search_cap ? ` of ${selected.search_cap}` : ""}.
+                          </p>
+                        </div>
                       </div>
-                      <p className="mt-1.5 text-[12.5px] leading-relaxed text-warmgrey">
-                        Set automatically to the day the event was created.
-                        Guests see this date on the event page.
-                      </p>
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-ivory px-4 py-3">
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-semibold text-ink" id="event-online-label">
+                            Event online for guests
+                          </p>
+                          <p className="text-[12.5px] text-warmgrey">
+                            Off pauses guest access without deleting anything.
+                          </p>
+                        </div>
+                        <button
+                          type="button" role="switch"
+                          aria-checked={selected.is_online !== false}
+                          aria-labelledby="event-online-label"
+                          disabled={settingsSaving === "online"}
+                          onClick={async () => {
+                            const next = selected.is_online === false;
+                            setSettingsSaving("online");
+                            await saveSettings({ is_online: next },
+                              next ? "Event is online for guests." : "Event is offline — guests cannot open it.",
+                              { is_online: next });
+                            setSettingsSaving("");
+                          }}
+                          className={`relative h-8 w-14 shrink-0 rounded-full transition disabled:opacity-50 ${selected.is_online !== false ? "bg-wine" : "bg-[#D8CEC0]"}`}
+                        >
+                          <span aria-hidden="true"
+                            className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${selected.is_online !== false ? "left-7" : "left-1"}`} />
+                        </button>
+                      </div>
+                      {selected.cover_media_id && (
+                        <button type="button"
+                          disabled={settingsSaving === "cover"}
+                          onClick={async () => {
+                            setSettingsSaving("cover");
+                            await saveSettings({ cover_media_id: null },
+                              "Cover cleared — the oldest photo is used again.",
+                              { cover_media_id: null });
+                            setSettingsSaving("");
+                          }}
+                          className="mt-3 text-[13px] font-bold text-wine underline underline-offset-2">
+                          Clear chosen cover photo
+                        </button>
+                      )}
                     </div>
 
                     {/* PIN management */}
                     <div className="mt-7 border-t border-hairline pt-5">
                       <p className="text-[13px] font-semibold text-ink">Guest PIN</p>
                       {selected.pin_required ? (
-                        <div className="mt-2 flex flex-wrap items-center gap-3">
-                          <p className="text-sm text-warmgrey">
-                            Guests must enter PIN {selected.pin_display || "(set once to display)"} before searching.
+                        <>
+                          <p className="mt-2 text-sm text-warmgrey">
+                            Guests must enter PIN {pinReveal ? (selected.pin_display || "(set once to display)") : "••••"} before searching.
                           </p>
-                          <button
-                            type="button"
-                            onClick={() => handlePinToggle(false)}
-                            disabled={pinSaving}
-                            className={btnOutlineCls}
-                          >
-                            {pinSaving ? "Saving…" : "Remove PIN"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                if (!demo) await resetEventLockout(selected.id);
-                                setNote("PIN lockout cleared — guests can try again.");
-                              } catch (err) { setError(err.message); }
-                            }}
-                            className={btnOutlineCls}
-                          >
-                            Clear PIN lockout
-                          </button>
-                        </div>
+                          <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                            <input
+                              value={newPin}
+                              onChange={(e) =>
+                                setNewPin(e.target.value.replace(/\D/g, "").slice(0, 4))
+                              }
+                              type="password"
+                              inputMode="numeric"
+                              autoComplete="off"
+                              placeholder="New 4-digit PIN"
+                              aria-label="New event PIN"
+                              maxLength={4}
+                              className={`${fieldCls} w-40 text-center font-semibold tracking-[0.3em]`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handlePinToggle(true)}
+                              disabled={pinSaving || newPin.length !== 4}
+                              className={btnOutlineCls}
+                            >
+                              {pinSaving ? "Saving…" : "Change PIN"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={confirmRemovePin}
+                              disabled={pinSaving}
+                              className={btnOutlineCls}
+                            >
+                              Remove PIN
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  if (!demo) await resetEventLockout(selected.id);
+                                  setNote("PIN lockout cleared — guests can try again.");
+                                } catch (err) { setError(err.message); }
+                              }}
+                              className={btnOutlineCls}
+                            >
+                              Clear PIN lockout
+                            </button>
+                          </div>
+                          <p className="mt-1.5 text-[12.5px] text-warmgrey">
+                            Changing the PIN keeps protection on the whole
+                            time — no QR-only window.
+                          </p>
+                        </>
                       ) : (
                         <div className="mt-2 flex flex-wrap items-center gap-2.5">
                           <input
@@ -881,19 +1256,30 @@ export default function AdminEvents({ demoMode = false }) {
                       className="mx-auto mt-4 w-40 overflow-hidden rounded-[14px] ring-1 ring-hairline [&>svg]:block [&>svg]:h-auto [&>svg]:w-full"
                       role="img"
                       aria-label={`QR code for ${selected.name}`}
-                      dangerouslySetInnerHTML={{ __html: qrSvg(joinUrl) }}
+                      dangerouslySetInnerHTML={{ __html: qrSvg(demo ? joinUrl : guestUrl) }}
                     />
                     <p className="mt-3 truncate font-serif text-[17px]">{selected.name}</p>
                     <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-warmgrey">
                       Dknott Events
                     </p>
                     <div className="mt-4 flex flex-col gap-2">
-                      <button type="button" onClick={downloadQrPng} className={`${btnPrimaryCls} whitespace-nowrap px-4 text-[13px]`}>
+                      <button type="button" onClick={downloadStandee} disabled={demo}
+                        className={`${btnPrimaryCls} whitespace-nowrap px-4 text-[13px] disabled:opacity-50`}>
+                        <IconDownload size={15} /> Print standee (PNG)
+                      </button>
+                      <button type="button" onClick={downloadQrPng} disabled={demo}
+                        className={`${btnOutlineCls} whitespace-nowrap px-4 text-[13px] disabled:opacity-50`}>
                         <IconDownload size={15} /> Download QR (PNG)
                       </button>
-                      <button type="button" onClick={downloadQrSvg} className={`${btnOutlineCls} whitespace-nowrap px-4 text-[13px]`}>
+                      <button type="button" onClick={downloadQrSvg} disabled={demo}
+                        className={`${btnOutlineCls} whitespace-nowrap px-4 text-[13px] disabled:opacity-50`}>
                         <IconDownload size={15} /> Download QR (SVG)
                       </button>
+                      {demo && (
+                        <p className="text-[12px] text-warmgrey">
+                          Downloads disabled in demo preview.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -911,17 +1297,43 @@ export default function AdminEvents({ demoMode = false }) {
                 </p>
                 <div className="mt-4">
                   <UploadDropzone
+                    key={dropzoneKey}
                     onFiles={handleFiles}
-                    accept="image/jpeg,image/png"
-                    label="Drop event photos here or click to browse"
-                    hint="JPG or PNG · uploads 10 at a time"
+                    uploading={uploading}
+                    accept="image/jpeg,image/png,.heic,.heif"
+                    label={uploading
+                      ? `Uploading to ${uploadEventName} — drop more to queue`
+                      : "Drop event photos here or click to browse"}
+                    hint="JPG or PNG · uploads 10 at a time · extra batches queue automatically"
                   />
                 </div>
-                {uploading && progress && (
+                {queuedCount > 0 && (
+                  <p role="status" className="mt-3 rounded-[14px] bg-peach px-4 py-3 text-sm font-medium text-wine">
+                    {queuedCount} photo(s) queued — they upload automatically
+                    when the current upload finishes.
+                  </p>
+                )}
+                {failedUpload && failedUpload.eventId === selected.id && !uploading && (
+                  <div className="mt-3 flex flex-wrap items-center gap-3 rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3">
+                    <p className="text-sm font-medium text-[#B32626]">
+                      {failedUpload.files.length} photo(s) did not upload.
+                    </p>
+                    <button type="button"
+                      onClick={() => {
+                        const retry = { eventId: selected.id, eventName: selected.name, files: failedUpload.files };
+                        setFailedUpload(null);
+                        processUploadBatch(retry);
+                      }}
+                      className={btnOutlineCls}>
+                      Retry failed photos
+                    </button>
+                  </div>
+                )}
+                {uploading && progress && uploadEventId === selected.id && (
                   <div className="mt-4" aria-live="polite">
                     <div className="flex justify-between text-[13px] text-warmgrey">
                       <span>
-                        Uploading {progress.done} of {progress.total}…
+                        Uploading to {uploadEventName}: {progress.done} of {progress.total}…
                       </span>
                       <span className="font-semibold text-wine">
                         {progress.totalBytes > 0
@@ -945,7 +1357,22 @@ export default function AdminEvents({ demoMode = false }) {
                         }}
                       />
                     </div>
+                    <button type="button" onClick={cancelUpload}
+                      className={`${btnOutlineCls} mt-3`}>
+                      Cancel upload{queuedCount > 0 ? " and clear queue" : ""}
+                    </button>
                   </div>
+                )}
+                {uploading && uploadEventId && uploadEventId !== selected.id && (
+                  <p role="status" className="mt-4 rounded-[14px] bg-peach px-4 py-3 text-sm font-medium text-wine">
+                    Uploading to {uploadEventName} in the background
+                    {progress ? ` (${progress.done}/${progress.total})` : ""}.
+                    Photos dropped here queue for {selected.name}.
+                    <button type="button" onClick={cancelUpload}
+                      className="ml-2 font-bold underline underline-offset-2">
+                      Cancel
+                    </button>
+                  </p>
                 )}
               </div>
 
@@ -996,6 +1423,11 @@ export default function AdminEvents({ demoMode = false }) {
                           <span className="absolute left-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[11px] font-semibold text-white">
                             {item.status}
                           </span>
+                          {selected.cover_media_id === item.id && (
+                            <span className="absolute bottom-2 left-2 rounded-full bg-wine px-2 py-0.5 text-[11px] font-bold text-ivory">
+                              Cover
+                            </span>
+                          )}
                           {item.has_logo && (
                             <span className="absolute bottom-2 right-2 rounded-full bg-[rgba(31,157,99,0.9)] px-2 py-0.5 text-[11px] font-bold text-white"
                               title="DKNOTT logo already present — not printed again">Logo ✓</span>
@@ -1008,7 +1440,20 @@ export default function AdminEvents({ demoMode = false }) {
                         </div>
                         <figcaption className="p-2.5">
                           <p className="truncate text-xs font-medium text-ink" title={item.filename}>{item.filename}</p>
-                          <div className="mt-2 flex gap-2">
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {selected.cover_media_id !== item.id && item.status === "ready" && (
+                              <button type="button" disabled={settingsSaving === "cover"}
+                                onClick={async () => {
+                                  setSettingsSaving("cover");
+                                  await saveSettings({ cover_media_id: item.id },
+                                    "Cover photo set.",
+                                    { cover_media_id: item.id, cover_url: item.url });
+                                  setSettingsSaving("");
+                                }}
+                                className="min-h-[36px] flex-1 rounded-full border border-hairline bg-white px-2 text-xs font-semibold text-wine disabled:opacity-50">
+                                Set cover
+                              </button>
+                            )}
                             {item.index_status === "failed" && (
                               <button type="button" disabled={mediaBusyId === item.id}
                                 onClick={() => handleReindexMedia(item)}
@@ -1050,6 +1495,264 @@ export default function AdminEvents({ demoMode = false }) {
           )}
         </div>
       </div>
+
+      <EventUsers demo={demo} setConfirmDialog={setConfirmDialog} />
     </div>
+  );
+}
+
+// Events studio accounts (H9: backend existed, no UI). Owner-only;
+// a non-owner admin sees why the list is empty instead of a dead end.
+const DEMO_EVENT_USERS = [
+  { id: "demo-owner", name: "Dknott", email: "owner@example.com", phone: "", role: "admin", is_active: true, is_owner: true },
+  { id: "demo-helper", name: "Studio Helper", email: "helper@example.com", phone: "", role: "guest", is_active: true, is_owner: false },
+];
+
+function EventUsers({ demo, setConfirmDialog }) {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [busyId, setBusyId] = useState(null);
+  const [form, setForm] = useState({ name: "", email: "", phone: "", password: "", role: "guest" });
+  const [creating, setCreating] = useState(false);
+  const [resetFor, setResetFor] = useState(null);
+  const [resetPassword, setResetPassword] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    if (demo) { setUsers(DEMO_EVENT_USERS); setLoading(false); return; }
+    try {
+      const data = await listEventUsers();
+      setUsers(data.users || []);
+      setError("");
+    } catch (err) {
+      setUsers([]);
+      setError(err.status === 403
+        ? "Only the main admin can see and manage Events accounts."
+        : err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [demo]);
+
+  const patchUser = async (user, fields, noteText) => {
+    setBusyId(user.id);
+    setError("");
+    try {
+      if (demo) {
+        setUsers((prev) => prev.map((u) => u.id === user.id
+          ? { ...u, ...(fields.role ? { role: fields.role } : {}),
+              ...(fields.is_active !== undefined ? { is_active: fields.is_active } : {}) }
+          : u));
+      } else {
+        const { user: updated } = await updateEventUser(user.id, fields);
+        setUsers((prev) => prev.map((u) => u.id === user.id ? updated : u));
+      }
+      setNote(noteText);
+      return true;
+    } catch (err) {
+      setError(err.message);
+      return false;
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const confirmPatch = (user, fields, title, body, noteText) => {
+    setConfirmDialog({
+      title, body,
+      confirmLabel: title.replace(/\?$/, ""),
+      onConfirm: async () => {
+        setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
+        const ok = await patchUser(user, fields, noteText);
+        if (ok) setConfirmDialog(null);
+        else setConfirmDialog((d) => d && { ...d, busy: false });
+      },
+    });
+  };
+
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    if (creating) return;
+    if (!form.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+      setError("Enter a name and a valid email for the new account.");
+      return;
+    }
+    if (form.password.length < 12) {
+      setError("Password must be at least 12 characters.");
+      return;
+    }
+    setCreating(true);
+    setError("");
+    try {
+      if (demo) {
+        setUsers((prev) => [...prev, {
+          id: `demo-user-${Date.now()}`, name: form.name.trim(),
+          email: form.email.trim().toLowerCase(), phone: form.phone,
+          role: form.role, is_active: true, is_owner: false,
+        }]);
+      } else {
+        const { user } = await createEventUser({
+          name: form.name.trim(), email: form.email.trim().toLowerCase(),
+          phone: form.phone.trim(), password: form.password, role: form.role,
+        });
+        setUsers((prev) => [...prev, user]);
+      }
+      setForm({ name: "", email: "", phone: "", password: "", role: "guest" });
+      setNote("Account created. Share the password with them securely — it is not shown again.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <section className="card mt-10 p-6 sm:p-7" aria-label="Events studio accounts">
+      <h3 style={serif} className="text-[26px] font-normal">
+        Studio <em className="text-wine">accounts</em>
+      </h3>
+      <p className="mt-1.5 max-w-[640px] text-sm leading-relaxed text-warmgrey">
+        People who can sign in to Dknott Events. Admins manage events;
+        guests cannot open the studio. These accounts are separate from
+        Moments gallery accounts.
+      </p>
+      {error && (
+        <p role="alert" className="mt-4 rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-sm font-medium text-[#B32626]">
+          {error}
+        </p>
+      )}
+      {note && (
+        <p role="status" className="mt-4 rounded-[14px] bg-sage px-4 py-3 text-sm font-medium text-ink">
+          {note}
+        </p>
+      )}
+      {loading ? (
+        <p className="mt-4 text-sm text-warmgrey">Loading accounts…</p>
+      ) : users.length > 0 && (
+        <div className="mt-5 overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead>
+              <tr className="border-b border-hairline text-[12px] uppercase tracking-[0.12em] text-warmgrey">
+                <th className="py-2 pr-3 font-semibold">Name</th>
+                <th className="py-2 pr-3 font-semibold">Email</th>
+                <th className="py-2 pr-3 font-semibold">Role</th>
+                <th className="py-2 pr-3 font-semibold">Status</th>
+                <th className="py-2 font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => (
+                <tr key={u.id} className="border-b border-hairline align-top">
+                  <td className="py-3 pr-3 font-medium text-ink">
+                    {u.name}{u.is_owner ? " (main admin)" : ""}
+                  </td>
+                  <td className="py-3 pr-3 text-warmgrey">{u.email}</td>
+                  <td className="py-3 pr-3">
+                    <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${u.role === "admin" ? "bg-sage text-[#1E6B45]" : "bg-peach text-[#8A5A12]"}`}>
+                      {u.role === "admin" ? "Admin" : "Guest"}
+                    </span>
+                  </td>
+                  <td className="py-3 pr-3 text-warmgrey">
+                    {u.is_active === false ? "Deactivated" : "Active"}
+                  </td>
+                  <td className="py-3">
+                    {u.is_owner ? (
+                      <span className="text-[13px] text-warmgrey">—</span>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {u.role === "admin" ? (
+                          <button type="button" disabled={busyId === u.id}
+                            onClick={() => confirmPatch(u, { role: "guest" },
+                              `Remove admin from ${u.name}?`,
+                              "They keep their account but can no longer open the Events studio.",
+                              `${u.name} is no longer an admin.`)}
+                            className="min-h-[40px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold text-ink disabled:opacity-50">
+                            Remove admin
+                          </button>
+                        ) : (
+                          <button type="button" disabled={busyId === u.id}
+                            onClick={() => confirmPatch(u, { role: "admin" },
+                              `Make ${u.name} an admin?`,
+                              "Admins can create, edit and delete every event in this studio.",
+                              `${u.name} is now an admin.`)}
+                            className="min-h-[40px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold text-wine disabled:opacity-50">
+                            Make admin
+                          </button>
+                        )}
+                        <button type="button" disabled={busyId === u.id}
+                          onClick={() => confirmPatch(u,
+                            { is_active: u.is_active === false },
+                            u.is_active === false ? `Reactivate ${u.name}?` : `Deactivate ${u.name}?`,
+                            u.is_active === false
+                              ? "They will be able to sign in again."
+                              : "They will be signed out and cannot sign in until reactivated.",
+                            u.is_active === false ? `${u.name} reactivated.` : `${u.name} deactivated.`)}
+                          className="min-h-[40px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold text-ink disabled:opacity-50">
+                          {u.is_active === false ? "Reactivate" : "Deactivate"}
+                        </button>
+                        <button type="button" disabled={busyId === u.id}
+                          onClick={() => { setResetFor(resetFor === u.id ? null : u.id); setResetPassword(""); }}
+                          className="min-h-[40px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold text-ink disabled:opacity-50">
+                          Reset password
+                        </button>
+                      </div>
+                    )}
+                    {resetFor === u.id && !u.is_owner && (
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        <input type="password" value={resetPassword}
+                          onChange={(e) => setResetPassword(e.target.value)}
+                          placeholder="New password (12+ characters)"
+                          aria-label={`New password for ${u.name}`}
+                          autoComplete="new-password"
+                          className={`${fieldCls} min-w-[220px] flex-1`} />
+                        <button type="button"
+                          disabled={busyId === u.id || resetPassword.length < 12}
+                          onClick={async () => {
+                            const ok = await patchUser(u, { password: resetPassword },
+                              `Password reset for ${u.name}. They are signed out everywhere.`);
+                            if (ok) { setResetFor(null); setResetPassword(""); }
+                          }}
+                          className={`${btnOutlineCls} disabled:opacity-50`}>
+                          Save password
+                        </button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <form onSubmit={handleCreate} className="mt-7 border-t border-hairline pt-5">
+        <p className="text-[13px] font-semibold text-ink">Add an account</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+            placeholder="Name" aria-label="New account name" maxLength={120}
+            className={fieldCls} />
+          <input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })}
+            placeholder="Email" aria-label="New account email" type="email" maxLength={254}
+            className={fieldCls} />
+          <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            placeholder="Phone (optional)" aria-label="New account phone" type="tel" maxLength={32}
+            className={fieldCls} />
+          <input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })}
+            placeholder="Password (12+ characters)" aria-label="New account password"
+            type="password" autoComplete="new-password" className={fieldCls} />
+          <Dropdown ariaLabel="New account role" value={form.role}
+            options={[{ value: "guest", label: "Guest (no studio access)" },
+                      { value: "admin", label: "Admin (full studio access)" }]}
+            onChange={(v) => setForm({ ...form, role: v })} />
+          <button type="submit" disabled={creating} className={`${btnPrimaryCls} disabled:opacity-50`}>
+            {creating ? "Creating…" : "Create account"}
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }

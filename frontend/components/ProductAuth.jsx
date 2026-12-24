@@ -10,7 +10,6 @@ import {
   getUser,
 } from "../lib/api";
 import ProductToggle from "./ProductToggle";
-import InstallApp from "./InstallApp";
 
 // Shared photographer login / signup design, one product at a time.
 // Moments (/login, /signup) and Dknott Events (/events-login,
@@ -27,6 +26,7 @@ const CONFIG = {
     studio: "/admin",
     guestHome: "/couple-gallery",
     otherLogin: "/events-login",
+    otherSignup: "/events-signup",
     otherBrand: "Dknott Events",
     loginTitle: "Dknott",
     signupTitle: "Dknott",
@@ -43,7 +43,6 @@ const CONFIG = {
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1788939964/DKN_2865.jpg",
     signupPhotoMobile:
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:3,w_1200,q_auto,f_auto/v1788939964/DKN_2865.jpg",
-    photoAlt: "Couple in traditional wedding attire",
     loginHero: [
       "Every couple gets a private gallery.",
       "A 4-digit PIN is the key to the gallery.",
@@ -67,6 +66,7 @@ const CONFIG = {
     studio: "/events-admin",
     guestHome: "/event",
     otherLogin: "/login",
+    otherSignup: "/signup",
     otherBrand: "Dknott",
     loginTitle: "Dknott",
     signupTitle: "Dknott",
@@ -83,7 +83,6 @@ const CONFIG = {
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_auto,ar_4:5,w_1200,q_auto,f_auto/v1790154903/1.jpg.jpg",
     signupPhotoMobile:
       "https://res.cloudinary.com/ddcwf9ji/image/upload/c_fill,g_face,ar_4:3,w_1200,q_auto,f_auto/v1790154903/1.jpg.jpg",
-    photoAlt: "Wedding celebration photograph by Dknott Photography",
     loginHero: [
       "Every guest finds their photos.",
       "One selfie is the key — never stored.",
@@ -104,6 +103,7 @@ const CONFIG = {
 function useHeroLine(lines) {
   const [heroLine, setHeroLine] = useState(0);
   useEffect(() => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const t = setInterval(() => setHeroLine((i) => (i + 1) % lines.length), 4500);
     return () => clearInterval(t);
   }, [lines.length]);
@@ -129,13 +129,202 @@ function useExistingSession(product, cfg) {
 }
 
 const inputCls = (bad) =>
-  `mt-1.5 w-full rounded-[14px] border bg-white px-4 py-3.5 text-[15px] text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.16)] ${
+  `mt-1.5 w-full rounded-[14px] border bg-white px-4 py-3.5 text-[16px] text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.16)] ${
     bad ? "border-danger" : "border-hairline"
   }`;
 
-function FieldError({ children }) {
+function FieldError({ id, children }) {
   if (!children) return null;
-  return <p className="mt-1.5 text-[13px] font-medium text-danger">{children}</p>;
+  return (
+    <p id={id} role="alert" className="mt-1.5 text-[13px] font-medium text-danger">
+      {children}
+    </p>
+  );
+}
+
+// Contact path for invite-only access and forgotten passwords: there
+// is no self-serve reset — the studio admin resets passwords, so
+// point people at the studio's public channels. Never ask anyone to
+// share their password or PIN.
+function StudioContactLinks() {
+  return (
+    <>
+      <a
+        href="https://www.instagram.com/dknottphotography"
+        target="_blank"
+        rel="noreferrer"
+        className="font-semibold text-wine underline-offset-2 hover:underline"
+      >
+        Instagram (@dknottphotography)
+      </a>{" "}
+      or via{" "}
+      <a
+        href="https://www.dknottphotography.in"
+        target="_blank"
+        rel="noreferrer"
+        className="font-semibold text-wine underline-offset-2 hover:underline"
+      >
+        dknottphotography.in
+      </a>
+    </>
+  );
+}
+
+// ---- Install card: copy follows the visitor's actual platform ----
+// The installed app is the Dknott PWA: it opens the couple-gallery
+// studio (/admin) and carries the Events studio on its icon shortcut
+// menu, so the Events login says that plainly instead of promising
+// an Events app. Button uses the native install prompt when the
+// browser offers one, otherwise expands the steps for this platform.
+function detectInstallPlatform() {
+  if (typeof navigator === "undefined") return "other";
+  const ua = navigator.userAgent || "";
+  const isIOS =
+    /iPhone|iPad|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isIOS) return "ios";
+  if (/Android/.test(ua)) return "android";
+  const isSafari =
+    /Safari/.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR|Firefox/.test(ua);
+  if (isSafari && /Mac/.test(ua)) return "safari-mac";
+  if (/Chrome|Chromium|Edg/.test(ua)) return "chromium";
+  return "other";
+}
+
+const INSTALL_COPY = {
+  ios: {
+    title: "Dknott on your Home Screen",
+    body: "Add it to your Home Screen and open your studio full-screen, like a direct app.",
+    steps: [
+      "Tap the Share button in Safari.",
+      "Choose \u201cAdd to Home Screen\u201d.",
+      "Keep the name Dknott and tap Add.",
+    ],
+  },
+  android: {
+    title: "Dknott on your phone",
+    body: "Install it on your Home Screen and open your studio like a direct app.",
+    steps: [
+      "Open the Chrome menu (\u22ee).",
+      "Choose \u201cInstall app\u201d or \u201cAdd to Home screen\u201d.",
+      "Confirm, and Dknott lands on your Home Screen.",
+    ],
+  },
+  "safari-mac": {
+    title: "Dknott on your Mac",
+    body: "Add it to your Dock and open your studio like a direct app.",
+    steps: [
+      "Open the File menu at the top of the screen.",
+      "Choose \u201cAdd to Dock\u2026\u201d.",
+      "Keep the name Dknott and click Add.",
+    ],
+  },
+  chromium: {
+    title: "Dknott on your computer",
+    body: "Install it and open your studio in its own window, from your Dock or taskbar.",
+    steps: [
+      "Click the install icon at the right end of the address bar.",
+      "Choose \u201cInstall\u201d.",
+      "Dknott opens in its own window and stays in your Dock / taskbar.",
+    ],
+  },
+  other: {
+    title: "Install Dknott as an app",
+    body: "Add Dknott to your Dock, taskbar or Home Screen and open your studio like a direct app.",
+    steps: [
+      "Open your browser menu.",
+      "Choose \u201cInstall app\u201d or \u201cAdd to Home Screen / Dock\u201d.",
+      "Confirm, and Dknott opens in its own window.",
+    ],
+  },
+};
+
+function InstallCard({ product }) {
+  const [platform, setPlatform] = useState("other");
+  const [installed, setInstalled] = useState(false);
+  const [promptEvent, setPromptEvent] = useState(null);
+  const [showSteps, setShowSteps] = useState(false);
+
+  useEffect(() => {
+    setPlatform(detectInstallPlatform());
+    const standalone = () =>
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      window.navigator.standalone === true;
+    setInstalled(standalone());
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setPromptEvent(e);
+    };
+    const onInstalled = () => {
+      setInstalled(true);
+      setPromptEvent(null);
+      setShowSteps(false);
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  if (installed) return null;
+  const copy = INSTALL_COPY[platform] || INSTALL_COPY.other;
+  const note =
+    product === "events"
+      ? "The installed app opens the Dknott couple-gallery studio; the Events studio is on the app icon\u2019s shortcut menu (right-click or long-press the icon)."
+      : "Log in once inside it and your studio is one tap away.";
+
+  const handleClick = async () => {
+    if (promptEvent) {
+      promptEvent.prompt();
+      try {
+        const choice = await promptEvent.userChoice;
+        if (choice?.outcome === "accepted") setInstalled(true);
+      } catch {
+        /* prompt dismissed — keep the button for another try */
+      }
+      setPromptEvent(null);
+      return;
+    }
+    setShowSteps((v) => !v);
+  };
+
+  return (
+    <div className="mx-auto mb-5 flex w-full max-w-[400px] flex-wrap items-center gap-3.5 rounded-[18px] border border-hairline bg-white px-4 py-3.5">
+      <img
+        src="/icons/icon-192.png"
+        alt=""
+        className="h-11 w-11 shrink-0 rounded-[10px] border border-hairline object-cover"
+      />
+      <div className="min-w-[150px] flex-1">
+        <p className="font-serif text-[18px] leading-[1.1] text-ink">{copy.title}</p>
+        <p className="mt-0.5 text-[12.5px] leading-snug text-warmgrey">
+          {copy.body} {note}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={handleClick}
+        aria-expanded={promptEvent ? undefined : showSteps}
+        className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-full bg-wine px-4 py-2 text-sm font-semibold text-ivory transition hover:bg-wine-deep sm:w-auto"
+      >
+        {showSteps && !promptEvent ? "Hide steps" : "Install app"}
+      </button>
+      {showSteps && !promptEvent && (
+        <ol className="w-full space-y-2 border-t border-hairline pt-3">
+          {copy.steps.map((step, i) => (
+            <li key={step} className="flex items-start gap-2.5 text-[13px] leading-relaxed text-ink">
+              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-wine text-[11px] font-bold text-ivory">
+                {i + 1}
+              </span>
+              <span>{step}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
 }
 
 function AuthShell({ product, cfg, mode, children }) {
@@ -176,33 +365,43 @@ function AuthShell({ product, cfg, mode, children }) {
             <ProductToggle
               product={product}
               hrefs={
-                { moments: "/login", events: "/events-login" }
+                mode === "signup"
+                  ? { moments: "/signup", events: "/events-signup" }
+                  : { moments: "/login", events: "/events-login" }
               }
             />
           </div>
 
           {children}
 
-          <InstallApp variant="card" />
+          <InstallCard product={product} />
 
           <p className="mx-auto w-full max-w-[400px] pb-2 text-center text-[12px] leading-relaxed text-warmgrey">
-            {cfg.footer} ·{" "}
-            <Link href="/privacy" className="underline-offset-2 hover:underline">
-              Privacy
-            </Link>
-            {" · "}
-            <Link href="/terms" className="underline-offset-2 hover:underline">
-              Terms
-            </Link>
-            {" · "}
-            <a
-              href="https://www.dknottphotography.in"
-              target="_blank"
-              rel="noreferrer"
-              className="underline-offset-2 hover:underline"
-            >
-              dknottphotography.in
-            </a>
+            {cfg.footer}
+            <span className="mt-1 flex flex-wrap items-center justify-center gap-x-2">
+              <Link
+                href={product === "events" ? "/privacy?from=events" : "/privacy"}
+                className="inline-flex min-h-[44px] items-center px-1 underline-offset-2 hover:underline"
+              >
+                Privacy
+              </Link>
+              ·
+              <Link
+                href={product === "events" ? "/terms?from=events" : "/terms"}
+                className="inline-flex min-h-[44px] items-center px-1 underline-offset-2 hover:underline"
+              >
+                Terms
+              </Link>
+              ·
+              <a
+                href="https://www.dknottphotography.in"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-[44px] items-center px-1 underline-offset-2 hover:underline"
+              >
+                dknottphotography.in
+              </a>
+            </span>
           </p>
         </div>
 
@@ -228,14 +427,14 @@ function AuthShell({ product, cfg, mode, children }) {
             <p className="mt-3 hidden max-w-md text-[15px] leading-relaxed text-[rgba(250,247,242,0.85)] lg:block">
               {mode === "signup" ? cfg.signupPanelCopy : cfg.loginPanelCopy}
             </p>
-            <div className="mt-6 flex gap-2">
+            <div className="mt-6 flex">
               {lines.map((_, i) => (
                 <button
                   key={i}
                   type="button"
                   aria-label={`Show headline ${i + 1}`}
                   onClick={() => setHeroLine(i)}
-                  className="flex h-11 items-center"
+                  className="flex h-11 w-11 items-center justify-center"
                 >
                   <span
                     className={`block h-1.5 rounded-full transition-all ${
@@ -265,6 +464,7 @@ export function ProductLogin({ product = "moments" }) {
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
+  const [showForgot, setShowForgot] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -328,10 +528,13 @@ export function ProductLogin({ product = "moments" }) {
             className={inputCls(fieldErrors.email)}
             placeholder="you@example.com"
             autoComplete="email"
+            inputMode="email"
+            aria-invalid={fieldErrors.email ? true : undefined}
+            aria-describedby={fieldErrors.email ? "login-email-error" : undefined}
             maxLength={254}
           />
         </label>
-        <FieldError>{fieldErrors.email}</FieldError>
+        <FieldError id="login-email-error">{fieldErrors.email}</FieldError>
 
         <label className="mt-5 block text-sm font-semibold text-ink">
           Password
@@ -346,6 +549,8 @@ export function ProductLogin({ product = "moments" }) {
               className={inputCls(fieldErrors.password) + " pr-16"}
               placeholder="••••••••"
               autoComplete="current-password"
+              aria-invalid={fieldErrors.password ? true : undefined}
+              aria-describedby={fieldErrors.password ? "login-password-error" : undefined}
               maxLength={256}
             />
             <button
@@ -358,14 +563,38 @@ export function ProductLogin({ product = "moments" }) {
             </button>
           </div>
         </label>
-        <FieldError>{fieldErrors.password}</FieldError>
+        <FieldError id="login-password-error">{fieldErrors.password}</FieldError>
 
-        <button type="submit" disabled={loading} className="btn-primary mt-8 w-full">
+        <div className="mt-2 text-right">
+          <button
+            type="button"
+            aria-expanded={showForgot}
+            aria-controls="forgot-password-help"
+            onClick={() => setShowForgot((v) => !v)}
+            className="inline-flex min-h-[44px] items-center px-1 text-sm font-semibold text-wine underline-offset-2 hover:underline"
+          >
+            Forgot password?
+          </button>
+        </div>
+        {showForgot && (
+          <div
+            id="forgot-password-help"
+            className="rounded-[14px] border border-hairline bg-white px-4 py-3.5 text-sm leading-relaxed text-warmgrey"
+          >
+            Passwords are reset by the studio admin — there is no reset
+            link. Message Dknott Photography on <StudioContactLinks />{" "}
+            and ask for a password reset for your {cfg.brand} login.
+            Never share your password or gallery PIN with anyone.
+          </div>
+        )}
+
+        <button type="submit" disabled={loading} className="btn-primary mt-6 w-full">
           {loading ? "Logging in…" : `Log in to ${cfg.brand}`}
         </button>
 
-        <p className="mt-6 text-center text-sm text-warmgrey">
-          Accounts are invite-only — contact Dknott Photography for access.
+        <p className="mt-6 text-center text-sm leading-relaxed text-warmgrey">
+          Accounts are invite-only — for access, contact Dknott
+          Photography on <StudioContactLinks />.
         </p>
         <p className="mt-3 text-center text-sm text-warmgrey">
           Looking for {cfg.otherBrand}?{" "}
@@ -396,7 +625,8 @@ export function ProductSignup({ product = "moments" }) {
         <p className="mt-4 text-[15px] leading-relaxed text-warmgrey">
           {cfg.brand} accounts are created by invitation only. If you
           shoot with Dknott Photography, ask the studio to set up your
-          login — then sign in below.
+          login — message Dknott Photography on <StudioContactLinks />{" "}
+          — then sign in below.
         </p>
         <Link href={cfg.login} className="btn-primary mt-8 w-full text-center">
           Log in to {cfg.brand}
@@ -404,10 +634,10 @@ export function ProductSignup({ product = "moments" }) {
         <p className="mt-6 text-center text-sm text-warmgrey">
           Looking for {cfg.otherBrand}?{" "}
           <Link
-            href={cfg.otherLogin}
+            href={cfg.otherSignup}
             className="font-semibold text-wine underline-offset-2 hover:underline"
           >
-            Log in there
+            See how access works there
           </Link>
         </p>
       </div>

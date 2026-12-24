@@ -21,7 +21,6 @@ const PRODUCT = {
     brand: "Dknott",
     home: "/",
     login: "/login",
-    signup: "/signup",
     studio: "/admin",
     studioLabel: "Photographer studio",
     cta: "Open my gallery",
@@ -37,7 +36,6 @@ const PRODUCT = {
     brand: "Dknott Events",
     home: "/events",
     login: "/events-login",
-    signup: "/events-signup",
     studio: "/events-admin",
     studioLabel: "Events studio",
     cta: "Find my photos",
@@ -82,7 +80,7 @@ export default function Navbar({ product = "moments" }) {
           {/* brand: logo + product name, by Dknott Photography */}
           <Link
             href={cfg.home}
-            className="order-1 flex shrink-0 items-center gap-2.5"
+            className="order-1 flex min-h-[44px] shrink-0 items-center gap-2.5"
             aria-label={`${cfg.brand} by Dknott Photography — home`}
           >
             <img
@@ -156,7 +154,7 @@ export default function Navbar({ product = "moments" }) {
           {/* section links, wide screens only */}
           <div className="order-4 hidden shrink-0 items-center gap-6 whitespace-nowrap text-[15px] font-medium text-ink 2xl:flex">
             {cfg.links.map((l) => (
-              <Link key={l.href} href={l.href} className="transition hover:text-wine">
+              <Link key={l.href} href={l.href} className="inline-flex min-h-[44px] items-center transition hover:text-wine">
                 {l.label}
               </Link>
             ))}
@@ -175,7 +173,7 @@ export default function Navbar({ product = "moments" }) {
       {/* Mobile / tablet full-screen ivory menu (header stays on top,
           so the product toggle remains visible and usable). */}
       {menuOpen && (
-        <div className="fixed inset-0 z-30 flex flex-col overflow-y-auto bg-ivory px-6 pb-8 pt-[152px] lg:pt-24 2xl:hidden">
+        <div className="fixed inset-0 z-30 flex flex-col overflow-y-auto bg-ivory px-6 pb-8 pt-[196px] min-[380px]:pt-[152px] md:pt-24 2xl:hidden">
           {/* Centred 420px column so menu buttons stay a sane size on
               tablet/desktop instead of stretching the full screen.
               Compact: buttons sit directly below the links — no

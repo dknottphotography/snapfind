@@ -521,6 +521,57 @@ export const galleryShareUrl = (slug) =>
 export const eventShareUrl = (slug) =>
   `${siteOrigin()}/e/${encodeURIComponent(slug)}`;
 
+// Parse whatever a guest pastes into an entry box: the pretty share
+// links actually sent to guests (/g/<slug>, /e/<slug>), the long
+// query forms (?gallery=, ?event=, ?slug=, /couple-gallery?…,
+// /event?…), a bare path, or a raw code. Returns
+// { type: "gallery" | "event" | null, slug, album } — type is null
+// for a raw code, where the caller decides which product it is.
+const safeDecode = (v) => {
+  try { return decodeURIComponent(v); } catch { return v; }
+};
+
+export function parseGuestLink(text) {
+  const t = String(text || "").trim();
+  if (!t) return null;
+  let url = null;
+  try {
+    url = new URL(t);
+  } catch {
+    try {
+      url = new URL(t, "https://placeholder.invalid");
+    } catch {
+      url = null;
+    }
+  }
+  if (url && (t.includes("/") || t.includes("?") || t.includes("."))) {
+    const album = url.searchParams.get("album") || "";
+    const gallery =
+      url.searchParams.get("gallery") ||
+      (url.pathname.match(/^\/g\/([^/]+)\/?$/) || [])[1];
+    if (gallery)
+      return { type: "gallery", slug: safeDecode(gallery).toLowerCase(), album };
+    const event =
+      url.searchParams.get("event") ||
+      url.searchParams.get("slug") ||
+      (url.pathname.match(/^\/e\/([^/]+)\/?$/) || [])[1];
+    if (event)
+      return { type: "event", slug: safeDecode(event).toLowerCase(), album: "" };
+    return null;
+  }
+  if (/^[a-z0-9][a-z0-9-]{1,79}$/i.test(t))
+    return { type: null, slug: t.toLowerCase(), album: "" };
+  return null;
+}
+
+// Branded event cover card (same image WhatsApp previews use; a real
+// photo only when the event has no PIN). Public info itself carries
+// no media URLs, so guests load the cover from here.
+export const eventCoverUrl = (slug) =>
+  isDemoMode() || !slug
+    ? ""
+    : `${API_URL}/api/events/${encodeURIComponent(slug)}/share.jpg`;
+
 // Absolute URL of a gallery's QR code image (encodes the direct
 // gallery link — QR stays direct, no OG redirect hop).
 export const galleryQrUrl = (slug) =>
@@ -780,6 +831,8 @@ function normalizeEvent(raw) {
     // it, so never fall back to created_at here.
     date: e.date || e.event_date || null,
     cover_url: e.cover_url || e.coverUrl || null,
+    cover_media_id: e.cover_media_id || null,
+    is_online: e.is_online !== false,
     join_url: e.join_url || null,
     share_url: e.share_url || null,
     qr_url: e.qr_url || null,
@@ -811,6 +864,7 @@ function normalizeEventPhoto(raw) {
     id: raw.id || raw.media_id || url,
     url,
     full_url: raw.full_url || raw.original_url || url,
+    download_url: raw.download_url || raw.full_url || url,
     filename: raw.filename || "",
     score: raw.score ?? raw.similarity ?? null,
   };
@@ -823,22 +877,43 @@ export async function getEventPublic(slug) {
   return { event: normalizeEvent(data) };
 }
 
+// Verify the event PIN up front, before the camera opens, so a
+// wrong/missing PIN never costs the guest a selfie. Returns a
+// short-lived guest token the search then presents instead of the
+// PIN (so re-searches do not re-count PIN attempts).
+export async function unlockEvent(slug, pin) {
+  const data = await api(`/api/events/${encodeURIComponent(slug)}/unlock`, {
+    method: "POST",
+    body: { pin },
+  });
+  return { token: data.token || null, pinRequired: !!data.pin_required };
+}
+
 // Send the guest's selfie (multipart) and get back only the photos
 // they appear in. The selfie is matched server-side and not stored.
-export async function searchEventPhotos(slug, selfieFile, pin) {
+export async function searchEventPhotos(slug, selfieFile, pin, token) {
   const formData = new FormData();
   formData.append("selfie", selfieFile, selfieFile.name || "selfie.jpg");
-  // PIN in a header (not the form) so the backend verifies it before
-  // reading/parsing the selfie body.
+  // Unlock token preferred; PIN header fallback (verified before the
+  // backend reads/parses the selfie body either way).
+  const headers = token
+    ? { Authorization: `Bearer ${token}` }
+    : pin
+      ? { "X-Event-Pin": pin }
+      : undefined;
   const data = await api(`/api/events/${encodeURIComponent(slug)}/search`, {
     method: "POST",
     formData,
-    headers: pin ? { "X-Event-Pin": pin } : undefined,
+    headers,
   });
   const list = data.photos || data.matches || data.results || [];
   return {
     event: data.event ? normalizeEvent(data) : null,
     photos: list.map(normalizeEventPhoto).filter(Boolean),
+    searchesRemaining:
+      typeof data.searches_remaining === "number"
+        ? data.searches_remaining
+        : null,
   };
 }
 
@@ -893,6 +968,19 @@ export async function updateEvent(eventId, fields) {
 export const getEventStats = (eventId) =>
   api(`/api/admin/events/${encodeURIComponent(eventId)}/stats`);
 
+// Events studio accounts (separate from Moments users). Owner-only
+// on the backend; a non-owner admin gets a 403 the UI explains.
+export const listEventUsers = () => api("/api/admin/events/users");
+
+export const createEventUser = (fields) =>
+  api("/api/admin/events/users", { method: "POST", body: fields });
+
+export const updateEventUser = (id, fields) =>
+  api(`/api/admin/events/users/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: fields,
+  });
+
 /**
  * Upload event photos directly to S3, 10 files in parallel — the same
  * presigned pattern as gallery uploads. Per batch of 20 files:
@@ -902,8 +990,9 @@ export const getEventStats = (eventId) =>
  *      watermarked derivatives + face indexing then run server-side.
  * Resolves { uploaded, errors }; per-file failures land in `errors`.
  */
-export async function uploadEventPhotosProgress(eventId, files, onProgress) {
+export async function uploadEventPhotosProgress(eventId, files, onProgress, hooks) {
   assertNotDemo();
+  const isCancelled = () => !!(hooks && hooks.isCancelled && hooks.isCancelled());
   const list = [...files];
   const errors = [];
   let uploaded = 0;
@@ -926,6 +1015,7 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress) {
   };
 
   for (let start = 0; start < list.length; start += UPLOAD_BATCH_SIZE) {
+    if (isCancelled()) return { uploaded, errors, cancelled: true };
     const batch = list.slice(start, start + UPLOAD_BATCH_SIZE);
     let presign;
     try {
@@ -961,15 +1051,20 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress) {
     if (unmatched.length) report(batch[batch.length - 1], null);
 
     const uploadedIds = [];
+    let cancelled = false;
     let nextJob = 0;
     const worker = async () => {
       while (nextJob < jobs.length) {
+        if (isCancelled()) { cancelled = true; return; }
         const { file, upload } = jobs[nextJob++];
         if (!file) continue;
         try {
-          await putFileToS3(file, upload, report, null);
-          uploaded += 1;
-          if (upload.media_id) uploadedIds.push(upload.media_id);
+          const outcome = await putFileToS3(file, upload, report, hooks);
+          if (outcome === "cancelled") cancelled = true;
+          else {
+            uploaded += 1;
+            if (upload.media_id) uploadedIds.push(upload.media_id);
+          }
         } catch (err) {
           errors.push(err.message);
         }
@@ -985,6 +1080,8 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress) {
       )
     );
 
+    // Register whatever reached S3 even after a cancel, so finished
+    // files are saved instead of orphaned in the bucket.
     if (uploadedIds.length) {
       try {
         await api(
@@ -997,6 +1094,8 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress) {
         );
       }
     }
+    if (cancelled || isCancelled())
+      return { uploaded, errors, cancelled: true };
   }
 
   return { uploaded, errors };

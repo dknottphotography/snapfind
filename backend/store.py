@@ -448,6 +448,12 @@ class Event:
     incorrect_pin_attempts: int = 0  # wrong event PIN tries
     retention_days: int = 60
     expires_at: str = None
+    # Admin-chosen cover photo (EventMedia id); None = oldest ready
+    # photo. Legacy records may lack it — read via getattr in app.py.
+    cover_media_id: str = None
+    # Offline events stay in the studio but guests cannot open/search
+    # them (same idea as CoupleGallery.is_online).
+    is_online: bool = True
     status: str = "active"  # active (expiry deletes the row outright)
     pin_version: int = 0  # bumped on PIN set/clear; guest token "tv"
     id: str = field(default_factory=_new_id)

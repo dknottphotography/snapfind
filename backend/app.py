@@ -369,14 +369,19 @@ def _rate_key(kind: str, ident: str) -> str:
     return f"{kind}:{ident}:{_client_ip()}"
 
 
-def _too_many(retry_after: int):
+def _too_many(retry_after: int, code: str = "attempts_locked",
+              message: str = None):
     minutes = max(1, -(-int(retry_after) // 60))
     resp = jsonify({
-        "error": "Too many incorrect attempts. Please try again in "
-                 f"{minutes} minute{'s' if minutes != 1 else ''}.",
+        "error": message or (
+            "Too many incorrect attempts. Please try again in "
+            f"{minutes} minute{'s' if minutes != 1 else ''}."),
+        # Clients must distinguish a PIN lockout (show countdown,
+        # clear PIN) from a search/rate limit (keep PIN, no lock).
+        "code": code,
         "retry_after": retry_after,
         "retry_until": int(time.time()) + int(retry_after),
-        "locked": True,
+        "locked": code == "attempts_locked",
     })
     resp.status_code = 429
     resp.headers["Retry-After"] = str(retry_after)
@@ -515,7 +520,10 @@ def _rate_limit_hit_or_429(kind: str, ident: str, limit: int,
         hits = store().rate_limit_hit(key, window, delta=delta)
         if hits > limit:
             retry = store().rate_limit_retry_after(key, limit + 1) or window
-            return _too_many(retry)
+            return _too_many(
+                retry, code="rate_limited",
+                message="Too many requests right now. "
+                        "Please try again shortly.")
     except Exception:
         pass
     return None
@@ -2809,7 +2817,28 @@ def _event_stats(event, media=None) -> dict:
     }
 
 
+def _event_cover_media(event, media=None):
+    """Chosen cover photo, else the oldest ready photo (stable)."""
+    items = _event_media(event) if media is None else media
+    cover_id = getattr(event, "cover_media_id", None)
+    if cover_id:
+        for m in items:
+            if m.id == cover_id and (m.status or "ready") == "ready":
+                return m
+    ready = [m for m in items
+             if (m.status or "ready") == "ready" and m.s3_preview_key]
+    return ready[-1] if ready else None
+
+
+def _event_cover_url(event, media=None):
+    cover = _event_cover_media(event, media)
+    if cover is None:
+        return None
+    return gallery_s3.presigned_url(cover.s3_preview_key) or None
+
+
 def event_payload(event, media=None) -> dict:
+    media = _event_media(event) if media is None else media
     return {
         "id": event.id,
         "name": event.name,
@@ -2830,6 +2859,9 @@ def event_payload(event, media=None) -> dict:
             getattr(event, "incorrect_pin_attempts", 0) or 0),
         "retention_days": event.retention_days,
         "expires_at": event.expires_at,
+        "cover_media_id": getattr(event, "cover_media_id", None),
+        "cover_url": _event_cover_url(event, media),
+        "is_online": bool(getattr(event, "is_online", True)),
         "status": event.status,
         "created_at": event.created_at,
         "stats": _event_stats(event, media),
@@ -2987,7 +3019,7 @@ def update_event(event_id):
     _before = {f: getattr(event, f, None) for f in (
         "name", "event_date", "search_cap", "retention_days",
         "expires_at", "pin_enabled", "pin_hash", "pin_display",
-        "pin_version")}
+        "pin_version", "cover_media_id", "is_online")}
     try:
         if "name" in data:
             name = _str_value(data, "name", 121)
@@ -3006,8 +3038,24 @@ def update_event(event_id):
         if "retention_days" in data:
             event.retention_days = _parse_event_int(
                 data, "retention_days", event.retention_days, 1, 365)
+        if "retention_days" in data:
             event.expires_at = events_service.expiry_iso(
                 event.created_at, event.retention_days)
+        if "cover_media_id" in data:
+            cover_id = data.get("cover_media_id")
+            if cover_id in (None, ""):
+                event.cover_media_id = None
+            else:
+                cover = store().get_event_media(str(cover_id))
+                if cover is None or cover.event_id != event.id:
+                    return jsonify(
+                        {"error": "That photo is not in this event."}), 400
+                event.cover_media_id = cover.id
+        if "is_online" in data:
+            if _bool_value(data, "is_online") is None:
+                return jsonify(
+                    {"error": "is_online must be true or false."}), 400
+            event.is_online = data["is_online"]
         if "pin" in data or "pin_enabled" in data:
             _apply_event_pin(event, data)
     except ValueError as exc:
@@ -3082,7 +3130,7 @@ def event_qr_png(event_id):
         "event-qr", request.current_user.id, 120, 3600)
     if limited:
         return limited
-    img = qrcode.make(_event_url(event), box_size=10, border=2)
+    img = qrcode.make(_event_share_url(event), box_size=10, border=2)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     buf.seek(0)
@@ -3323,10 +3371,15 @@ def _event_token_ok(event) -> bool:
     return tv == int(getattr(event, "pin_version", 0) or 0)
 
 
-def _guest_event_or_error(slug):
+def _guest_event_or_error(slug, allow_offline=False):
     event = store().get_event_by_slug(slug.strip().lower())
     if event is None:
         return None, (jsonify({"error": "Event not found"}), 404)
+    if not allow_offline and not getattr(event, "is_online", True):
+        return None, (jsonify(
+            {"error": "This event is currently offline. "
+                      "Ask your photographer for help.",
+             "code": "event_offline"}), 403)
     if events_service.is_expired(event):
         return None, (jsonify(
             {"error": "This event has expired. "
@@ -3388,7 +3441,7 @@ def event_share_image(slug):
 
 @app.get("/api/events/<slug>")
 def event_public(slug):
-    event, error = _guest_event_or_error(slug)
+    event, error = _guest_event_or_error(slug, allow_offline=True)
     if error:
         return error
     limited = _rate_limit_hit_or_429("event-public", event.slug, 600, 3600)
@@ -3404,7 +3457,12 @@ def event_public(slug):
         "event_date": _effective_date(event.event_date, event.created_at),
         "pin_required": event.pin_required,
         "photo_count": len([m for m in media if m.status == "ready"]),
+        "retention_days": event.retention_days,
         "expires_at": event.expires_at,
+        "is_online": bool(getattr(event, "is_online", True)),
+        # No cover_url here: public info exposes no media URLs.
+        # Guests get the branded share.jpg card instead (photo only
+        # when the event has no PIN — same rule as WhatsApp previews).
         **lock,
     }, **lock})
 
@@ -3544,7 +3602,11 @@ def event_search(slug):
             if hits > limit:
                 retry = store().rate_limit_retry_after(
                     key, limit + 1) or SEARCH_WINDOW_SECONDS
-                return _too_many(retry)
+                return _too_many(
+                    retry, code="search_rate",
+                    message="Too many photo searches from this "
+                            "connection. Please wait a little and "
+                            "try again.")
         except Exception:
             pass  # limiter down: event cap below still bounds spend
     try:
@@ -3559,6 +3621,7 @@ def event_search(slug):
         return jsonify({
             "error": "This event has reached its photo-search limit. "
                      "Ask your photographer for help.",
+            "code": "search_cap",
             "search_cap": event.search_cap,
         }), 429
     try:

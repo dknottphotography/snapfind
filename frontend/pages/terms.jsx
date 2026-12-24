@@ -1,5 +1,6 @@
 import Head from "next/head";
 import Link from "next/link";
+import { useRouter } from "next/router";
 import Navbar from "../components/Navbar";
 
 const SECTIONS = [
@@ -17,7 +18,7 @@ const SECTIONS = [
   },
   {
     title: "PINs and sharing",
-    body: "The photographer sets the gallery PIN and is responsible for sharing the link and PIN only with the couple. Anyone holding both the link and the PIN can view and download the gallery. If a PIN is shared too widely, the photographer can change it — changing the PIN signs the couple out immediately.",
+    body: "The photographer sets the gallery PIN and is responsible for sharing the link and PIN only with the couple. Anyone holding both the link and the PIN can view and download the gallery. The photographer who set the PIN can view it in their studio to reshare it. If a PIN is shared too widely, the photographer can change it — changing the PIN signs the couple out immediately.",
   },
   {
     title: "Downloads",
@@ -41,7 +42,56 @@ const SECTIONS = [
   },
 ];
 
+
+// Legal pages are shared by both products: ?from=events (set by the
+// Events pages and Events login) keeps the Events nav, back link and
+// footer instead of always showing the Moments chrome.
+function LegalFooter({ product }) {
+  const events = product === "events";
+  const links = [
+    [events ? "/events" : "/", events ? "Dknott Events home" : "Dknott home"],
+    [events ? "/events-login" : "/login", "Photographer login"],
+    [events ? "/" : "/events", events ? "Dknott galleries" : "Dknott Events"],
+    [events ? "/privacy?from=events" : "/privacy", "Privacy Policy"],
+    [events ? "/terms?from=events" : "/terms", "Terms of Service"],
+    ["https://www.instagram.com/dknottphotography", "Instagram"],
+    ["https://www.dknottphotography.in", "dknottphotography.in"],
+  ];
+  return (
+    <footer className="border-t border-hairline px-5 pb-10 pt-10 sm:px-8">
+      <div className="mx-auto flex max-w-[820px] flex-col gap-4">
+        <p className="flex items-center gap-2.5">
+          <img src="/dknott-logo-round.svg" alt="" className="h-10 w-10 rounded-full border border-hairline object-cover" />
+          <span className="font-serif text-[19px] text-ink">
+            {events ? "Dknott Events" : "Dknott"}{" "}
+            <span className="text-[13px] font-sans font-medium text-warmgrey">by Dknott Photography</span>
+          </span>
+        </p>
+        <nav aria-label="Legal and product links" className="flex flex-wrap gap-x-5">
+          {links.map(([href, label]) =>
+            href.startsWith("http") ? (
+              <a key={label} href={href} target="_blank" rel="noreferrer" className="inline-flex min-h-[44px] items-center text-[14px] font-medium text-ink transition hover:text-wine">
+                {label}
+              </a>
+            ) : (
+              <Link key={label} href={href} className="inline-flex min-h-[44px] items-center text-[14px] font-medium text-ink transition hover:text-wine">
+                {label}
+              </Link>
+            )
+          )}
+        </nav>
+        <p className="text-[13px] text-warmgrey">
+          © {new Date().getFullYear()} Dknott Photography ·{" "}
+          {events ? "Only your photos. Your selfie is never stored." : "Private galleries. Your photos stay yours."}
+        </p>
+      </div>
+    </footer>
+  );
+}
+
 export default function TermsPage() {
+  const router = useRouter();
+  const product = router.query.from === "events" ? "events" : "moments";
   return (
     <>
       <Head>
@@ -52,15 +102,15 @@ export default function TermsPage() {
         />
       </Head>
       <div className="min-h-screen bg-ivory text-ink">
-        <Navbar product="moments" />
-        <main className="mx-auto max-w-[820px] px-5 pb-24 pt-44 sm:px-8 lg:pt-36">
+        <Navbar product={product} />
+        <main className="mx-auto max-w-[820px] px-5 pb-24 pt-56 min-[380px]:pt-44 sm:px-8 md:pt-32">
           <p className="eyebrow">Legal</p>
           <h1 className="mt-4 font-serif text-[44px] leading-[1.08] sm:text-[56px]">
             Terms of <em className="text-wine">Service</em>
           </h1>
           <p className="mt-4 text-[16px] leading-relaxed text-warmgrey">
             Dknott private galleries, by Dknott Photography. Last updated
-            19 December 2026.
+            24 December 2026.
           </p>
           <div className="mt-12 space-y-10">
             {SECTIONS.map((s) => (
@@ -71,10 +121,13 @@ export default function TermsPage() {
             ))}
           </div>
           <div className="mt-16 flex flex-wrap gap-3.5 border-t border-hairline pt-10">
-            <Link href="/privacy" className="btn-secondary">Privacy Policy</Link>
-            <Link href="/" className="btn-primary">Back to Dknott</Link>
+            <Link href={product === "events" ? "/privacy?from=events" : "/privacy"} className="btn-secondary">Privacy Policy</Link>
+            <Link href={product === "events" ? "/events" : "/"} className="btn-primary">
+              {product === "events" ? "Back to Dknott Events" : "Back to Dknott"}
+            </Link>
           </div>
         </main>
+        <LegalFooter product={product} />
       </div>
     </>
   );

@@ -22,6 +22,7 @@ export default function Dropdown({
     typeof o === "string" ? { value: o, label: o } : o
   );
   const [open, setOpen] = useState(false);
+  const [flipUp, setFlipUp] = useState(false);
   const [focusIdx, setFocusIdx] = useState(0);
   const wrapRef = useRef(null);
   const buttonRef = useRef(null);
@@ -52,6 +53,13 @@ export default function Dropdown({
     if (disabled || !opts.length) return;
     const cur = opts.findIndex((o) => o.value === value);
     setFocusIdx(idx ?? (cur >= 0 ? cur : 0));
+    // Flip upward when the menu would run off the bottom of the screen.
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (rect) {
+      const menuH = Math.min(288, opts.length * 46 + 12);
+      const below = window.innerHeight - rect.bottom;
+      setFlipUp(below < menuH && rect.top > below);
+    }
     setOpen(true);
   };
   const choose = (opt) => {
@@ -127,7 +135,7 @@ export default function Dropdown({
         <ul
           role="listbox"
           aria-label={ariaLabel || placeholder}
-          className={`absolute ${align === "right" ? "right-0" : "left-0"} z-50 mt-2 max-h-72 w-full min-w-[13rem] overflow-auto rounded-[18px] border border-hairline bg-white p-1.5 shadow-float`}
+          className={`absolute ${align === "right" ? "right-0" : "left-0"} ${flipUp ? "bottom-full mb-2" : "top-full mt-2"} z-50 max-h-[min(18rem,70vh)] w-full min-w-[min(13rem,calc(100vw-2rem))] overflow-auto rounded-[18px] border border-hairline bg-white p-1.5 shadow-float`}
         >
           {opts.map((opt, idx) => {
             const isSel = opt.value === value;

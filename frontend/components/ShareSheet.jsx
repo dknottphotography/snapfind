@@ -4,7 +4,7 @@ import { IconShare, IconLink, IconQr, IconX, IconCheck } from "./icons";
 // Share sheet: WhatsApp, copy link, QR download, native share API.
 // Props: open, onClose, title, url, text (full share message incl.
 // PIN/contact when admin), qrUrl (optional).
-export default function ShareSheet({ open, onClose, title, url, text, qrUrl }) {
+export default function ShareSheet({ open, onClose, title, url, text, qrUrl, qrCaption = "Scan to open the gallery" }) {
   const [copied, setCopied] = useState(false);
   const [note, setNote] = useState("");
   const [qrFailed, setQrFailed] = useState(false);
@@ -18,9 +18,13 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl }) {
   if (!open) return null;
 
   const message = text || `${title}: ${url}`;
+  const hasPin = /\bPIN:\s*\d{4}\b/.test(message);
+  const hasContact = /\bContact:/.test(message);
+  const extras = [hasPin && "PIN", hasContact && "contact"].filter(Boolean).join(" + ");
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(url);
+      // Copy the whole message so the PIN/contact travel with the link.
+      await navigator.clipboard.writeText(message);
       setCopied(true);
     } catch {
       setNote("Copy failed — long-press the link to copy it.");
@@ -28,11 +32,16 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl }) {
   };
   const nativeShare = async () => {
     if (navigator.share) {
-      try { await navigator.share({ title, text: message, url }); }
+      // Message already contains the URL; passing url too duplicates it
+      // in several share targets.
+      const payload = message.includes(url)
+        ? { title, text: message }
+        : { title, text: message, url };
+      try { await navigator.share(payload); }
       catch { /* user cancelled */ }
     } else {
       copy();
-      setNote("Native share not available here — link copied.");
+      setNote("Native share not available here — message copied instead.");
     }
   };
   const row =
@@ -51,7 +60,7 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl }) {
             <h2 className="mt-1 truncate font-serif text-[26px] leading-tight text-ink">{title}</h2>
             <p className="mt-1 text-[13px] text-warmgrey">Send the link, or print the QR for the venue.</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close share"
+          <button type="button" autoFocus onClick={onClose} aria-label="Close share"
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-ink shadow-soft"><IconX size={18} /></button>
         </div>
         <p className="mt-4 flex items-center gap-2 break-all rounded-[14px] border border-hairline bg-white px-3.5 py-3 text-[13px] text-warmgrey"><IconLink size={15} className="shrink-0 text-wine" />{url}</p>
@@ -60,12 +69,12 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl }) {
             href={`https://wa.me/?text=${encodeURIComponent(message)}`}>
             <span className={iconBubble}><IconShare size={18} /></span>
             <span><span className="block text-sm font-bold text-ink">WhatsApp</span>
-            <span className="block text-[12.5px] text-warmgrey">Link + PIN + contact, ready to send</span></span>
+            <span className="block text-[12.5px] text-warmgrey">{extras ? `Link + ${extras}, ready to send` : "Link only, ready to send"}</span></span>
           </a>
           <button type="button" className={row} onClick={copy}>
             <span className={iconBubble}>{copied ? <IconCheck size={18} /> : <IconLink size={18} />}</span>
-            <span><span className="block text-sm font-bold text-ink">{copied ? "Link copied" : "Copy link"}</span>
-            <span className="block text-[12.5px] text-warmgrey">Paste it anywhere</span></span>
+            <span><span className="block text-sm font-bold text-ink">{copied ? "Copied" : extras ? `Copy link + ${extras}` : "Copy link"}</span>
+            <span className="block text-[12.5px] text-warmgrey">{extras ? "Full message, ready to paste" : "Paste it anywhere"}</span></span>
           </button>
           {qrUrl && (
             <>
@@ -80,7 +89,7 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl }) {
                     className="mx-auto h-44 w-44" />
                 )}
                 <p className="mt-2 font-serif text-lg text-ink">{title}</p>
-                <p className="text-[12px] text-warmgrey">Scan to open the gallery</p>
+                <p className="text-[12px] text-warmgrey">{qrCaption}</p>
               </div>
               <a className={row} href={qrUrl} download>
                 <span className={iconBubble}><IconQr size={18} /></span>

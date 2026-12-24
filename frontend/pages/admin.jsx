@@ -9,6 +9,7 @@ import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchB
 import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
+import { qrPngDataUrl } from "../lib/qrcode";
 import CoverImage from "../components/CoverImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
 import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX, IconImage, IconQr, IconUsers } from "../components/icons";
@@ -117,6 +118,7 @@ function relativeAge(value) {
   const years = Math.floor(months / 12);
   return `${years} year${years === 1 ? "" : "s"} ago`;
 }
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const GALLERY_SORTS = [
   ["updated", "Recently Updated"],
   ["created", "Recently Created"],
@@ -144,8 +146,10 @@ function QrImage({ src, alt }) {
 
 // Upload-folder picker: shared custom Dropdown (no native <select>).
 function FolderMenu({ value, options, onChange }) {
+  const opts = options.map((o) =>
+    o === "General" ? { value: "General", label: "General (unfiled)" } : o);
   return (
-    <Dropdown value={value} options={options} onChange={onChange}
+    <Dropdown value={value} options={opts} onChange={onChange}
       id="gallery-folder-menu-button" ariaLabel="Upload into folder"
       dividerBefore="Custom…" className="w-full min-w-0 sm:w-auto sm:min-w-[11rem]"
       buttonClassName="rounded-full" />
@@ -166,6 +170,14 @@ export default function AdminPage() {
   const [usersLoading, setUsersLoading] = useState(false);
   const [defaultContactInput, setDefaultContactInput] = useState(null);
   const [defaultContactNote, setDefaultContactNote] = useState("");
+  const [defaultContactSaving, setDefaultContactSaving] = useState(false);
+  const [pinVisible, setPinVisible] = useState(false);
+  const [rearrangeMode, setRearrangeMode] = useState(false);
+  const [downloadState, setDownloadState] = useState(null); // {album,done,total}
+  const downloadCancelRef = useRef(false);
+  const editorSnapshotRef = useRef(null);
+  const galleryRequestRef = useRef(0);
+  const prevGalleryIdRef = useRef(null);
 
   // ---- couple's gallery ----
   const [galleryMedia, setGalleryMedia] = useState([]);
@@ -284,7 +296,7 @@ export default function AdminPage() {
     setGalleriesView(view);
     try { localStorage.setItem("dknott:galleries-view", view); } catch {}
   };
-  const toggleGalleryOnline = async () => { if (!selectedGallery || onlineBusy) return; const v = selectedGallery.is_online === false; if (demoAdmin) { setGalleries((gs)=>gs.map((g)=>g.id===selectedGallery.id?{...g,is_online:v,is_live:v}:g)); return; } setOnlineBusy(true); try { const d = await updateGallerySettings(selectedGallery.id,{is_online:v}); if(d.gallery) setGalleries((gs)=>gs.map((g)=>g.id===d.gallery.id?{...g,...d.gallery}:g)); } catch(e){ setError(e.message); } finally { setOnlineBusy(false); } };
+  const toggleGalleryOnline = async () => { if (!selectedGallery || onlineBusy || selectedGallery.access === "view") return; const v = selectedGallery.is_online === false; if (demoAdmin) { setGalleries((gs)=>gs.map((g)=>g.id===selectedGallery.id?{...g,is_online:v,is_live:v}:g)); return; } setOnlineBusy(true); try { const d = await updateGallerySettings(selectedGallery.id,{is_online:v}); if(d.gallery) setGalleries((gs)=>gs.map((g)=>g.id===d.gallery.id?{...g,...d.gallery}:g)); } catch(e){ setError(e.message); } finally { setOnlineBusy(false); } };
   const [logoOverride, setLogoOverride] = useState("");
   const [galleryCreating, setGalleryCreating] = useState(false);
 
@@ -362,6 +374,9 @@ export default function AdminPage() {
 
   const selectedGallery =
     galleries.find((g) => g.id === selectedGalleryId) || null;
+  // View-only collaborators can preview/share; every edit control is
+  // hidden or disabled for them (backend also rejects writes).
+  const canEditGallery = selectedGallery?.access !== "view";
   const wsTheme = resolveGalleryTheme(selectedGallery?.theme) || GALLERY_THEMES.find((t)=>t.id==="wine");
   const wsVars = {
     backgroundColor: wsTheme.ground, backgroundImage: wsTheme.gradient, color: wsTheme.text,
@@ -468,9 +483,10 @@ export default function AdminPage() {
     };
   }, []);
 
+  const requestCloseEditorRef = useRef(null);
   useEffect(() => {
     if (!wmEditingId) return;
-    const onKey = (e) => { if (e.key === "Escape") { setWmEditingId(null); setWmNote(""); } };
+    const onKey = (e) => { if (e.key === "Escape") requestCloseEditorRef.current?.(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [wmEditingId]);
@@ -497,15 +513,22 @@ export default function AdminPage() {
   };
 
   useEffect(() => {
+    if (error) showAdminToast(error);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [error]);
+
+  useEffect(() => {
     if (tab === "gallery") loadGalleries();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
   const refreshGallery = async (galleryId, silent = false) => {
     if (demoAdmin || router.query.demo === "1") return;
+    const req = ++galleryRequestRef.current;
     if (!silent) setGalleryLoading(true);
     try {
       const data = await listGalleryMedia(galleryId);
+      if (req !== galleryRequestRef.current) return; // a newer gallery won
       setGalleryMedia(data.media || []);
       setGalleries((prev) =>
         prev.map((g) =>
@@ -522,9 +545,9 @@ export default function AdminPage() {
         )
       );
     } catch (err) {
-      setError(err.message);
+      if (req === galleryRequestRef.current) setError(err.message);
     } finally {
-      if (!silent) setGalleryLoading(false);
+      if (!silent && req === galleryRequestRef.current) setGalleryLoading(false);
     }
   };
 
@@ -548,20 +571,62 @@ export default function AdminPage() {
   // lib/api.js whenever auth state is touched.
 
   useEffect(() => {
+    // Cross-gallery stale state: nothing from the previous gallery may
+    // act on, or show inside, the next one.
+    const prev = prevGalleryIdRef.current;
+    prevGalleryIdRef.current = selectedGalleryId;
+    if (prev && prev !== selectedGalleryId) {
+      galleryRequestRef.current += 1; // invalidate in-flight media loads
+      setGalleryMedia([]);
+      if (!demoAdmin) setGalleryLoading(true);
+    }
     setBulkFolder("");
     setDeleteGalleryConfirm(null);
     setSavedPin({ galleryId: null, pin: "" });
     setPasscodeNote("");
+    setPasscodeInput("");
+    setPinVisible(false);
     setCoverNote("");
     setRenameEditing(false);
     setRenameNote("");
     setWmEditingId(null);
     setWmNote("");
+    setSelectedMedia([]);
+    setSelectMode(false);
+    setRearrangeMode(false);
+    setViewerIndex(null);
+    setMenuItem(null);
+    setInsightsVisitors([]);
+    setDetailTab("albums");
+    setShareOpen(false);
+    setAlbumShare(null);
+    setEditMenuOpen(false);
+    setAlbumMenuOpen(false);
+    setEditDialog(null);
+    setAlbumDialog(null);
+    setFolderDelete(null);
+    setConfirmDialog(null);
+    setGalleryFolder("General");
+    setGalleryFolderCustom("");
+    setGalleryFolderFilter("All");
+    setMediaSearch("");
+    setNewFolderName("");
+    setBrokenPreviewIds(new Set());
+    setDragMediaId(null);
+    setGalleryNote("");
+    setGalleryCopied(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGalleryId]);
 
+  const demoBlocked = (what) => {
+    if (!demoAdmin) return false;
+    showAdminToast(`Demo preview — ${what} is disabled and nothing was sent.`);
+    return true;
+  };
+
   const handleCreateGallery = async (e) => {
     e.preventDefault();
+    if (demoBlocked("creating galleries")) return;
     if (!newGalleryName.trim() || galleryCreating) return;
     setGalleryCreating(true);
     setError("");
@@ -581,7 +646,8 @@ export default function AdminPage() {
   };
 
   const handleDeleteGallery = async () => {
-    if (!selectedGallery || deleteGalleryConfirm?.busy) return;
+    if (demoBlocked("deleting galleries")) { setDeleteGalleryConfirm(null); return; }
+    if (!selectedGallery || deleteGalleryConfirm?.busy || !canEditGallery) return;
     setDeleteGalleryConfirm({ busy: true, error: "" });
     setError("");
     try {
@@ -592,7 +658,7 @@ export default function AdminPage() {
       setSelectedGalleryId(rest.length > 0 ? rest[0].id : null);
       setGalleryMedia([]);
       setDeleteGalleryConfirm(null);
-      setGalleryNote(`Deleted gallery "${selectedGallery.name}".`);
+      showAdminToast(`Deleted gallery "${selectedGallery.name}".`);
     } catch (err) {
       setDeleteGalleryConfirm({ busy: false, error: err.message });
       setError(err.message);
@@ -601,7 +667,11 @@ export default function AdminPage() {
 
   const handleCreateFolder = async (nameRaw) => {
     const name = (nameRaw || "").trim();
-    if (!selectedGalleryId || !name || folderCreating) return;
+    if (!selectedGalleryId || !name || folderCreating || !canEditGallery) return;
+    if (name === "All" || name === "General") {
+      setError(`"${name}" is a built-in album name — pick another name.`);
+      return;
+    }
     setFolderCreating(true); setError("");
     try {
       const data = demoAdmin
@@ -612,14 +682,15 @@ export default function AdminPage() {
       setGalleryFolder(name);
       setGalleryFolderFilter(name);
       setNewFolderName(""); setGalleryFolderCustom("");
-      setGalleryNote(`Folder "${name}" created — upload into it above.`);
+      showAdminToast(`Folder "${name}" created — upload into it in the photo tray.`);
     } catch (err) { setError(err.message); }
     finally { setFolderCreating(false); }
   };
 
   const handleSavePasscode = async (e) => {
     e.preventDefault();
-    if (!selectedGalleryId) return;
+    if (demoBlocked("changing the PIN")) return;
+    if (!selectedGalleryId || !canEditGallery) return;
     const pin = passcodeInput.trim();
     if (!/^\d{4}$/.test(pin)) {
       setError("The PIN must be exactly 4 digits.");
@@ -657,6 +728,34 @@ export default function AdminPage() {
     }
   };
 
+  const handleRemovePasscode = () => {
+    if (!selectedGallery?.has_passcode || passcodeSaving) return;
+    setConfirmDialog({
+      title: "Remove the gallery PIN?",
+      body: "The gallery stays locked and guests cannot open it until you set a new PIN. The couple is signed out immediately.",
+      confirmLabel: "Remove PIN",
+      onConfirm: async () => {
+        if (demoBlocked("removing the PIN")) { setConfirmDialog(null); return; }
+        setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
+        setPasscodeSaving(true);
+        try {
+          const data = await setGalleryPasscode(selectedGalleryId, "");
+          setGalleries((prev) => prev.map((g) =>
+            g.id === selectedGalleryId
+              ? { ...g, has_passcode: data.has_passcode, pin_display: null, gallery_url: data.gallery_url }
+              : g));
+          if (data.gallery) setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId ? { ...g, ...data.gallery } : g));
+          setSavedPin({ galleryId: null, pin: "" });
+          setPasscodeInput("");
+          setPasscodeNote("PIN removed — the gallery stays locked until a new one is set.");
+          setConfirmDialog(null);
+        } catch (err) {
+          setConfirmDialog((d) => d && { ...d, busy: false, error: err.message });
+        } finally { setPasscodeSaving(false); }
+      },
+    });
+  };
+
   // WhatsApp share message: gallery link + the PIN remembered for this
   // gallery on this browser (if any) + Dknott's Instagram and YouTube.
   // Share link (OG preview image) — direct gallery link shows no
@@ -678,7 +777,8 @@ export default function AdminPage() {
   };
 
   const handleSetCover = async (mediaId) => {
-    if (!selectedGalleryId || coverSaving) return;
+    if (demoBlocked("changing the display picture")) return;
+    if (!selectedGalleryId || coverSaving || !canEditGallery) return;
     setCoverSaving(true);
     setCoverNote("");
     setError("");
@@ -707,7 +807,8 @@ export default function AdminPage() {
   // therefore the share link and QR code) stays the same.
   const handleRenameGallery = async (e) => {
     e.preventDefault();
-    if (!selectedGalleryId || renameSaving) return;
+    if (demoBlocked("renaming galleries")) return;
+    if (!selectedGalleryId || renameSaving || !canEditGallery) return;
     const name = renameInput.trim();
     if (!name) {
       setError("Please enter the couple's name.");
@@ -745,7 +846,7 @@ export default function AdminPage() {
     setEditMenuOpen(false); setAlbumMenuOpen(false);
   };
   const saveGalleryField = async (fields, msg) => {
-    if (!selectedGallery) return;
+    if (!selectedGallery || !canEditGallery || dialogBusy) return;
     setDialogBusy(true); setDialogError("");
     try {
       if (demoAdmin) patchGalleryLocal(selectedGallery.id, fields);
@@ -758,7 +859,7 @@ export default function AdminPage() {
     finally { setDialogBusy(false); }
   };
   const handleAlbumLock = async (album, locked) => {
-    if (!selectedGallery) return;
+    if (!selectedGallery || !canEditGallery) return;
     setAlbumMenuOpen(false);
     try {
       if (demoAdmin) {
@@ -777,7 +878,15 @@ export default function AdminPage() {
   const handleAlbumRename = async () => {
     const album = activeFolderFilter;
     const name = dialogValue.trim();
-    if (!selectedGallery || !name || album === "All") return;
+    if (!selectedGallery || !name || album === "All" || !canEditGallery) return;
+    if (album === "General") {
+      setDialogError("General is the built-in unfiled album and can't be renamed. Move its photos into a named album instead.");
+      return;
+    }
+    if (name === "All" || name === "General") {
+      setDialogError(`"${name}" is a built-in album name — pick another name.`);
+      return;
+    }
     setDialogBusy(true); setDialogError("");
     try {
       if (demoAdmin) {
@@ -800,7 +909,7 @@ export default function AdminPage() {
   };
   const handleAlbumCover = async (mediaId) => {
     const album = activeFolderFilter;
-    if (!selectedGallery || album === "All") return;
+    if (!selectedGallery || album === "All" || !canEditGallery) return;
     setDialogBusy(true); setDialogError("");
     try {
       if (demoAdmin) {
@@ -817,21 +926,30 @@ export default function AdminPage() {
     finally { setDialogBusy(false); }
   };
   const handleDownloadAlbum = async (album) => {
-    if (!selectedGallery) return;
+    if (!selectedGallery || downloadState) return;
     setAlbumMenuOpen(false);
+    downloadCancelRef.current = false;
     try {
       const files = demoAdmin
         ? albumItems(album).map((m) => ({ filename: m.filename, download_url: m.url }))
         : (await albumDownloadList(selectedGallery.id, album)).files || [];
       if (!files.length) { showAdminToast(`"${album}" has no downloadable files yet.`); return; }
-      showAdminToast(`Downloading ${files.length} file${files.length === 1 ? "" : "s"} from "${album}"…`);
+      setDownloadState({ album, done: 0, total: files.length });
+      let done = 0;
       for (const f of files) {
+        if (downloadCancelRef.current) break;
         const a = document.createElement("a");
         a.href = f.download_url; a.download = f.filename || "";
         document.body.appendChild(a); a.click(); a.remove();
+        done += 1;
+        setDownloadState({ album, done, total: files.length });
         await new Promise((r) => setTimeout(r, 400));
       }
+      showAdminToast(downloadCancelRef.current
+        ? `Download stopped — ${done} of ${files.length} files from "${album}" were sent to your browser.`
+        : `Sent ${files.length} file${files.length === 1 ? "" : "s"} from "${album}" to your browser downloads.`);
     } catch (e) { setError(e.message); }
+    finally { setDownloadState(null); }
   };
   const handleLightRoomCopy = async (album) => {
     setAlbumMenuOpen(false);
@@ -864,14 +982,45 @@ export default function AdminPage() {
   // Logo size editor: open it for one photo, then apply the slider
   // value to that photo alone or to every photo in the gallery.
   const openWatermarkEditor = (m) => {
+    if (!canEditGallery) return;
+    const initial = {
+      editParams: { ...DEFAULT_EDIT, ...(m.edit || {}) },
+      wmSize: m.wm_size || 9,
+      wmPosition: m.wm_position || "left",
+      logoOverride: m.logo_override || "",
+    };
+    editorSnapshotRef.current = initial;
     setWmEditingId(m.id);
-    setWmSize(m.wm_size || 9);
-    setWmPosition(m.wm_position || "left");
-    setEditParams({ ...DEFAULT_EDIT, ...(m.edit || {}) });
-    setLogoOverride(m.logo_override || "");
+    setWmSize(initial.wmSize);
+    setWmPosition(initial.wmPosition);
+    setEditParams(initial.editParams);
+    setLogoOverride(initial.logoOverride);
     setWmNote("");
     setError("");
   };
+  const editorDirty = () => {
+    const snap = editorSnapshotRef.current;
+    if (!snap) return false;
+    return JSON.stringify(editParams) !== JSON.stringify(snap.editParams)
+      || wmSize !== snap.wmSize || wmPosition !== snap.wmPosition
+      || logoOverride !== snap.logoOverride;
+  };
+  const closeEditorNow = () => {
+    editorSnapshotRef.current = null;
+    setWmEditingId(null);
+    setWmNote("");
+  };
+  const requestCloseEditor = () => {
+    if (wmSaving || confirmDialog) return;
+    if (!editorDirty()) { closeEditorNow(); return; }
+    setConfirmDialog({
+      title: "Discard unsaved edits?",
+      body: "You changed this photo but haven't applied the changes. Closing now discards them.",
+      confirmLabel: "Discard edits",
+      onConfirm: () => { setConfirmDialog(null); closeEditorNow(); },
+    });
+  };
+  requestCloseEditorRef.current = requestCloseEditor;
 
   // Editor preview: show the already-cached delivered photo FIRST so
   // the pane is never blank, then upgrade to the clean original in the
@@ -942,7 +1091,7 @@ export default function AdminPage() {
       if (data.media) {
         setGalleryMedia((prev) => prev.map((p) => (p.id === m.id ? data.media : p)));
         setBrokenPreviewIds((s) => { const n = new Set(s); n.delete(m.id); return n; });
-        setGalleryNote(`${m.filename} reprocessed — preview is ready.`);
+        showAdminToast(`${m.filename} reprocessed — preview is ready.`);
         if (wmEditingId === m.id) startPreview(data.media);
       }
     } catch (err) {
@@ -952,7 +1101,8 @@ export default function AdminPage() {
   };
 
   const handleApplyWatermark = async (scope) => {
-    if (!selectedGalleryId || !wmEditingId || wmSaving) return;
+    if (demoBlocked("applying photo edits")) return;
+    if (!selectedGalleryId || !wmEditingId || wmSaving || !canEditGallery) return;
     setWmSaving(true);
     setWmNote("");
     setError("");
@@ -973,6 +1123,9 @@ export default function AdminPage() {
           ? `Logo set to ${wmSize}% on ${updated.length} photo${updated.length === 1 ? "" : "s"}.`
           : `Edit + logo applied to this photo.`
       );
+      if (scope !== "all") {
+        editorSnapshotRef.current = { editParams, wmSize, wmPosition, logoOverride };
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -980,8 +1133,20 @@ export default function AdminPage() {
     }
   };
 
+  const confirmApplyLogoToAll = () => {
+    const count = galleryMedia.filter((m) => m.media_type !== "video").length;
+    setConfirmDialog({
+      title: "Apply logo to all photos?",
+      body: `Logo size ${wmSize}% (${wmPosition === "right" ? "bottom right" : "bottom left"}) will be applied to all ${count} photos in this gallery. Crop, filter and other edits on this photo are NOT copied.`,
+      confirmLabel: "Apply logo to all",
+      danger: false,
+      onConfirm: () => { setConfirmDialog(null); handleApplyWatermark("all"); },
+    });
+  };
+
   const handleResetWatermark = async () => {
-    if (!selectedGalleryId || !wmEditingId || wmSaving) return;
+    if (demoBlocked("resetting photo edits")) return;
+    if (!selectedGalleryId || !wmEditingId || wmSaving || !canEditGallery) return;
     setWmSaving(true);
     setWmNote("");
     setError("");
@@ -993,6 +1158,10 @@ export default function AdminPage() {
       );
       setWmSize(9);
       setWmPosition("left");
+      setLogoOverride("");
+      editorSnapshotRef.current = {
+        editParams: DEFAULT_EDIT, wmSize: 9, wmPosition: "left", logoOverride: "",
+      };
       setWmNote("Edit cleared, logo reset to standard on this photo.");
     } catch (err) {
       setError(err.message);
@@ -1027,7 +1196,8 @@ export default function AdminPage() {
   };
 
   const handleGalleryFiles = async (files) => {
-    if (!selectedGalleryId || !files.length || galleryUploading) return;
+    if (demoBlocked("uploading")) return;
+    if (!selectedGalleryId || !files.length || galleryUploading || !canEditGallery) return;
     galleryCancelRef.current = false;
     galleryXhrRef.current = new Set();
     setGalleryUploading(true);
@@ -1081,6 +1251,7 @@ export default function AdminPage() {
   };
 
   const handleDeleteGalleryItem = (item) => {
+    if (!canEditGallery) return;
     setConfirmDialog({
       title: "Delete this photo?",
       body: `"${item.filename}" will be permanently removed from the couple's gallery.`,
@@ -1213,6 +1384,7 @@ export default function AdminPage() {
         <div className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-16 pt-[88px] sm:px-8 sm:pt-24 lg:grid-cols-[72px_minmax(0,1fr)] lg:gap-6 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
           <aside className="group/sidebar relative z-30 min-w-0 lg:sticky lg:top-24 lg:self-start">
+            <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-10 items-center justify-end bg-[linear-gradient(90deg,transparent,#FAF7F2)] pr-0.5 text-warmgrey lg:hidden">›</span>
             <nav aria-label="Studio" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:absolute lg:left-0 lg:top-0 lg:mx-0 lg:w-[64px] lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory/95 lg:p-2 lg:shadow-soft lg:backdrop-blur lg:transition-[width] lg:duration-300 lg:ease-out lg:hover:w-[224px] lg:hover:shadow-float lg:focus-within:w-[224px] lg:focus-within:shadow-float">
               {[
                 {
@@ -1289,11 +1461,11 @@ export default function AdminPage() {
                 <p className="hidden whitespace-nowrap px-3 pb-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey opacity-0 transition-opacity duration-200 lg:block group-hover/sidebar:opacity-100 group-focus-within/sidebar:opacity-100">
                   Account
                 </p>
-                <div className="hidden items-center gap-3 px-2 pb-2 lg:flex" title={me?.email || me?.name || "Account"}>
+                <div className="flex shrink-0 items-center gap-2 px-1 lg:gap-3 lg:px-2 lg:pb-2" title={me?.email || me?.name || "Account"}>
                   <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-wine text-sm font-bold text-ivory">
                     {(me?.name || "D").trim().charAt(0).toUpperCase()}
                   </span>
-                  <span className="min-w-0 whitespace-nowrap text-sm text-warmgrey opacity-0 transition-opacity duration-200 group-hover/sidebar:opacity-100 group-focus-within/sidebar:opacity-100">
+                  <span className="min-w-0 whitespace-nowrap text-sm text-warmgrey transition-opacity duration-200 lg:opacity-0 group-hover/sidebar:lg:opacity-100 group-focus-within/sidebar:lg:opacity-100">
                     <span className="block truncate font-semibold text-ink">{me?.name}</span>
                     {me?.email ? <span className="block max-w-[150px] truncate text-[13px]">{me.email}</span> : null}
                   </span>
@@ -1371,8 +1543,12 @@ export default function AdminPage() {
             )}
 
           {error && (
-            <div className="mt-4 rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-sm font-medium text-[#B32626]">
-              {error}
+            <div role="alert" className="sticky top-[76px] z-40 mt-4 flex items-center gap-3 rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-2 text-sm font-medium text-[#B32626] shadow-soft sm:top-24">
+              <span className="min-w-0 flex-1 py-1.5">{error}</span>
+              <button type="button" aria-label="Dismiss error" onClick={() => setError("")}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition hover:bg-white">
+                <IconX size={16} />
+              </button>
             </div>
           )}
 
@@ -1393,19 +1569,31 @@ export default function AdminPage() {
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                <Dropdown value={gallerySort} ariaLabel="Sort galleries"
-                  options={GALLERY_SORTS.map(([value, label]) => ({ value, label }))}
+                <Dropdown value={gallerySort} ariaLabel={`Sort galleries, currently ${GALLERY_SORTS.find(([k]) => k === gallerySort)?.[1]} ${gallerySortDir === "asc" ? "ascending" : "descending"}. Tap the same sort again to reverse.`}
+                  options={GALLERY_SORTS.map(([value, label]) => ({
+                    value,
+                    label: value === gallerySort
+                      ? `${label} ${gallerySortDir === "asc" ? "↑" : "↓"}`
+                      : label,
+                  }))}
                   onChange={pickGallerySort}
                   buttonClassName="rounded-full" className="shrink-0" />
+                <span className="text-[12.5px] font-semibold text-warmgrey" aria-hidden="true">
+                  {gallerySort === "name"
+                    ? (gallerySortDir === "asc" ? "A → Z" : "Z → A")
+                    : gallerySort === "albums" || gallerySort === "images"
+                      ? (gallerySortDir === "asc" ? "Fewest first" : "Most first")
+                      : (gallerySortDir === "asc" ? "Oldest first" : "Newest first")}
+                </span>
                 <SearchBar className="min-w-[180px] flex-1 sm:max-w-xs" id="gallery-search" value={gallerySearch}
                   onChange={setGallerySearch}
-                  placeholder="Search"
+                  placeholder="Search name or PIN…"
                   resultCount={filteredGalleries.length} totalCount={galleries.length} />
                 <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-hairline bg-white p-1" role="group" aria-label="Galleries view">
                   {[["list", "List view", "☰"], ["grid", "Grid view", "▦"]].map(([v, label, glyph]) => (
                     <button key={v} type="button" aria-label={label} aria-pressed={galleriesView === v}
                       onClick={() => pickGalleriesView(v)}
-                      className={`flex h-10 w-11 items-center justify-center rounded-full text-[15px] transition ${
+                      className={`flex h-11 w-11 items-center justify-center rounded-full text-[15px] transition ${
                         galleriesView === v ? "bg-wine font-bold text-ivory" : "text-warmgrey hover:text-ink"}`}>
                       {glyph}
                     </button>
@@ -1433,14 +1621,21 @@ export default function AdminPage() {
                 </span>
                 <button type="submit" aria-label="Create gallery"
                   disabled={galleryCreating || !newGalleryName.trim()}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] text-lg font-bold text-ivory transition disabled:opacity-40"
+                  className="flex min-h-[48px] shrink-0 items-center justify-center gap-1 rounded-full px-4 text-sm font-bold text-ivory transition disabled:opacity-40 sm:px-5"
                   style={{ backgroundColor: TEAL }}>
-                  {galleryCreating ? "…" : "+"}
+                  {galleryCreating ? "Creating…" : "+ Create"}
                 </button>
               </form>
 
               {galleriesView === "grid" ? (
               <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+                {galleries.length === 0 && (
+                  <div className="col-span-full rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
+                    <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
+                      No galleries yet. Create the first one above — all it needs is the couple&apos;s name.
+                    </p>
+                  </div>
+                )}
                 {galleries.length > 0 && filteredGalleries.length === 0 && (
                   <div className="col-span-full rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
                     <p className="text-sm font-medium" style={{ color: PAPER }}>No gallery matches “{gallerySearch}”.</p>
@@ -1467,7 +1662,7 @@ export default function AdminPage() {
                       <span className="block px-3.5 py-3">
                         <span style={serif} className="block truncate text-[17px] leading-tight" title={g.name}>{g.name}</span>
                         <span className="mt-1 block text-[12px]" style={{ color: MUTED }}>
-                          {relativeAge(g.updated_at || g.created_at)} · {g.albums_count ?? (g.folders?.length || 0)} albums · {g.images_count ?? g.media_count ?? 0} images · {g.videos_count ?? 0} videos
+                          {relativeAge(g.updated_at || g.created_at)} · {plural(g.albums_count ?? (g.folders?.length || 0), "album")} · {plural(g.images_count ?? g.media_count ?? 0, "image")} · {plural(g.videos_count ?? 0, "video")}
                         </span>
                         <span className="mt-1 block text-[12px] font-semibold" style={{ color: PAPER }}>
                           {g.pin_display ? `PIN ${g.pin_display}` : g.has_passcode ? "PIN ••••" : "No PIN yet"}
@@ -1562,7 +1757,7 @@ export default function AdminPage() {
                         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]" style={{ color: MUTED }}>
                           <span>{relativeAge(g.updated_at || g.created_at) || dateLabel}</span>
                           <span aria-hidden="true">·</span>
-                          <span>{g.albums_count ?? (g.folders?.length || 0)} albums · {g.images_count ?? fileCount} images · {g.videos_count ?? 0} videos</span>
+                          <span>{plural(g.albums_count ?? (g.folders?.length || 0), "album")} · {plural(g.images_count ?? fileCount, "image")} · {plural(g.videos_count ?? 0, "video")}</span>
                           <span className="inline-flex items-center gap-1.5 font-bold sm:hidden" style={{ color: status.fg }}>
                             <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: status.dot }} />
                             {status.label}
@@ -1619,6 +1814,11 @@ export default function AdminPage() {
 
               {selectedGallery && (
                 <>
+                  {!canEditGallery && (
+                    <p className="mb-4 rounded-[16px] bg-lavender px-4 py-3 text-sm font-medium text-ink" role="status">
+                      You have view access to this gallery — you can preview and share it, but editing, uploading and deleting are disabled.
+                    </p>
+                  )}
                   {/* ticket card — dark premium: deep panel, paper text,
                       teal accents, same ticket shape (notches + dashed stub) */}
                   <div
@@ -1663,6 +1863,7 @@ export default function AdminPage() {
                           <h2 style={serif} className="text-[28px] font-normal leading-tight">
                             {selectedGallery.name}
                           </h2>
+                          {canEditGallery && (
                           <button
                             onClick={() => {
                               setRenameInput(selectedGallery.name);
@@ -1674,6 +1875,7 @@ export default function AdminPage() {
                           >
                             Rename
                           </button>
+                          )}
                         </div>
                       )}
                       {renameNote && (
@@ -1750,6 +1952,7 @@ export default function AdminPage() {
                         title={selectedGallery.name} url={shareUrlFor(selectedGallery)}
                         text={whatsappShareText(selectedGallery)}
                         qrUrl={galleryQrUrl(selectedGallery.slug)} />
+                      {canEditGallery && (
                       <form onSubmit={handleSavePasscode} className="mt-6">
                         <label
                           htmlFor="gallery-passcode"
@@ -1759,9 +1962,10 @@ export default function AdminPage() {
                           Gallery PIN — 4 digits (changing it signs the couple
                           out immediately)
                         </label>
-                        <div className="mt-1.5 flex gap-2">
+                        <div className="mt-1.5 flex flex-wrap gap-2">
                           <input
                             id="gallery-passcode"
+                            type={pinVisible ? "text" : "password"}
                             value={passcodeInput}
                             onChange={(e) =>
                               setPasscodeInput(
@@ -1772,18 +1976,37 @@ export default function AdminPage() {
                             inputMode="numeric"
                             maxLength={4}
                             autoComplete="off"
-                            className={`${fieldCls} min-w-0 flex-1 tracking-[0.3em]`}
+                            className={`${fieldCls} min-w-[150px] flex-1 tracking-[0.3em]`}
                             style={{ color: PAPER }}
                           />
+                          <button type="button" aria-pressed={pinVisible}
+                            aria-label={pinVisible ? "Hide PIN" : "Show PIN"}
+                            onClick={() => setPinVisible(!pinVisible)}
+                            className={`${btnOutlineCls} shrink-0 px-3.5 py-2.5 text-[13px]`}
+                            style={{ color: PAPER }}>
+                            {pinVisible ? "Hide" : "Show"}
+                          </button>
                           <button
                             type="submit"
-                            disabled={passcodeSaving || !passcodeInput.trim()}
+                            disabled={passcodeSaving || passcodeInput.length !== 4}
                             className={`${btnTealCls} shrink-0 px-4 py-2.5`}
                             style={{ backgroundColor: TEAL, color: "#ffffff" }}
                           >
-                            {passcodeSaving ? "…" : "Change"}
+                            {passcodeSaving ? "Saving…" : selectedGallery.has_passcode ? "Change" : "Set PIN"}
                           </button>
+                          {selectedGallery.has_passcode && (
+                            <button type="button" disabled={passcodeSaving}
+                              onClick={handleRemovePasscode}
+                              className="inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-4 py-2.5 text-sm font-semibold text-[#B32626] transition hover:bg-[#FBE4E4] disabled:opacity-50">
+                              Remove PIN
+                            </button>
+                          )}
                         </div>
+                        {passcodeInput.length > 0 && passcodeInput.length !== 4 && (
+                          <p className="mt-2 text-[13px] font-medium" style={{ color: MUTED }}>
+                            {4 - passcodeInput.length} more digit{passcodeInput.length === 3 ? "" : "s"} needed.
+                          </p>
+                        )}
                         {passcodeNote ? (
                           <p className="mt-2 text-[13px]" style={{ color: TEAL_BRIGHT }}>{passcodeNote}</p>
                         ) : (
@@ -1799,6 +2022,7 @@ export default function AdminPage() {
                           </p>
                         )}
                       </form>
+                      )}
 
                       {/* WhatsApp display picture */}
                       <div className="mt-6 border-t border-hairline pt-5">
@@ -1839,11 +2063,11 @@ export default function AdminPage() {
                               <p className="mt-0.5 truncate text-[13px]" style={{ color: MUTED }}>
                                 {dpMedia.filename}
                               </p>
-                              {selectedGallery.cover_media_id && (
+                              {canEditGallery && selectedGallery.cover_media_id && (
                                 <button
                                   onClick={() => handleSetCover(null)}
                                   disabled={coverSaving}
-                                  className="mt-1 text-[13px] font-medium underline-offset-2 hover:underline disabled:opacity-50"
+                                  className="mt-1 inline-flex min-h-[44px] items-center text-[13px] font-medium underline-offset-2 hover:underline disabled:opacity-50"
                                   style={{ color: TEAL_BRIGHT }}
                                 >
                                   Reset to first photo
@@ -1915,10 +2139,11 @@ export default function AdminPage() {
                       <div className="min-w-[170px] flex-1">
                         <h2 style={serif} className="truncate text-[24px] font-normal leading-tight sm:text-[28px]">{selectedGallery.name}</h2>
                         <p className="text-[12.5px] text-[var(--ws-muted)]">
-                          {galleryMedia.filter((m) => m.media_type !== "video").length} Images
-                          {galleryMedia.some((m) => m.media_type === "video") ? ` · ${galleryMedia.filter((m) => m.media_type === "video").length} Videos` : ""}
+                          {plural(galleryMedia.filter((m) => m.media_type !== "video").length, "image")}
+                          {galleryMedia.some((m) => m.media_type === "video") ? ` · ${plural(galleryMedia.filter((m) => m.media_type === "video").length, "video")}` : ""}
                         </p>
                       </div>
+                      {canEditGallery && (
                       <span className="relative">
                         <button type="button" aria-haspopup="menu" aria-expanded={editMenuOpen}
                           onClick={() => { setEditMenuOpen(!editMenuOpen); setAlbumMenuOpen(false); }}
@@ -1940,15 +2165,20 @@ export default function AdminPage() {
                           </span>
                         )}
                       </span>
+                      )}
                       <button type="button" onClick={() => setShareOpen(true)}
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
                         <IconShare size={16}/> Share</button>
-                      <span className="inline-flex items-center gap-2 rounded-full border border-[var(--ws-line)] py-1.5 pl-3.5 pr-1.5 text-[13px] font-bold">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ws-line)] py-0.5 pl-3.5 pr-0.5 text-[13px] font-bold"
+                        title={selectedGallery.is_live === false && selectedGallery.is_online !== false
+                          ? "Expired: the expiry date has passed, so guests can't open it even though the switch is on. Extend the expiry in Gallery settings."
+                          : undefined}>
                         Gallery {selectedGallery.is_live === false && selectedGallery.is_online !== false ? "Expired" : selectedGallery.is_online === false ? "Offline" : "Online"}
                         <button type="button" role="switch" aria-checked={selectedGallery.is_online !== false}
-                          aria-label="Gallery online" disabled={onlineBusy} onClick={toggleGalleryOnline}
-                          className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-50 ${selectedGallery.is_online === false ? "bg-[var(--ws-soft)]" : "bg-[#1F9D63]"}`}>
-                          <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${selectedGallery.is_online === false ? "left-1" : "left-[24px]"}`} />
+                          aria-label="Gallery online" disabled={onlineBusy || !canEditGallery} onClick={toggleGalleryOnline}
+                          className="relative h-11 w-14 shrink-0 rounded-full transition disabled:opacity-50">
+                          <span aria-hidden="true" className={`absolute inset-x-1 top-1/2 h-7 -translate-y-1/2 rounded-full transition ${selectedGallery.is_online === false ? "bg-[var(--ws-soft)]" : "bg-[#1F9D63]"}`} />
+                          <span className={`absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full bg-white shadow transition-all ${selectedGallery.is_online === false ? "left-2" : "left-[28px]"}`} />
                         </button>
                       </span>
                     </div>
@@ -1959,9 +2189,18 @@ export default function AdminPage() {
                         <button key={key} type="button" role="tab" aria-selected={detailTab === key}
                           onClick={() => {
                             setDetailTab(key);
+                            if (key === "insights") {
+                              setSelectMode(false); setRearrangeMode(false);
+                              setSelectedMedia([]); setMenuItem(null); setViewerIndex(null);
+                            }
                             if (key === "insights" && !demoAdmin) {
-                              getGallerySettings(selectedGallery.id)
-                                .then((d) => setInsightsVisitors(d.visitors || []))
+                              const gid = selectedGallery.id;
+                              getGallerySettings(gid)
+                                .then((d) => {
+                                  if (prevGalleryIdRef.current !== gid) return;
+                                  setInsightsVisitors(d.visitors || []);
+                                  if (d.gallery) patchGalleryLocal(gid, d.gallery);
+                                })
                                 .catch(() => {});
                             }
                           }}
@@ -1987,6 +2226,8 @@ export default function AdminPage() {
                         </div>
                         {!(selectedGallery.insights?.views) && (
                           <p className="mt-4 text-sm text-[var(--ws-muted)]">No views yet — share the link to start.</p>)}
+                        {insightsVisitors.length === 0 && (
+                          <p className="mt-4 text-sm text-[var(--ws-muted)]">No visitor details yet.</p>)}
                         {insightsVisitors.length > 0 && (
                           <ul className="mt-4 divide-y divide-[var(--ws-line)]">
                             {[...insightsVisitors].reverse().slice(0, 20).map((v, i) => (
@@ -2005,7 +2246,7 @@ export default function AdminPage() {
                         resultCount={visibleGalleryMedia.length}
                         totalCount={folderFilteredMedia.length} />
                     )}
-                    {mediaSearch.trim() && searchedFolders.length > 0 && (
+                    {detailTab !== "insights" && mediaSearch.trim() && searchedFolders.length > 0 && (
                       <FolderMatchChips
                         folders={searchedFolders.map((f) => {
                           const items = galleryMedia.filter((m) => (m.folder || "General") === f);
@@ -2019,19 +2260,21 @@ export default function AdminPage() {
                           return {
                             name: f,
                             count: items.length,
-                            cover: dpCover || albumCover,
-                            fallbackCover: albumCover || coverItem?.clean_url || null,
+                            cover: albumCover || dpCover,
+                            fallbackCover: coverItem?.clean_url || dpCover || null,
                           };
                         })}
                         onPick={(f) => { setGalleryFolderFilter(f); setGalleryFolder(f); setMediaSearch(""); }} />
                     )}
                     {detailTab !== "insights" && (
                       <div className="scrollbar-hide -mx-4 mt-3 flex gap-2.5 overflow-x-auto px-4 pb-2 pt-2.5 [scroll-padding-inline:16px] sm:-mx-6 sm:px-6 sm:[scroll-padding-inline:24px]" aria-label="Albums">
+                        {canEditGallery && (
                         <button type="button"
                           onClick={() => document.getElementById("new-album-name")?.focus()}
                           className="flex h-[86px] w-[118px] shrink-0 flex-col items-center justify-center gap-1 rounded-[16px] bg-[var(--ws-soft)] text-[12.5px] font-bold transition hover:bg-[var(--ws-card)]">
                           <IconPlus size={16}/> Create Album
                         </button>
+                        )}
                         {galleryFoldersPresent.map((f) => {
                           const items = galleryMedia.filter((m) => (m.folder || "General") === f);
                           const meta = (selectedGallery.album_meta || {})[f] || {};
@@ -2060,7 +2303,7 @@ export default function AdminPage() {
                         <span aria-hidden="true" className="w-1 shrink-0" />
                       </div>
                     )}
-                    <div className={`mt-2 flex flex-wrap items-center gap-2 ${detailTab === "insights" ? "hidden" : ""}`}>
+                    <div className={`mt-2 flex flex-wrap items-center gap-2 ${detailTab === "insights" || !canEditGallery ? "hidden" : ""}`}>
                       <input id="new-album-name" value={newFolderName}
                         onChange={(e) => setNewFolderName(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreateFolder(newFolderName); } }}
@@ -2074,7 +2317,7 @@ export default function AdminPage() {
 
                     {wmEditingId && (() => {
                       const editing = galleryMedia.find((p) => p.id === wmEditingId);
-                      const closeWm = () => { setWmEditingId(null); setWmNote(""); };
+                      const closeWm = requestCloseEditor;
                       return (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-3 sm:p-6" onClick={closeWm} role="dialog" aria-modal="true" aria-label="Photo editor">
                           <div className="relative flex h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-[24px] bg-ivory shadow-float md:h-[92vh]" onClick={(e) => e.stopPropagation()}>
@@ -2146,7 +2389,7 @@ export default function AdminPage() {
                                       <button key={value} type="button"
                                         onClick={() => setEditParams((e) => ({ ...e, filter: value }))}
                                         aria-pressed={editParams.filter === value}
-                                        className="min-h-[40px] rounded-full px-3.5 text-[13px] font-semibold"
+                                        className="min-h-[44px] rounded-full px-3.5 text-[13px] font-semibold"
                                         style={editParams.filter === value ? { backgroundColor: TEAL, color: "#fff" } : { backgroundColor: "#F3E4E7", color: PAPER }}>
                                         {text}
                                       </button>
@@ -2176,12 +2419,12 @@ export default function AdminPage() {
                                     {["free", "1:1", "4:3", "3:2", "16:9"].map((a) => (
                                       <button key={a} type="button"
                                         onClick={() => setEditParams((e) => ({ ...e, aspect: a }))}
-                                        className="min-h-[40px] rounded-full px-3.5 text-[13px] font-semibold"
+                                        className="min-h-[44px] rounded-full px-3.5 text-[13px] font-semibold"
                                         style={editParams.aspect === a ? { backgroundColor: TEAL, color: "#fff" } : { backgroundColor: "#F3E4E7", color: PAPER }}>
                                         {a === "free" ? "Free" : a}
                                       </button>
                                     ))}
-                                    <button type="button" className="min-h-[40px] rounded-full px-3.5 text-[13px] font-semibold"
+                                    <button type="button" className="min-h-[44px] rounded-full px-3.5 text-[13px] font-semibold"
                                       style={{ backgroundColor: "#F3E4E7", color: PAPER }}
                                       onClick={() => setEditParams((e) => ({ ...e, rotate: (e.rotate + 90) % 360 }))}>
                                       Rotate 90° ({editParams.rotate}°)
@@ -2201,7 +2444,7 @@ export default function AdminPage() {
                                     </label>
                                   ))}
                                   <button type="button" className={`${btnOutlineCls} mt-3 px-4 py-2`}
-                                    onClick={() => setEditParams(DEFAULT_EDIT)}>Reset edit</button>
+                                    onClick={() => { setEditParams(DEFAULT_EDIT); setLogoOverride(""); }}>Reset edit + logo choice</button>
                                 </div>
                                   {previewNote && <p className="mt-5 rounded-[14px] bg-wine-soft px-4 py-3 text-[12.5px] font-medium leading-relaxed text-wine">{previewNote}</p>}
                                   <p className="mt-4 text-xs leading-relaxed text-warmgrey">Everything previews live and updates as you change it. Applying re-renders the delivered photo; the original file stays untouched.</p>
@@ -2210,7 +2453,7 @@ export default function AdminPage() {
                                   {wmNote && <p className="mb-3 text-[13px] font-semibold" style={{ color: "#1F9D63" }} role="status">{wmNote}</p>}
                                   <div className="flex flex-col gap-2.5">
                                     <button onClick={() => handleApplyWatermark("one")} disabled={wmSaving} className={`${btnTealCls} w-full px-4 py-3`} style={{ backgroundColor: TEAL, color: "#ffffff" }}>{wmSaving ? "Saving…" : "Apply to this photo"}</button>
-                                    <button onClick={() => handleApplyWatermark("all")} disabled={wmSaving} className={`${btnOutlineCls} w-full px-4 py-3`} style={{ color: PAPER }}>Apply logo to all photos</button>
+                                    <button onClick={confirmApplyLogoToAll} disabled={wmSaving} className={`${btnOutlineCls} w-full px-4 py-3`} style={{ color: PAPER }}>Apply logo size/position to all photos…</button>
                                     <div className="grid grid-cols-2 gap-2.5">
                                       <button onClick={handleResetWatermark} disabled={wmSaving} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Reset edit + logo</button>
                                       <button onClick={closeWm} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Close</button>
@@ -2223,7 +2466,6 @@ export default function AdminPage() {
                         </div>
                       );
                     })()}
-                    <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
                     {folderDelete && (
                       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
                         role="dialog" aria-modal="true" aria-label={`Delete folder ${folderDelete.name}`}
@@ -2262,6 +2504,7 @@ export default function AdminPage() {
                                   setFolderDelete(null);
                                   if (d.folders) setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId ? { ...g, folders: d.folders } : g));
                                   setGalleryFolderFilter("All");
+                                  if (galleryFolder === folderDelete.name) setGalleryFolder("General");
                                   showAdminToast(`Deleted album ${d.folder} (${d.deleted} file(s)).`);
                                   refreshGallery(selectedGalleryId);
                                 } catch (e) {
@@ -2277,8 +2520,8 @@ export default function AdminPage() {
                     {detailTab !== "insights" && (
                       <div className="mt-4 flex flex-wrap items-center gap-2">
                         <button type="button" aria-pressed={activeFolderFilter === "All"}
-                          onClick={() => setGalleryFolderFilter("All")}
-                          className={`inline-flex min-h-[40px] items-center gap-2 rounded-full px-3.5 text-sm font-semibold transition ${
+                          onClick={() => { setGalleryFolderFilter("All"); setGalleryFolder("General"); }}
+                          className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-3.5 text-sm font-semibold transition ${
                             activeFolderFilter === "All" ? "bg-[var(--ws-card)] shadow-soft ring-1 ring-[var(--ws-line)]" : "hover:bg-[var(--ws-soft)]"}`}>
                           All
                           <span className="rounded-full bg-[var(--ws-soft)] px-2 py-0.5 text-[11px] font-bold">{galleryMedia.length}</span>
@@ -2292,17 +2535,22 @@ export default function AdminPage() {
                       </div>
                     )}
                     {(galleryMedia.length > 0 || activeFolderFilter !== "All") && detailTab !== "insights" && (
-                      <div className={`mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 ${selectMode ? "sticky top-3 z-30 rounded-[20px] bg-[var(--ws-card)] p-3 backdrop-blur-xl shadow-float backdrop-blur" : ""}`}>
-                        {(() => { const tb = selectMode ? "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]" : "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]";
-                          const toggleSelect = () => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); };
+                      <div className={`mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 ${(selectMode || rearrangeMode) ? "sticky top-3 z-30 rounded-[20px] bg-[var(--ws-card)] p-3 shadow-float backdrop-blur-xl" : ""}`}>
+                        {(() => { const tb = "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]";
+                          const tbOn = `${tb} bg-[var(--ws-soft)] ring-1 ring-[var(--ws-line)]`;
+                          const toggleSelect = () => { const next = !selectMode; setSelectMode(next); setRearrangeMode(false); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); };
+                          const toggleRearrange = () => { const next = !rearrangeMode; setRearrangeMode(next); setSelectMode(false); setSelectedMedia([]); };
                           return (<>
-                        {(visibleGalleryMedia.length > 0 || selectMode) && (<>
-                        <button type="button" className={tb} aria-pressed={selectMode} onClick={toggleSelect}>
-                          <IconCheck size={15}/> {selectMode ? "Done" : "Select mode"}
+                        {canEditGallery && (visibleGalleryMedia.length > 0 || selectMode || rearrangeMode) && (<>
+                        <button type="button" className={selectMode ? tbOn : tb} aria-pressed={selectMode} onClick={toggleSelect}>
+                          <IconCheck size={15}/> {selectMode ? "Done selecting" : "Select mode"}
                         </button>
-                        <button type="button" className={tb} aria-pressed={selectMode} onClick={() => { if (!selectMode) toggleSelect(); }}>
-                          <IconSliders size={15}/> Rearrange
+                        <button type="button" className={rearrangeMode ? tbOn : tb} aria-pressed={rearrangeMode} onClick={toggleRearrange}>
+                          <IconSliders size={15}/> {rearrangeMode ? "Done rearranging" : "Rearrange"}
                         </button>
+                        {rearrangeMode && (
+                          <span className="text-[12.5px] text-[var(--ws-muted)]">Drag photos, or use the ← → buttons on each photo.</span>
+                        )}
                         </>)}
                         <span className="relative ml-auto">
                           <button type="button" className={tb} aria-haspopup="menu" aria-expanded={albumMenuOpen}
@@ -2311,49 +2559,63 @@ export default function AdminPage() {
                             onClick={() => { setAlbumMenuOpen(!albumMenuOpen); setEditMenuOpen(false); }}>
                             Album Settings ▾
                           </button>
+                          {activeFolderFilter === "All" && (
+                            <span className="ml-1 text-[12.5px] font-medium text-[var(--ws-muted)]">Select an album first</span>
+                          )}
                           {albumMenuOpen && activeFolderFilter !== "All" && (
                             <span role="menu" aria-label={`Album menu for ${activeFolderFilter}`}
                               className="absolute right-0 top-full z-40 mt-1 block w-64 max-w-[calc(100vw-3rem)] overflow-hidden rounded-[16px] border border-hairline bg-white py-1.5 text-ink shadow-float">
-                              <span className="flex min-h-[48px] items-center justify-between gap-3 px-4">
-                                <span className="text-sm font-medium">Lock Album</span>
+                              {canEditGallery && (
+                              <span className="flex min-h-[52px] items-center justify-between gap-3 px-4">
+                                <span className="text-sm font-medium">Lock Album<span className="block text-[12px] font-normal text-warmgrey">Off = guests can see it</span></span>
                                 <button type="button" role="switch"
                                   aria-checked={!!albumMetaFor(activeFolderFilter).locked}
                                   aria-label={`Lock album ${activeFolderFilter}`}
                                   onClick={() => handleAlbumLock(activeFolderFilter, !albumMetaFor(activeFolderFilter).locked)}
-                                  className={`relative h-7 w-12 shrink-0 rounded-full transition ${albumMetaFor(activeFolderFilter).locked ? "bg-wine" : "bg-[#D8CEC0]"}`}>
-                                  <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${albumMetaFor(activeFolderFilter).locked ? "left-[24px]" : "left-1"}`} />
+                                  className="relative h-11 w-14 shrink-0 rounded-full transition">
+                                  <span aria-hidden="true" className={`absolute inset-x-1 top-1/2 h-7 -translate-y-1/2 rounded-full transition ${albumMetaFor(activeFolderFilter).locked ? "bg-wine" : "bg-[#D8CEC0]"}`} />
+                                  <span className={`absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full bg-white shadow transition-all ${albumMetaFor(activeFolderFilter).locked ? "left-[28px]" : "left-2"}`} />
                                 </button>
                               </span>
-                              {[["Rename Album", () => openDialog("rename", "album", activeFolderFilter)],
+                              )}
+                              {(activeFolderFilter === "General" ? [
                                 ["Share Album", () => { setAlbumMenuOpen(false); setAlbumShare(activeFolderFilter); }],
                                 ["Download Album", () => handleDownloadAlbum(activeFolderFilter)],
-                                ["Light Room Copy List", () => handleLightRoomCopy(activeFolderFilter)],
+                                ["Lightroom Copy List", () => handleLightRoomCopy(activeFolderFilter)],
+                              ] : canEditGallery ? [
+                                ["Rename Album", () => openDialog("rename", "album", activeFolderFilter)],
+                                ["Share Album", () => { setAlbumMenuOpen(false); setAlbumShare(activeFolderFilter); }],
+                                ["Download Album", () => handleDownloadAlbum(activeFolderFilter)],
+                                ["Lightroom Copy List", () => handleLightRoomCopy(activeFolderFilter)],
                                 ["Album Cover", () => openDialog("cover", "album")],
-                              ].map(([label, fn]) => (
+                              ] : [
+                                ["Share Album", () => { setAlbumMenuOpen(false); setAlbumShare(activeFolderFilter); }],
+                                ["Download Album", () => handleDownloadAlbum(activeFolderFilter)],
+                                ["Lightroom Copy List", () => handleLightRoomCopy(activeFolderFilter)],
+                              ]).map(([label, fn]) => (
                                 <button key={label} type="button" role="menuitem" onClick={fn}
                                   className="flex min-h-[44px] w-full items-center px-4 text-left text-sm font-medium transition hover:bg-wine-soft">
                                   {label}
                                 </button>
                               ))}
+                              {canEditGallery && activeFolderFilter !== "General" && (
                               <button type="button" role="menuitem"
                                 onClick={() => { setAlbumMenuOpen(false); setFolderDelete({ name: activeFolderFilter, confirm: "", busy: false, error: "" }); }}
                                 className="flex min-h-[44px] w-full items-center px-4 text-left text-sm font-semibold text-[#B32626] transition hover:bg-[#FDF1F1]">
                                 Delete Album
                               </button>
+                              )}
+                              {activeFolderFilter === "General" && (
+                                <p className="px-4 py-2.5 text-[12.5px] leading-snug text-warmgrey">
+                                  General is the built-in unfiled album — it can&apos;t be renamed or deleted. Move photos into a named album to organise them.
+                                </p>
+                              )}
                             </span>
                           )}
                         </span>
-                        {activeFolderFilter !== "All" && (
-                          <span className="inline-flex items-center gap-2 text-[13px] font-bold">
-                            Album {albumMetaFor(activeFolderFilter).locked ? "Offline" : "Online"}
-                            <button type="button" role="switch"
-                              aria-checked={!albumMetaFor(activeFolderFilter).locked}
-                              aria-label={`Album online for ${activeFolderFilter}`}
-                              title="Album Online off = album locked for guests"
-                              onClick={() => handleAlbumLock(activeFolderFilter, !albumMetaFor(activeFolderFilter).locked)}
-                              className={`relative h-7 w-12 shrink-0 rounded-full transition ${albumMetaFor(activeFolderFilter).locked ? "bg-[rgba(140,120,110,0.55)]" : "bg-[#1F9D63]"}`}>
-                              <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${albumMetaFor(activeFolderFilter).locked ? "left-1" : "left-[24px]"}`} />
-                            </button>
+                        {activeFolderFilter !== "All" && albumMetaFor(activeFolderFilter).locked && (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ws-soft)] px-3 py-1.5 text-[12.5px] font-bold">
+                            <IconLock size={12}/> Locked for guests
                           </span>
                         )}
                           </>); })()}
@@ -2367,7 +2629,8 @@ export default function AdminPage() {
                           </div>
                           <Dropdown value={bulkFolder} ariaLabel="Move to folder"
                             placeholder="Move to… choose folder" className="w-full sm:max-w-[20rem]"
-                            options={[...new Set([...GALLERY_FOLDERS.filter((f) => f !== "Custom…"), ...galleryFoldersPresent])]}
+                            options={[...new Set([...GALLERY_FOLDERS.filter((f) => f !== "Custom…"), ...galleryFoldersPresent])]
+                              .map((f) => f === "General" ? { value: "General", label: "General (unfiled)" } : f)}
                             onChange={(v) => setBulkFolder(v)} />
                           <div className="flex w-full gap-2.5">
                           <button type="button" aria-describedby="bulk-action-hint"
@@ -2376,7 +2639,7 @@ export default function AdminPage() {
                               ? { background: "var(--ws-soft2)", color: "var(--ws-muted)", borderColor: "var(--ws-line)" }
                               : { background: "var(--ws-btn)", color: "var(--ws-on-accent)", borderColor: "transparent" }}
                             disabled={bulkBusy || !selectedMedia.length || !bulkFolder}
-                            onClick={async () => { setBulkBusy(true); try { await bulkGalleryMedia(selectedGalleryId, "move", selectedMedia, bulkFolder); setSelectedMedia([]); refreshGallery(selectedGalleryId); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
+                            onClick={async () => { if (demoBlocked("moving photos")) return; setBulkBusy(true); try { await bulkGalleryMedia(selectedGalleryId, "move", selectedMedia, bulkFolder); setSelectedMedia([]); refreshGallery(selectedGalleryId); showAdminToast(`Moved to ${bulkFolder}.`); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
                             Move</button>
                           <button type="button" aria-describedby="bulk-action-hint"
                             className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-full border px-5 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed"
@@ -2389,6 +2652,7 @@ export default function AdminPage() {
                               onConfirm: async () => {
                                 setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
                                 setBulkBusy(true);
+                                if (demoBlocked("deleting photos")) { setConfirmDialog(null); return; }
                                 try { await bulkGalleryMedia(selectedGalleryId, "delete", selectedMedia); setSelectedMedia([]); refreshGallery(selectedGalleryId); setConfirmDialog(null); }
                                 catch (e) { setConfirmDialog((d) => d && { ...d, busy: false, error: e.message }); }
                                 finally { setBulkBusy(false); }
@@ -2409,26 +2673,41 @@ export default function AdminPage() {
                         Nothing here yet — drop the couple&apos;s photos and videos below.
                       </p>
                     ) : visibleGalleryMedia.length === 0 ? (
-                      <p className="py-10 text-center text-sm text-[var(--ws-muted)]">
-                        {mediaSearch.trim()
-                          ? `No photo or folder matches “${mediaSearch}”.`
-                          : `Folder "${activeFolderFilter}" is empty — upload into it below.`}
-                      </p>
+                      <div className="py-10 text-center">
+                        <p className="text-sm text-[var(--ws-muted)]">
+                          {mediaSearch.trim()
+                            ? `No photo or folder matches “${mediaSearch}”.`
+                            : detailTab === "videos"
+                              ? "No videos in this gallery yet."
+                              : `Folder "${activeFolderFilter}" is empty${canEditGallery ? " — upload into it below" : ""}.`}
+                        </p>
+                        {mediaSearch.trim() && (
+                          <button type="button" onClick={() => setMediaSearch("")}
+                            className="mt-3 inline-flex min-h-[44px] items-center rounded-full border border-[var(--ws-line)] bg-[var(--ws-card)] px-4 text-sm font-semibold">
+                            Clear search
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <div className="mt-4 columns-2 gap-2.5 sm:columns-3 sm:gap-3 lg:columns-4 2xl:columns-5 [&>*]:mb-2.5 sm:[&>*]:mb-3">
+                        {canEditGallery && (
                         <button type="button"
-                          onClick={() => document.querySelector("#gallery-photos [data-upload-drop]")?.click()}
+                          onClick={() => {
+                            setGalleryFolder(activeFolderFilter === "All" ? "General" : activeFolderFilter);
+                            setTimeout(() => document.querySelector("#gallery-photos [data-upload-drop]")?.click(), 50);
+                          }}
                           className="flex aspect-[4/5] w-full break-inside-avoid flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-[var(--ws-line)] bg-[var(--ws-soft2)] p-4 text-center transition hover:bg-[var(--ws-soft)]">
                           <IconPlus size={26}/>
                           <span className="text-sm font-bold">Add Photos</span>
-                          <span className="text-[12px] leading-snug text-[var(--ws-muted)]">into {activeFolderFilter === "All" ? "this gallery" : activeFolderFilter}</span>
+                          <span className="text-[12px] leading-snug text-[var(--ws-muted)]">into {activeFolderFilter === "All" ? "General (unfiled)" : activeFolderFilter}</span>
                         </button>
+                        )}
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
-                            draggable={selectMode}
+                            draggable={rearrangeMode}
                             onDragStart={() => setDragMediaId(m.id)}
-                            onDragOver={(e) => { if (selectMode) e.preventDefault(); }}
+                            onDragOver={(e) => { if (rearrangeMode) e.preventDefault(); }}
                             onDrop={async (e) => {
                               e.preventDefault();
                               if (!dragMediaId || dragMediaId === m.id) return;
@@ -2436,6 +2715,7 @@ export default function AdminPage() {
                               const from = ids.indexOf(dragMediaId), to = ids.indexOf(m.id);
                               ids.splice(to, 0, ids.splice(from, 1)[0]);
                               setDragMediaId(null);
+                              if (demoBlocked("rearranging photos")) return;
                               try { const d = await reorderGalleryMedia(selectedGalleryId, ids); if (d.media) setGalleryMedia(d.media); }
                               catch (err) { setError(err.message); }
                             }}
@@ -2446,10 +2726,12 @@ export default function AdminPage() {
                                 <span className="text-sm font-bold text-[#B32626]">Preview failed</span>
                                 <span className="max-w-full truncate text-xs" style={{ color: "var(--ws-muted)" }}>{m.filename}</span>
                                 {m.processing_error && <span className="line-clamp-3 text-[11px] leading-snug text-[#8A4B4B]">{m.processing_error}</span>}
+                                {canEditGallery && (
                                 <button type="button" disabled={reprocessingId === m.id} onClick={() => handleReprocess(m)}
-                                  className="min-h-[40px] rounded-full bg-wine px-4 text-[13px] font-bold text-ivory disabled:opacity-50">
+                                  className="min-h-[44px] rounded-full bg-wine px-4 text-[13px] font-bold text-ivory disabled:opacity-50">
                                   {reprocessingId === m.id ? "Retrying…" : "Retry processing"}
                                 </button>
+                                )}
                               </div>
                             ) : (m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? (
                               <div
@@ -2465,6 +2747,15 @@ export default function AdminPage() {
                               </div>
                             ) : m.media_type === "video" ? (
                               <video
+                                tabIndex={0}
+                                role="button"
+                                aria-label={`${selectMode ? "Select" : "Open"} video ${m.filename}`}
+                                onKeyDown={(e) => {
+                                  if (e.key !== "Enter" && e.key !== " ") return;
+                                  e.preventDefault();
+                                  if (selectMode) setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id]);
+                                  else setViewerIndex(mediaIdx);
+                                }}
                                 onClick={() => selectMode
                                   ? setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])
                                   : setViewerIndex(mediaIdx)}
@@ -2473,17 +2764,27 @@ export default function AdminPage() {
                                 preload="metadata"
                                 muted
                                 playsInline
-                                className="aspect-[4/3] h-auto min-h-[120px] w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover"
+                                className="aspect-[4/3] h-auto min-h-[120px] w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)]"
                               />
                             ) : (
                               <img
+                                tabIndex={0}
+                                role="button"
+                                aria-label={`${selectMode ? "Select" : "Open"} photo ${m.filename}`}
+                                aria-pressed={selectMode ? selectedMedia.includes(m.id) : undefined}
+                                onKeyDown={(e) => {
+                                  if (e.key !== "Enter" && e.key !== " ") return;
+                                  e.preventDefault();
+                                  if (selectMode) setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id]);
+                                  else setViewerIndex(mediaIdx);
+                                }}
                                 onClick={() => selectMode
                                   ? setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])
                                   : setViewerIndex(mediaIdx)}
                                 src={brokenPreviewIds.has(m.id) && m.clean_url ? m.clean_url : (m.display_url || m.url)}
                                 alt={m.filename}
                                 onError={() => setBrokenPreviewIds((s) => new Set(s).add(m.id))}
-                                className={`w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[120px]" : "h-auto min-h-[120px]"}`}
+                                className={`w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[120px]" : "h-auto min-h-[120px]"}`}
                                 loading="lazy"
                               />
                             )}
@@ -2495,7 +2796,7 @@ export default function AdminPage() {
                                 {selectedMedia.includes(m.id) ? "✓" : ""}
                               </button>
                             )}
-                            {selectMode && (
+                            {rearrangeMode && (
                               <span className="absolute bottom-2 left-1/2 z-20 flex -translate-x-1/2 gap-1.5 rounded-full bg-[rgba(23,18,20,0.72)] p-1">
                                 {[["←", -1], ["→", 1]].map(([arrow, dir]) => (
                                   <button key={arrow} type="button" aria-label={`Move ${m.filename} ${dir < 0 ? "earlier" : "later"}`}
@@ -2506,6 +2807,7 @@ export default function AdminPage() {
                                       const i = ids.indexOf(m.id); const j = i + dir;
                                       if (j < 0 || j >= ids.length) return;
                                       [ids[i], ids[j]] = [ids[j], ids[i]];
+                                      if (demoBlocked("rearranging photos")) return;
                                       try { const d = await reorderGalleryMedia(selectedGalleryId, ids); if (d.media) setGalleryMedia(d.media); }
                                       catch (e) { setError(e.message); }
                                     }}>{arrow}</button>
@@ -2525,10 +2827,12 @@ export default function AdminPage() {
                                 <span className="max-w-full truncate rounded-full bg-[#B32626] px-2 py-0.5 text-[10px] font-bold text-white" title={m.processing_error || "Watermarked preview missing — showing original"}>
                                   {m.status === "failed" ? "Failed · original" : (m.status === "processing" || m.status === "uploaded") ? "Processing · original" : "Preview missing · original"}
                                 </span>
+                                {canEditGallery && (
                                 <button type="button" disabled={reprocessingId === m.id} onClick={() => handleReprocess(m)}
-                                  className="min-h-[32px] rounded-full bg-white px-3 text-[11px] font-bold text-wine shadow-float disabled:opacity-50">
+                                  className="min-h-[44px] rounded-full bg-white px-3 text-[11px] font-bold text-wine shadow-float disabled:opacity-50">
                                   {reprocessingId === m.id ? "Retrying…" : "Retry"}
                                 </button>
+                                )}
                               </span>
                             )}
                             {m.media_type === "video" && m.status !== "processing" && (
@@ -2552,7 +2856,7 @@ export default function AdminPage() {
                                 className="absolute bottom-2 left-2 rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
                                 style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}
                               >
-                                DP ✓
+                                Cover ✓
                               </span>
                             )}
                             <button
@@ -2569,7 +2873,7 @@ export default function AdminPage() {
                         ))}
                       </div>
                     )}
-                    <div className={`sticky bottom-3 z-30 mt-6 overflow-hidden rounded-[24px] border border-[var(--ws-line)] bg-[var(--ws-card)] shadow-float backdrop-blur-xl ${detailTab === "insights" ? "hidden" : ""}`}>
+                    <div className={`sticky bottom-3 z-30 mt-6 overflow-hidden rounded-[24px] border border-[var(--ws-line)] bg-[var(--ws-card)] shadow-float backdrop-blur-xl ${detailTab === "insights" || !canEditGallery ? "hidden" : ""}`}>
                       {/* film perforation strip */}
                       <div aria-hidden="true" className="flex items-center justify-between px-5 pt-3 opacity-50">
                         {Array.from({length:18}).map((_,i)=>(<span key={i} className="h-1.5 w-3 rounded-full" style={{background:"var(--ws-line)"}} />))}
@@ -2579,7 +2883,9 @@ export default function AdminPage() {
                         <div className="min-w-0">
                           <p className="text-[10.5px] font-bold uppercase tracking-[0.18em]" style={{color:"var(--ws-muted)"}}>Photo tray</p>
                           <h3 className="mt-0.5 truncate font-serif text-[24px] leading-tight" style={{color:"var(--ws-text)"}}>
-                            Add photos to {activeFolderFilter === "All" ? "this gallery" : activeFolderFilter}
+                            Add photos to {galleryFolder === "Custom…"
+                              ? (galleryFolderCustom.trim() || "a new album")
+                              : galleryFolder === "General" ? "General (unfiled)" : galleryFolder}
                           </h3>
                         </div>
                         <div className="flex items-center gap-2.5">
@@ -2618,6 +2924,7 @@ export default function AdminPage() {
                         accept="image/*,video/*"
                         uploading={galleryUploading}
                         folderName={galleryFolder === "Custom…" ? (galleryFolderCustom.trim() || "the new album") : galleryFolder}
+                        disabled={galleryUploading}
                         label={galleryUploading ? "Uploading your photos…" : "Drop photos & videos here"}
                         hint="PNG · JPG · WEBP · GIF · MP4 · MOV · WEBM — 10 at a time, each video under 100 MB"
                       />
@@ -2664,7 +2971,7 @@ export default function AdminPage() {
                           </span>
                           <p className="min-w-0 flex-1 text-sm font-semibold text-[#1E6B45]">{galleryNote}</p>
                           <button type="button" onClick={() => setGalleryNote("")} aria-label="Dismiss"
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#1E6B45] transition hover:bg-[rgba(31,157,99,0.14)]">
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#1E6B45] transition hover:bg-[rgba(31,157,99,0.14)]">
                             <IconX size={15} />
                           </button>
                         </div>
@@ -2710,7 +3017,7 @@ export default function AdminPage() {
                                 <p className="text-xs" style={{ color: MUTED }}>
                                   {menuItem.media_type === "video" ? "Video" : "Photo"}
                                   {menuItem.id === selectedGallery.cover_media_id
-                                    ? " · Current DP"
+                                    ? " · Current cover"
                                     : ""}
                                 </p>
                               </div>
@@ -2718,14 +3025,14 @@ export default function AdminPage() {
                                 type="button"
                                 aria-label="Close settings"
                                 onClick={() => setMenuItem(null)}
-                                className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg leading-none"
+                                className="ml-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg leading-none"
                                 style={{ backgroundColor: "rgba(23,18,20,0.06)", color: PAPER }}
                               >
                                 ×
                               </button>
                             </div>
                             <div className="px-3 pb-3">
-                              {menuItem.id !== selectedGallery.cover_media_id &&
+                              {canEditGallery && menuItem.id !== selectedGallery.cover_media_id &&
                                 (menuItem.display_url || menuItem.url) && (
                                   <button
                                     type="button"
@@ -2738,12 +3045,12 @@ export default function AdminPage() {
                                   >
                                     <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-base" style={{ backgroundColor: "rgba(82,19,36,0.08)", color: TEAL }}>◉</span>
                                     <span>
-                                      <span className="block text-sm font-bold" style={{ color: PAPER }}>Set as DP</span>
+                                      <span className="block text-sm font-bold" style={{ color: PAPER }}>Set as cover</span>
                                       <span className="block text-xs" style={{ color: MUTED }}>Shows in the WhatsApp link preview</span>
                                     </span>
                                   </button>
                                 )}
-                              {menuItem.media_type !== "video" &&
+                              {canEditGallery && menuItem.media_type !== "video" &&
                                 menuItem.status !== "processing" && (
                                   <button
                                     type="button"
@@ -2760,7 +3067,7 @@ export default function AdminPage() {
                                     </span>
                                   </button>
                                 )}
-                              {menuItem.media_type !== "video" && (menuItem.status === "failed" || menuItem.status === "uploaded" || brokenPreviewIds.has(menuItem.id)) && (
+                              {canEditGallery && menuItem.media_type !== "video" && (menuItem.status === "failed" || menuItem.status === "uploaded" || brokenPreviewIds.has(menuItem.id)) && (
                                 <button type="button" disabled={reprocessingId === menuItem.id}
                                   onClick={() => { const it = menuItem; setMenuItem(null); handleReprocess(it); }}
                                   className="flex w-full items-center gap-3 rounded-[16px] px-3 py-3.5 text-left transition hover:bg-[rgba(82,19,36,0.06)] disabled:opacity-50">
@@ -2771,6 +3078,7 @@ export default function AdminPage() {
                                   </span>
                                 </button>
                               )}
+                              {canEditGallery && (<>
                               <div className="mx-3 my-1 border-t border-hairline" />
                               <button
                                 type="button"
@@ -2787,6 +3095,12 @@ export default function AdminPage() {
                                   <span className="block text-xs" style={{ color: MUTED }}>Remove from this gallery</span>
                                 </span>
                               </button>
+                              </>)}
+                              {!canEditGallery && (
+                                <p className="px-3 py-3 text-sm" style={{ color: MUTED }}>
+                                  View access — editing and deleting are disabled for this gallery.
+                                </p>
+                              )}
                             </div>
                           </div>
                         </div>,
@@ -2800,10 +3114,26 @@ export default function AdminPage() {
                           aria-modal="true"
                         >
                           <div className="flex items-center justify-between gap-3 px-4 py-3">
-                            <p className="min-w-0 truncate text-sm" style={{ color: "rgba(255,255,255,0.9)" }}>
+                              <p className="min-w-0 flex-1 truncate text-sm" style={{ color: "rgba(255,255,255,0.9)" }}>
                               {viewerItem.filename} · {viewerIndex + 1} of{" "}
                               {visibleGalleryMedia.length}
                             </p>
+                            {(viewerItem.url || viewerItem.display_url) && (
+                              <a href={viewerItem.url || viewerItem.display_url}
+                                download={viewerItem.filename || ""}
+                                className="inline-flex min-h-[44px] shrink-0 items-center rounded-full px-4 text-sm font-semibold text-white"
+                                style={{ backgroundColor: "rgba(255,255,255,0.18)" }}>
+                                Download
+                              </a>
+                            )}
+                            {canEditGallery && viewerItem.media_type !== "video" && (
+                              <button type="button"
+                                onClick={() => { const it = viewerItem; setViewerIndex(null); openWatermarkEditor(it); }}
+                                className="inline-flex min-h-[44px] shrink-0 items-center rounded-full px-4 text-sm font-semibold text-white"
+                                style={{ backgroundColor: "rgba(255,255,255,0.18)" }}>
+                                Edit
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label="Close viewer"
@@ -2823,6 +3153,14 @@ export default function AdminPage() {
                           <div
                             className="relative flex min-h-0 flex-1 items-center justify-center px-14 pb-4 max-sm:px-2"
                             onClick={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => { e.currentTarget.dataset.touchX = e.touches[0].clientX; }}
+                            onTouchEnd={(e) => {
+                              const startX = Number(e.currentTarget.dataset.touchX || 0);
+                              const dx = e.changedTouches[0].clientX - startX;
+                              if (Math.abs(dx) < 48) return;
+                              if (dx < 0) setViewerIndex((i) => Math.min(visibleGalleryMedia.length - 1, (i ?? 0) + 1));
+                              else setViewerIndex((i) => Math.max(0, (i ?? 0) - 1));
+                            }}
                           >
                             {viewerItem.media_type === "video" ? (
                               <video
@@ -2890,7 +3228,11 @@ export default function AdminPage() {
                     title={albumShare ? `${selectedGallery.name} · ${albumShare}` : ""}
                     url={albumShare ? albumShareUrl(albumShare) : ""}
                     text={albumShare ? albumShareText(albumShare) : ""}
-                    qrUrl={galleryQrUrl(selectedGallery.slug)} />
+                    qrCaption={albumShare ? `Scan to open the ${albumShare} album` : undefined}
+                    qrUrl={albumShare ? (() => {
+                      try { return qrPngDataUrl(albumShareUrl(albumShare), 1024); }
+                      catch { return ""; }
+                    })() : ""} />
                   {(editDialog || albumDialog) && (
                     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
                       role="dialog" aria-modal="true"
@@ -2907,7 +3249,7 @@ export default function AdminPage() {
                             {editDialog === "style" && "Change Gallery Style"}
                             {albumDialog === "rename" && "Rename Album"}
                             {albumDialog === "cover" && "Album Cover"}
-                            {albumDialog === "lightroom" && "Light Room Copy List"}
+                            {albumDialog === "lightroom" && "Lightroom Copy List"}
                           </h3>
                           <button type="button" aria-label="Close dialog"
                             onClick={() => { setEditDialog(null); setAlbumDialog(null); }}
@@ -3053,6 +3395,7 @@ export default function AdminPage() {
                   )}
 
                   {/* danger zone */}
+                  {canEditGallery && (
                   <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-hairline pt-6">
                     <div className="min-w-0 max-w-xl">
                       <h2 className="font-semibold" style={{ color: PAPER }}>Delete this gallery</h2>
@@ -3069,6 +3412,7 @@ export default function AdminPage() {
                       Delete gallery
                     </button>
                   </div>
+                  )}
                   {deleteGalleryConfirm && (
                     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
                       role="dialog" aria-modal="true" aria-label="Delete gallery"
@@ -3109,28 +3453,60 @@ export default function AdminPage() {
                 for every gallery unless that gallery has its own contact
                 number in Gallery settings.
               </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <input type="tel" placeholder="+91 98765 43210" maxLength={20}
-                  aria-label="Default contact number"
-                  className={`${fieldCls} min-w-0 flex-1 sm:max-w-sm`}
-                  value={defaultContactInput ?? me?.default_contact_number ?? ""}
-                  onChange={(e) => setDefaultContactInput(e.target.value)} />
-                <button type="button" className={`${btnTealCls} px-4 py-2`}
-                  style={{ backgroundColor: TEAL, color: "#ffffff" }}
-                  onClick={async () => {
+              <form className="mt-3 flex flex-wrap gap-2"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (defaultContactSaving) return;
+                  // Untouched field = saved value; never wipe it by accident.
+                  const value = (defaultContactInput ?? me?.default_contact_number ?? "").trim();
+                  if (value === (me?.default_contact_number || "")) {
+                    setDefaultContactNote(value
+                      ? `Already saved — WhatsApp messages include Contact: ${value}`
+                      : "No default contact saved yet — type a number, then Save.");
+                    return;
+                  }
+                  if (value && value.replace(/\D/g, "").length < 7) {
+                    setDefaultContactNote("That number looks too short — check it and save again.");
+                    return;
+                  }
+                  const doSave = async () => {
+                    setDefaultContactSaving(true);
                     try {
-                      const data = await updateMe({
-                        default_contact_number:
-                          (defaultContactInput ?? "").trim(),
-                      }, "moments");
+                      const data = await updateMe(
+                        { default_contact_number: value }, "moments");
                       setMe((m) => ({ ...m, ...data.user }));
                       setDefaultContactInput(null);
                       setDefaultContactNote(data.user.default_contact_number
                         ? `Saved — WhatsApp messages will include Contact: ${data.user.default_contact_number}`
                         : "Cleared — no contact number in WhatsApp messages.");
-                    } catch (err) { setError(err.message); }
-                  }}>Save</button>
-              </div>
+                    } catch (err) {
+                      setDefaultContactNote(err.message);
+                      setError(err.message);
+                    } finally { setDefaultContactSaving(false); }
+                  };
+                  if (!value && me?.default_contact_number) {
+                    setConfirmDialog({
+                      title: "Clear the default contact number?",
+                      body: `WhatsApp share messages will no longer include Contact: ${me.default_contact_number} (galleries with their own number keep it).`,
+                      confirmLabel: "Clear number",
+                      onConfirm: () => { setConfirmDialog(null); doSave(); },
+                    });
+                    return;
+                  }
+                  doSave();
+                }}>
+                <input type="tel" placeholder="+91 98765 43210" maxLength={20}
+                  aria-label="Default contact number"
+                  disabled={defaultContactSaving}
+                  className={`${fieldCls} min-w-0 flex-1 sm:max-w-sm`}
+                  value={defaultContactInput ?? me?.default_contact_number ?? ""}
+                  onChange={(e) => setDefaultContactInput(e.target.value)} />
+                <button type="submit" className={`${btnTealCls} px-4 py-2`}
+                  disabled={defaultContactSaving}
+                  style={{ backgroundColor: TEAL, color: "#ffffff" }}>
+                  {defaultContactSaving ? "Saving…" : "Save"}
+                </button>
+              </form>
               {defaultContactNote && (
                 <p className="mt-2 text-[13px]" style={{ color: TEAL_BRIGHT }}>{defaultContactNote}</p>)}
               {!me?.default_contact_number && !defaultContactNote && (
@@ -3263,6 +3639,25 @@ export default function AdminPage() {
           )}
           </main>
         </div>
+        {/* Root-level confirm: User access actions must work even when
+            the gallery workspace is not on screen. */}
+        <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
+        {downloadState && (
+          <div role="status" className="fixed bottom-5 left-1/2 z-[65] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-[20px] bg-ink px-5 py-3.5 text-ivory shadow-float">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold">Downloading “{downloadState.album}” — {downloadState.done} of {downloadState.total}</p>
+              <p className="mt-0.5 text-[12px] opacity-80">Keep this tab open. Your browser may ask to allow multiple downloads.</p>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[rgba(255,255,255,0.25)]">
+                <div className="h-full rounded-full bg-[#7ED3A6] transition-[width] duration-300"
+                  style={{ width: `${downloadState.total ? Math.round((downloadState.done / downloadState.total) * 100) : 0}%` }} />
+              </div>
+            </div>
+            <button type="button" onClick={() => { downloadCancelRef.current = true; }}
+              className="min-h-[44px] shrink-0 rounded-full border border-[rgba(255,255,255,0.4)] px-4 text-sm font-bold">
+              Stop
+            </button>
+          </div>
+        )}
       </div>
     </>
   );
