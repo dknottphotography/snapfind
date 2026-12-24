@@ -11,7 +11,7 @@ import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
 import CoverImage from "../components/CoverImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
-import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX } from "../components/icons";
+import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX, IconImage, IconQr, IconUsers } from "../components/icons";
 import {
   getToken,
   clearAuth,
@@ -1210,18 +1210,21 @@ export default function AdminPage() {
       <div className="min-h-screen bg-ivory text-ink">
         <StudioHeader studioName="Dknott Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
 
-        <div className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-16 pt-[88px] sm:px-8 sm:pt-24 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-6 ">
+        <div className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-16 pt-[88px] sm:px-8 sm:pt-24 lg:grid-cols-[72px_minmax(0,1fr)] lg:gap-6 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="min-w-0 lg:sticky lg:top-24 lg:self-start">
-            <nav aria-label="Studio" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 lg:pb-0 lg:gap-1">
+          <aside className="group/sidebar relative z-30 min-w-0 lg:sticky lg:top-24 lg:self-start">
+            <nav aria-label="Studio" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:absolute lg:left-0 lg:top-0 lg:mx-0 lg:w-[64px] lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory/95 lg:p-2 lg:shadow-soft lg:backdrop-blur lg:transition-[width] lg:duration-300 lg:ease-out lg:hover:w-[224px] lg:hover:shadow-float lg:focus-within:w-[224px] lg:focus-within:shadow-float">
               {[
                 {
                   head: "Workspace",
                   items: [
                     {
-                      label: "Galleries",
+                      label: "Galleries", icon: <IconImage size={19} />,
                       active: tab === "gallery",
-                      onClick: () => setTab("gallery"),
+                      onClick: () => {
+                        setTab("gallery");
+                        setTimeout(() => document.getElementById("your-galleries")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+                      },
                     },
                   ],
                 },
@@ -1229,31 +1232,20 @@ export default function AdminPage() {
                   head: "Share",
                   items: [
                     {
-                      label: "QR & Links",
+                      label: "QR & Links", icon: <IconQr size={19} />,
                       active: false,
                       onClick: () => {
-                        setTab("gallery");
-                        setTimeout(
-                          () =>
-                            document
-                              .getElementById("gallery-share")
-                              ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-                          60
-                        );
+                        if (!selectedGallery) { setTab("gallery"); setError("Select a gallery first — then QR & Links opens its QR code and share link."); setTimeout(() => document.getElementById("your-galleries")?.scrollIntoView({ behavior: "smooth" }), 60); return; }
+                        setError(""); setTab("gallery");
+                        setTimeout(() => setShareOpen(true), 80);
                       },
                     },
                     {
-                      label: "WhatsApp",
+                      label: "WhatsApp", icon: <IconShare size={19} />,
                       active: false,
                       onClick: () => {
-                        setTab("gallery");
-                        setTimeout(
-                          () =>
-                            document
-                              .getElementById("gallery-share")
-                              ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-                          60
-                        );
+                        if (!selectedGallery) { setTab("gallery"); setError("Select a gallery first — then WhatsApp opens its ready-to-send message."); setTimeout(() => document.getElementById("your-galleries")?.scrollIntoView({ behavior: "smooth" }), 60); return; }
+                        window.open(`https://wa.me/?text=${encodeURIComponent(whatsappShareText(selectedGallery))}`, "_blank", "noopener,noreferrer");
                       },
                     },
                   ],
@@ -1262,15 +1254,15 @@ export default function AdminPage() {
                   head: "Manage",
                   items: [
                     {
-                      label: "User access",
+                      label: "User access", icon: <IconUsers size={19} />,
                       active: tab === "users",
-                      onClick: () => setTab("users"),
+                      onClick: () => { setTab("users"); window.scrollTo({ top: 0, behavior: "smooth" }); },
                     },
                   ],
                 },
               ].map((group) => (
-                <div key={group.head} className="contents lg:block lg:pb-5">
-                  <p className="hidden px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey lg:block">
+                <div key={group.head} className="contents lg:block lg:pb-3">
+                  <p className="hidden whitespace-nowrap px-3 pb-1.5 pt-2 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey opacity-0 transition-opacity duration-200 lg:block group-hover/sidebar:opacity-100 group-focus-within/sidebar:opacity-100">
                     {group.head}
                   </p>
                   {group.items.map((item) => (
@@ -1278,27 +1270,34 @@ export default function AdminPage() {
                       key={item.label}
                       type="button"
                       onClick={item.onClick}
+                      title={item.label}
+                      aria-label={item.label}
                       aria-current={item.active ? "page" : undefined}
-                      className={`flex min-h-[48px] shrink-0 items-center whitespace-nowrap rounded-full border px-4 py-2 text-sm transition lg:w-full lg:shrink lg:border-0 lg:px-3.5 ${
+                      className={`flex min-h-[48px] shrink-0 items-center gap-3 whitespace-nowrap rounded-full border px-4 py-2 text-sm transition lg:w-full lg:shrink lg:rounded-[16px] lg:border-0 lg:px-3 ${
                         item.active
                           ? "border-wine bg-wine font-semibold text-ivory lg:bg-white lg:text-wine lg:shadow-[inset_0_0_0_1px_#E7DFD6]"
-                          : "border-hairline bg-white font-medium text-ink hover:border-[#CFC2B2] lg:bg-transparent"
+                          : "border-hairline bg-white font-medium text-ink hover:border-[#CFC2B2] lg:bg-transparent lg:hover:bg-white"
                       }`}
                     >
-                      {item.label}
+                      <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center">{item.icon}</span>
+                      <span className="transition-opacity duration-200 lg:opacity-0 group-hover/sidebar:lg:opacity-100 group-focus-within/sidebar:lg:opacity-100">{item.label}</span>
                     </button>
                   ))}
                 </div>
               ))}
-              <div className="contents lg:block lg:border-t lg:border-hairline lg:pt-5">
-                <p className="hidden px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey lg:block">
+              <div className="contents lg:block lg:border-t lg:border-hairline lg:pt-3">
+                <p className="hidden whitespace-nowrap px-3 pb-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey opacity-0 transition-opacity duration-200 lg:block group-hover/sidebar:opacity-100 group-focus-within/sidebar:opacity-100">
                   Account
                 </p>
-                <p className="hidden truncate px-3.5 pb-2 text-sm text-warmgrey lg:block">
-                  {me?.name}
-                  {me?.email ? <span className="block truncate text-[13px]">{me.email}</span> : null}
-                </p>
-
+                <div className="hidden items-center gap-3 px-2 pb-2 lg:flex" title={me?.email || me?.name || "Account"}>
+                  <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-wine text-sm font-bold text-ivory">
+                    {(me?.name || "D").trim().charAt(0).toUpperCase()}
+                  </span>
+                  <span className="min-w-0 whitespace-nowrap text-sm text-warmgrey opacity-0 transition-opacity duration-200 group-hover/sidebar:opacity-100 group-focus-within/sidebar:opacity-100">
+                    <span className="block truncate font-semibold text-ink">{me?.name}</span>
+                    {me?.email ? <span className="block max-w-[150px] truncate text-[13px]">{me.email}</span> : null}
+                  </span>
+                </div>
               </div>
             </nav>
           </aside>
@@ -1380,7 +1379,7 @@ export default function AdminPage() {
           {tab === "gallery" && (
           <div className="mt-7 sm:mt-8">
             {/* ------- YOUR GALLERIES: long full-width rows ------- */}
-            <section aria-label="Your galleries">
+            <section id="your-galleries" aria-label="Your galleries" className="scroll-mt-28">
               <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
                 <div className="min-w-0">
                   <p className="eyebrow eyebrow-grey">Your galleries</p>
@@ -1395,9 +1394,7 @@ export default function AdminPage() {
 
               <div className="mt-4 flex flex-wrap items-center gap-2.5">
                 <Dropdown value={gallerySort} ariaLabel="Sort galleries"
-                  options={GALLERY_SORTS.map(([value, label]) => ({
-                    value, label: value === gallerySort
-                      ? `${label} ${gallerySortDir === "asc" ? "↑" : "↓"}` : label }))}
+                  options={GALLERY_SORTS.map(([value, label]) => ({ value, label }))}
                   onChange={pickGallerySort}
                   buttonClassName="rounded-full" className="shrink-0" />
                 <SearchBar className="min-w-[180px] flex-1 sm:max-w-xs" id="gallery-search" value={gallerySearch}
@@ -1928,7 +1925,7 @@ export default function AdminPage() {
                           className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
                           <IconSliders size={16}/> Edit</button>
                         {editMenuOpen && (
-                          <span role="menu" aria-label="Edit gallery" className="absolute right-0 top-full z-40 mt-1 block w-60 overflow-hidden rounded-[16px] border border-hairline bg-white py-1.5 text-ink shadow-float">
+                          <span role="menu" aria-label="Edit gallery" className="absolute left-0 right-auto top-full z-40 mt-1 block w-60 max-w-[calc(100vw-3rem)] overflow-hidden rounded-[16px] border border-hairline bg-white py-1.5 text-ink shadow-float sm:left-auto sm:right-0">
                             {[["rename", "Rename Gallery", selectedGallery.name],
                               ["date", "Change Gallery Date", selectedGallery.gallery_date || ""],
                               ["expiry", "Change Expiry Date", selectedGallery.expiry_date || ""],
@@ -2316,7 +2313,7 @@ export default function AdminPage() {
                           </button>
                           {albumMenuOpen && activeFolderFilter !== "All" && (
                             <span role="menu" aria-label={`Album menu for ${activeFolderFilter}`}
-                              className="absolute right-0 top-full z-40 mt-1 block w-64 overflow-hidden rounded-[16px] border border-hairline bg-white py-1.5 text-ink shadow-float">
+                              className="absolute right-0 top-full z-40 mt-1 block w-64 max-w-[calc(100vw-3rem)] overflow-hidden rounded-[16px] border border-hairline bg-white py-1.5 text-ink shadow-float">
                               <span className="flex min-h-[48px] items-center justify-between gap-3 px-4">
                                 <span className="text-sm font-medium">Lock Album</span>
                                 <button type="button" role="switch"
