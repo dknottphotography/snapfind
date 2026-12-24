@@ -2294,17 +2294,19 @@ export default function AdminPage() {
                         )}
                       </div>
                     )}
-                    {galleryMedia.length > 0 && detailTab !== "insights" && (
+                    {(galleryMedia.length > 0 || activeFolderFilter !== "All") && detailTab !== "insights" && (
                       <div className={`mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 ${selectMode ? "sticky top-3 z-30 rounded-[20px] bg-[var(--ws-card)] p-3 backdrop-blur-xl shadow-float backdrop-blur" : ""}`}>
                         {(() => { const tb = selectMode ? "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]" : "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]";
                           const toggleSelect = () => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); };
                           return (<>
+                        {(visibleGalleryMedia.length > 0 || selectMode) && (<>
                         <button type="button" className={tb} aria-pressed={selectMode} onClick={toggleSelect}>
                           <IconCheck size={15}/> {selectMode ? "Done" : "Select mode"}
                         </button>
                         <button type="button" className={tb} aria-pressed={selectMode} onClick={() => { if (!selectMode) toggleSelect(); }}>
                           <IconSliders size={15}/> Rearrange
                         </button>
+                        </>)}
                         <span className="relative ml-auto">
                           <button type="button" className={tb} aria-haspopup="menu" aria-expanded={albumMenuOpen}
                             disabled={activeFolderFilter === "All"}
@@ -2524,7 +2526,7 @@ export default function AdminPage() {
                             {m.media_type !== "video" && (brokenPreviewIds.has(m.id) || m.preview_fallback === "original") && (
                               <span className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-1.5">
                                 <span className="max-w-full truncate rounded-full bg-[#B32626] px-2 py-0.5 text-[10px] font-bold text-white" title={m.processing_error || "Watermarked preview missing — showing original"}>
-                                  {m.status === "failed" ? "Failed · original" : "Preview missing · original"}
+                                  {m.status === "failed" ? "Failed · original" : (m.status === "processing" || m.status === "uploaded") ? "Processing · original" : "Preview missing · original"}
                                 </span>
                                 <button type="button" disabled={reprocessingId === m.id} onClick={() => handleReprocess(m)}
                                   className="min-h-[32px] rounded-full bg-white px-3 text-[11px] font-bold text-wine shadow-float disabled:opacity-50">
