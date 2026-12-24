@@ -59,6 +59,16 @@ Parameters:
       Lambda errors, API 5xx) via SNS. Empty = alarms are created
       without actions (visible in console only). SNS sends a
       confirmation email that must be accepted.
+  EnableOpsResources:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Create the derivative DLQ, API access log group and CloudWatch
+      alarms. Keep false until the moments-github-deploy IAM policy
+      grants SQS, CloudWatch alarms and logs:CreateLogGroup for this
+      stack; with it true and those grants missing, SAM deploy fails
+      and the whole backend update rolls back (seen 23-24 Dec 2026).
   JwtSecret:
     Type: String
     NoEcho: true
@@ -137,6 +147,8 @@ Conditions:
   HasAdminPasswordEvents: !Not [!Equals [!Ref AdminPasswordEvents, ""]]
   HasPinEncryptionKey: !Not [!Equals [!Ref PinEncryptionKey, ""]]
   HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+  OpsEnabled: !Equals [!Ref EnableOpsResources, "true"]
+  OpsAlertsEnabled: !And [!Condition OpsEnabled, !Condition HasAlertEmail]
 
 Globals:
   Function:
@@ -176,14 +188,13 @@ Resources:
         "POST /api/events/{slug}/search":
           ThrottlingBurstLimit: 10
           ThrottlingRateLimit: 5
-      AccessLogSettings:
-        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
-        Format: >-
-          {"requestId":"$context.requestId","ip":"$context.identity.sourceIp","time":"$context.requestTime","method":"$context.httpMethod","path":"$context.path","route":"$context.routeKey","status":"$context.status","latency":"$context.responseLatency"}
+      # AccessLogSettings -> ApiAccessLogGroup returns with
+      # EnableOpsResources=true (needs logs grants on deploy user).
       CorsConfiguration:
         # Single origin, from the FrontendUrl parameter only.
         AllowOrigins:
           - !Ref FrontendUrl
+          - https://dknott.dknottphotography.in
         AllowMethods:
           - GET
           - POST
@@ -411,9 +422,8 @@ Resources:
       # NOTE: derivative_handler catches per-record errors and returns
       # success, so most per-photo failures still will NOT reach the
       # DLQ; they surface as status=failed in DynamoDB / admin Retry.
-      DeadLetterQueue:
-        Type: SQS
-        TargetArn: !GetAtt DerivativeDLQ.Arn
+      # DeadLetterQueue -> DerivativeDLQ returns with
+      # EnableOpsResources=true (needs SQS grants on deploy user).
       Environment:
         Variables:
           S3_BUCKET: !Ref BucketName
@@ -515,10 +525,6 @@ Resources:
                 StringLike:
                   s3:prefix:
                     - "snapfind/events/*"
-            - Sid: SqsSendToDerivativeDlq
-              Effect: Allow
-              Action: sqs:SendMessage
-              Resource: !GetAtt DerivativeDLQ.Arn
       Events:
         # Daily expired-event cleanup (retention default 60 days):
         # derivative_handler dispatches on source=aws.events.
@@ -535,6 +541,7 @@ Resources:
   # redrive consumer. Alarms below watch DLQ depth, Lambda errors
   # and API 5xx; they notify via SNS only when AlertEmail is set.
   DerivativeDLQ:
+    Condition: OpsEnabled
     Type: AWS::SQS::Queue
     Properties:
       MessageRetentionPeriod: 1209600
@@ -542,25 +549,27 @@ Resources:
       VisibilityTimeout: 60
 
   ApiAccessLogGroup:
+    Condition: OpsEnabled
     Type: AWS::Logs::LogGroup
     Properties:
       RetentionInDays: 30
 
   AlertTopic:
     Type: AWS::SNS::Topic
-    Condition: HasAlertEmail
+    Condition: OpsAlertsEnabled
     Properties:
       DisplayName: Dknott backend alarms
 
   AlertSubscription:
     Type: AWS::SNS::Subscription
-    Condition: HasAlertEmail
+    Condition: OpsAlertsEnabled
     Properties:
       TopicArn: !Ref AlertTopic
       Protocol: email
       Endpoint: !Ref AlertEmail
 
   DerivativeDlqAlarm:
+    Condition: OpsEnabled
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmDescription: Derivative DLQ has messages (failed async work)
@@ -581,6 +590,7 @@ Resources:
         - !Ref AWS::NoValue
 
   ApiFunctionErrorsAlarm:
+    Condition: OpsEnabled
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmDescription: API Lambda errors
@@ -601,6 +611,7 @@ Resources:
         - !Ref AWS::NoValue
 
   DerivativeFunctionErrorsAlarm:
+    Condition: OpsEnabled
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmDescription: Derivative Lambda errors (indexing/expiry)
@@ -621,6 +632,7 @@ Resources:
         - !Ref AWS::NoValue
 
   HttpApi5xxAlarm:
+    Condition: OpsEnabled
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmDescription: HTTP API 5xx responses
@@ -895,6 +907,7 @@ Outputs:
     Description: Derivative (preview builder) Lambda function name.
     Value: !Ref DerivativeFunction
   DerivativeDLQArn:
+    Condition: OpsEnabled
     Description: >-
       Derivative dead-letter queue. Check depth after deploys /
       expiry runs; messages here are async invocations that
