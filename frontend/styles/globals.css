@@ -197,6 +197,22 @@ body {
   animation: moments-rise 0.6s ease both;
 }
 
+/* Gallery settings window: gentle rise/scale in + backdrop fade */
+@keyframes moments-settings-window {
+  from { opacity: 0; transform: translateY(18px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.animate-settings-window {
+  animation: moments-settings-window 0.28s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+@keyframes moments-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-fade {
+  animation: moments-fade 0.25s ease both;
+}
+
 /* Studio form field (admin + guest pages) */
 .field {
   background: #ffffff;

@@ -249,6 +249,12 @@ export default function AdminPage() {
   const [gallerySearch, setGallerySearch] = useState("");
   const [mediaSearch, setMediaSearch] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
+  // Control room lives in a right side panel (full-screen sheet on
+  // mobile), not in the main scroll — photos/albums stay clean.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsTriggerRef = useRef(null);
+  const settingsPanelRef = useRef(null);
+  const settingsCloseRef = useRef(null);
   const [onlineBusy, setOnlineBusy] = useState(false);
   // ve.ai circled features (24 Dec): galleries sort/view, detail tabs,
   // Edit menu, album menu, dialogs, toast.
@@ -297,6 +303,43 @@ export default function AdminPage() {
     try { localStorage.setItem("dknott:galleries-view", view); } catch {}
   };
   const toggleGalleryOnline = async () => { if (!selectedGallery || onlineBusy || selectedGallery.access === "view") return; const v = selectedGallery.is_online === false; if (demoAdmin) { setGalleries((gs)=>gs.map((g)=>g.id===selectedGallery.id?{...g,is_online:v,is_live:v}:g)); return; } setOnlineBusy(true); try { const d = await updateGallerySettings(selectedGallery.id,{is_online:v}); if(d.gallery) setGalleries((gs)=>gs.map((g)=>g.id===d.gallery.id?{...g,...d.gallery}:g)); } catch(e){ setError(e.message); } finally { setOnlineBusy(false); } };
+  const openGallerySettings = (trigger) => {
+    if (!selectedGallery) {
+      setTab("gallery");
+      setError("Select a gallery first — then Gallery settings opens its PINs, downloads and team access.");
+      setTimeout(() => document.getElementById("your-galleries")?.scrollIntoView({ behavior: "smooth" }), 60);
+      return;
+    }
+    if (trigger) settingsTriggerRef.current = trigger;
+    setError(""); setTab("gallery"); setSettingsOpen(true);
+  };
+  const closeGallerySettings = () => setSettingsOpen(false);
+  // Drawer behaviour: lock page scroll, focus the close button,
+  // Escape closes, Tab stays inside, focus returns to the trigger.
+  useEffect(() => {
+    if (!settingsOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    settingsCloseRef.current?.focus();
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); closeGallerySettings(); return; }
+      if (e.key !== "Tab" || !settingsPanelRef.current) return;
+      const focusables = settingsPanelRef.current.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", onKey);
+      settingsTriggerRef.current?.focus?.();
+    };
+  }, [settingsOpen]);
   const [logoOverride, setLogoOverride] = useState("");
   const [galleryCreating, setGalleryCreating] = useState(false);
 
@@ -336,6 +379,7 @@ export default function AdminPage() {
         { id: "demo-gallery-5", name: "Priya & Sanjeev", slug: "priya-sanjeev", media_count: 512, albums_count: 8, images_count: 500, videos_count: 12, has_passcode: true, pin_display: "9876", gallery_date: "2025-12-24", created_at: "2025-12-24T10:00:00Z", updated_at: "2025-12-24T10:00:00Z", is_online: true, is_live: false, expiry_date: "2026-01-01", gallery_url: "/couple-gallery?gallery=priya-sanjeev", folders: ["Wedding"], cover_url: demoCover("v1788940079/DKN_6907.jpg") },
       ]);
       setSelectedGalleryId("demo-gallery");
+      if (router.query.settings === "1") setSettingsOpen(true);
       setGalleryMedia(demoMedia);
       setAuthChecked(true);
       if (router.query.wm === "1") {
@@ -1426,6 +1470,11 @@ export default function AdminPage() {
                   head: "Manage",
                   items: [
                     {
+                      label: "Gallery settings", icon: <IconSliders size={19} />,
+                      active: settingsOpen, dialog: true,
+                      onClick: (e) => openGallerySettings(e?.currentTarget),
+                    },
+                    {
                       label: "User access", icon: <IconUsers size={19} />,
                       active: tab === "users",
                       onClick: () => { setTab("users"); window.scrollTo({ top: 0, behavior: "smooth" }); },
@@ -1444,7 +1493,9 @@ export default function AdminPage() {
                       onClick={item.onClick}
                       title={item.label}
                       aria-label={item.label}
-                      aria-current={item.active ? "page" : undefined}
+                      aria-current={item.active && !item.dialog ? "page" : undefined}
+                      aria-haspopup={item.dialog ? "dialog" : undefined}
+                      aria-expanded={item.dialog ? settingsOpen : undefined}
                       className={`flex min-h-[48px] shrink-0 items-center gap-3 whitespace-nowrap rounded-full border px-4 py-2 text-sm transition lg:w-full lg:shrink lg:rounded-[16px] lg:border-0 lg:px-3 ${
                         item.active
                           ? "border-wine bg-wine font-semibold text-ivory lg:bg-white lg:text-wine lg:shadow-[inset_0_0_0_1px_#E7DFD6]"
@@ -1572,9 +1623,7 @@ export default function AdminPage() {
                 <Dropdown value={gallerySort} ariaLabel={`Sort galleries, currently ${GALLERY_SORTS.find(([k]) => k === gallerySort)?.[1]} ${gallerySortDir === "asc" ? "ascending" : "descending"}. Tap the same sort again to reverse.`}
                   options={GALLERY_SORTS.map(([value, label]) => ({
                     value,
-                    label: value === gallerySort
-                      ? `${label} ${gallerySortDir === "asc" ? "↑" : "↓"}`
-                      : label,
+label,
                   }))}
                   onChange={pickGallerySort}
                   buttonClassName="rounded-full" className="shrink-0" />
@@ -2118,16 +2167,12 @@ export default function AdminPage() {
                     </div>
                   </div>
 
-                  <GallerySettings
-                    gallery={selectedGallery}
-                    defaultContactNumber={me?.default_contact_number || DEFAULT_CONTACT_NUMBER}
-                    folders={galleryFoldersPresent}
-                    onChanged={(updated) => setGalleries((gs) => gs.map((g) => g.id === updated.id ? { ...g, ...updated } : g))}
-                    onMediaChanged={() => refreshGallery(selectedGalleryId)}
-                  />
+                  {/* Control room (PINs/downloads/insights/team) opens
+                      from "Gallery settings" in the left workspace
+                      panel (Manage group) as a settings window. */}
 
                   {/* photos & videos — ve.ai-inspired album workspace, wine/ivory */}
-                  <div id="gallery-photos" data-theme={wsTheme.id} style={wsVars} className="mt-10 scroll-mt-24 overflow-hidden rounded-[28px] p-4 shadow-float sm:p-6">
+                  <div id="gallery-photos" data-theme={wsTheme.id} style={wsVars} className="mt-7 scroll-mt-24 overflow-hidden rounded-[28px] p-4 shadow-float sm:p-6">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
                       <button type="button" aria-label="Back to galleries"
                         onClick={() => document.querySelector('[aria-label="Your galleries"]')?.scrollIntoView({ behavior: "smooth", block: "start" })}
@@ -3639,6 +3684,47 @@ export default function AdminPage() {
           )}
           </main>
         </div>
+        {/* Gallery settings window: opened from the left workspace
+            panel (Manage > Gallery settings). Center modal on
+            desktop, full-screen sheet on mobile. */}
+        {settingsOpen && selectedGallery && createPortal(
+          <div className="fixed inset-0 z-[70] sm:flex sm:items-center sm:justify-center sm:p-6">
+            <button type="button" aria-label="Close gallery settings"
+              onClick={closeGallerySettings}
+              className="animate-fade absolute inset-0 h-full w-full cursor-default bg-[rgba(23,18,20,0.55)] backdrop-blur-[2px]" />
+            <div ref={settingsPanelRef} role="dialog" aria-modal="true"
+              aria-label={`Gallery settings for ${selectedGallery.name}`}
+              className="animate-settings-window absolute inset-0 flex w-full flex-col bg-ivory shadow-float sm:relative sm:inset-auto sm:max-h-[min(88vh,920px)] sm:w-[min(760px,94vw)] sm:overflow-hidden sm:rounded-[28px] sm:border sm:border-hairline">
+              <div className="flex items-start gap-3 border-b border-hairline bg-ivory px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top))]">
+                <div className="min-w-0 flex-1">
+                  <p className="eyebrow">Control room</p>
+                  <h2 className="mt-1 font-serif text-[28px] leading-tight text-ink">
+                    Gallery <em className="text-wine">settings</em>
+                  </h2>
+                  <p className="mt-0.5 truncate text-[13px] text-warmgrey">
+                    {selectedGallery.name} · PINs, downloads, insights &amp; team
+                  </p>
+                </div>
+                <button ref={settingsCloseRef} type="button" onClick={closeGallerySettings}
+                  aria-label="Close gallery settings"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-hairline bg-white text-ink transition hover:border-[#CFC2B2]">
+                  <IconX size={18} />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4 sm:px-5">
+                <GallerySettings
+                  inPanel
+                  gallery={selectedGallery}
+                  defaultContactNumber={me?.default_contact_number || DEFAULT_CONTACT_NUMBER}
+                  folders={galleryFoldersPresent}
+                  onChanged={(updated) => setGalleries((gs) => gs.map((g) => g.id === updated.id ? { ...g, ...updated } : g))}
+                  onMediaChanged={() => refreshGallery(selectedGalleryId)}
+                />
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
         {/* Root-level confirm: User access actions must work even when
             the gallery workspace is not on screen. */}
         <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
