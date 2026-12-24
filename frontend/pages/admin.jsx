@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import StudioHeader from "../components/StudioHeader";
-import UploadDropzone from "../components/UploadDropzone";
 import GallerySettings from "../components/GallerySettings";
 import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
@@ -144,18 +143,6 @@ function QrImage({ src, alt }) {
   );
 }
 
-// Upload-folder picker: shared custom Dropdown (no native <select>).
-function FolderMenu({ value, options, onChange }) {
-  const opts = options.map((o) =>
-    o === "General" ? { value: "General", label: "General (unfiled)" } : o);
-  return (
-    <Dropdown value={value} options={opts} onChange={onChange}
-      id="gallery-folder-menu-button" ariaLabel="Upload into folder"
-      dividerBefore="Custom…" className="w-full min-w-0 sm:w-auto sm:min-w-[11rem]"
-      buttonClassName="rounded-full" />
-  );
-}
-
 export default function AdminPage() {
   const router = useRouter();
   const [me, setMe] = useState(null);
@@ -218,9 +205,13 @@ export default function AdminPage() {
     moody:"saturate(0.82) contrast(1.22) brightness(0.88)" };
   const [editParams, setEditParams] = useState(DEFAULT_EDIT);
   const [galleryCopied, setGalleryCopied] = useState(false);
-  const [galleryFolder, setGalleryFolder] = useState("General");
-  const [galleryFolderCustom, setGalleryFolderCustom] = useState("");
   const [galleryFolderFilter, setGalleryFolderFilter] = useState("All");
+  const [addDragOver, setAddDragOver] = useState(false);
+  const [queuedUploadCount, setQueuedUploadCount] = useState(0);
+  const uploadInputRef = useRef(null);
+  const uploadQueueRef = useRef([]);
+  const uploadProcessingRef = useRef(false);
+  const addDragDepthRef = useRef(0);
   const [viewerIndex, setViewerIndex] = useState(null);
   const [brokenPreviewIds, setBrokenPreviewIds] = useState(() => new Set());
   const [reprocessingId, setReprocessingId] = useState(null);
@@ -447,12 +438,6 @@ export default function AdminPage() {
     "Wedding Videos",
     "Custom…",
   ];
-  const effectiveGalleryFolder = () =>
-    galleryFolder === "General"
-      ? ""
-      : galleryFolder === "Custom…"
-        ? galleryFolderCustom.trim()
-        : galleryFolder;
   const galleryFoldersPresent = [
     ...new Set([
       ...(selectedGallery?.folders || []),
@@ -464,6 +449,13 @@ export default function AdminPage() {
     galleryFoldersPresent.includes(galleryFolderFilter)
       ? galleryFolderFilter
       : "All";
+  // Uploads go into the album currently open (All -> General/unfiled).
+  const effectiveGalleryFolder = () =>
+    activeFolderFilter === "All" || activeFolderFilter === "General"
+      ? ""
+      : activeFolderFilter;
+  const uploadAlbumLabel =
+    activeFolderFilter === "All" ? "General (unfiled)" : activeFolderFilter;
   const filteredGalleries = galleries.filter((g) =>
     matchesQuery(gallerySearch, g.name, g.slug, g.pin_display,
       g.guest_pin_display));
@@ -650,8 +642,6 @@ export default function AdminPage() {
     setAlbumDialog(null);
     setFolderDelete(null);
     setConfirmDialog(null);
-    setGalleryFolder("General");
-    setGalleryFolderCustom("");
     setGalleryFolderFilter("All");
     setMediaSearch("");
     setNewFolderName("");
@@ -692,10 +682,11 @@ export default function AdminPage() {
   const handleDeleteGallery = async () => {
     if (demoBlocked("deleting galleries")) { setDeleteGalleryConfirm(null); return; }
     if (!selectedGallery || deleteGalleryConfirm?.busy || !canEditGallery) return;
-    setDeleteGalleryConfirm({ busy: true, error: "" });
+    if (deleteGalleryConfirm?.confirm !== selectedGallery.name) return;
+    setDeleteGalleryConfirm((c) => ({ ...c, busy: true, error: "" }));
     setError("");
     try {
-      await deleteGallery(selectedGallery.id);
+      await deleteGallery(selectedGallery.id, deleteGalleryConfirm.confirm);
       setSavedPin({ galleryId: null, pin: "" });
       const rest = galleries.filter((g) => g.id !== selectedGallery.id);
       setGalleries(rest);
@@ -704,7 +695,7 @@ export default function AdminPage() {
       setDeleteGalleryConfirm(null);
       showAdminToast(`Deleted gallery "${selectedGallery.name}".`);
     } catch (err) {
-      setDeleteGalleryConfirm({ busy: false, error: err.message });
+      setDeleteGalleryConfirm((c) => ({ ...c, busy: false, error: err.message }));
       setError(err.message);
     }
   };
@@ -723,10 +714,9 @@ export default function AdminPage() {
         : await createGalleryFolder(selectedGalleryId, name);
       setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId
         ? { ...g, folders: data.folders || g.folders } : g));
-      setGalleryFolder(name);
       setGalleryFolderFilter(name);
-      setNewFolderName(""); setGalleryFolderCustom("");
-      showAdminToast(`Folder "${name}" created — upload into it in the photo tray.`);
+      setNewFolderName("");
+      showAdminToast(`Album "${name}" created — tap Add Photos or drop files to upload into it.`);
     } catch (err) { setError(err.message); }
     finally { setFolderCreating(false); }
   };
@@ -946,7 +936,7 @@ export default function AdminPage() {
         if (d.gallery) patchGalleryLocal(selectedGallery.id, d.gallery);
         refreshGallery(selectedGallery.id, true);
       }
-      setGalleryFolderFilter(name); setGalleryFolder(name);
+      setGalleryFolderFilter(name);
       setAlbumDialog(null); showAdminToast(`Album renamed to "${name}".`);
     } catch (e) { setDialogError(e.message); }
     finally { setDialogBusy(false); }
@@ -1231,6 +1221,8 @@ export default function AdminPage() {
   };
 
   const cancelGalleryUpload = () => {
+    uploadQueueRef.current = [];
+    setQueuedUploadCount(0);
     galleryCancelRef.current = true;
     try {
       galleryXhrRef.current.forEach((xhr) => xhr.abort());
@@ -1239,9 +1231,8 @@ export default function AdminPage() {
     }
   };
 
-  const handleGalleryFiles = async (files) => {
-    if (demoBlocked("uploading")) return;
-    if (!selectedGalleryId || !files.length || galleryUploading || !canEditGallery) return;
+  const uploadGalleryBatch = async (files) => {
+    if (!selectedGalleryId || !files.length || !canEditGallery) return;
     galleryCancelRef.current = false;
     galleryXhrRef.current = new Set();
     setGalleryUploading(true);
@@ -1292,6 +1283,32 @@ export default function AdminPage() {
       setGalleryProgress(null);
       galleryXhrRef.current = new Set();
     }
+  };
+
+  // Queue: drops/picks during an upload wait their turn, never vanish.
+  const handleGalleryFiles = (files) => {
+    const arr = [...(files || [])];
+    if (!arr.length || !canEditGallery) return;
+    if (demoBlocked("uploading")) return;
+    uploadQueueRef.current.push(arr);
+    setQueuedUploadCount(uploadQueueRef.current.reduce((n, b) => n + b.length, 0));
+    if (uploadProcessingRef.current) {
+      setGalleryNote(`Queued ${arr.length} file${arr.length === 1 ? "" : "s"} — uploading after the current batch.`);
+      return;
+    }
+    uploadProcessingRef.current = true;
+    (async () => {
+      try {
+        while (uploadQueueRef.current.length) {
+          const batch = uploadQueueRef.current.shift();
+          setQueuedUploadCount(uploadQueueRef.current.reduce((n, b) => n + b.length, 0));
+          await uploadGalleryBatch(batch);
+        }
+      } finally {
+        uploadProcessingRef.current = false;
+        setQueuedUploadCount(0);
+      }
+    })();
   };
 
   const handleDeleteGalleryItem = (item) => {
@@ -2309,7 +2326,7 @@ label,
                             fallbackCover: coverItem?.clean_url || dpCover || null,
                           };
                         })}
-                        onPick={(f) => { setGalleryFolderFilter(f); setGalleryFolder(f); setMediaSearch(""); }} />
+                        onPick={(f) => { setGalleryFolderFilter(f); setMediaSearch(""); }} />
                     )}
                     {detailTab !== "insights" && (
                       <div className="scrollbar-hide -mx-4 mt-3 flex gap-2.5 overflow-x-auto px-4 pb-2 pt-2.5 [scroll-padding-inline:16px] sm:-mx-6 sm:px-6 sm:[scroll-padding-inline:24px]" aria-label="Albums">
@@ -2329,7 +2346,7 @@ label,
                           const active = activeFolderFilter === f;
                           return (
                             <button key={f} type="button" aria-pressed={active}
-                              onClick={() => { setGalleryFolderFilter(f); setGalleryFolder(f); setDetailTab("albums"); }}
+                              onClick={() => { setGalleryFolderFilter(f); setDetailTab("albums"); }}
                               className={`relative block h-[86px] w-[132px] shrink-0 overflow-hidden rounded-[16px] text-left transition sm:w-[150px] ${active ? "ring-[3px] ring-[#7ED3A6]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
                               <span className="relative block h-full [background:var(--ws-btn)]">
                                 {cover && <CoverImage src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} fallbackSrc={cover.clean_url || null} />}
@@ -2549,7 +2566,6 @@ label,
                                   setFolderDelete(null);
                                   if (d.folders) setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId ? { ...g, folders: d.folders } : g));
                                   setGalleryFolderFilter("All");
-                                  if (galleryFolder === folderDelete.name) setGalleryFolder("General");
                                   showAdminToast(`Deleted album ${d.folder} (${d.deleted} file(s)).`);
                                   refreshGallery(selectedGalleryId);
                                 } catch (e) {
@@ -2565,7 +2581,7 @@ label,
                     {detailTab !== "insights" && (
                       <div className="mt-4 flex flex-wrap items-center gap-2">
                         <button type="button" aria-pressed={activeFolderFilter === "All"}
-                          onClick={() => { setGalleryFolderFilter("All"); setGalleryFolder("General"); }}
+                          onClick={() => { setGalleryFolderFilter("All"); }}
                           className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-3.5 text-sm font-semibold transition ${
                             activeFolderFilter === "All" ? "bg-[var(--ws-card)] shadow-soft ring-1 ring-[var(--ws-line)]" : "hover:bg-[var(--ws-soft)]"}`}>
                           All
@@ -2713,38 +2729,42 @@ label,
                     )}
                     {detailTab === "insights" ? null : galleryLoading ? (
                       <p className="py-10 text-center text-sm text-[var(--ws-muted)]">Loading…</p>
-                    ) : galleryMedia.length === 0 ? (
-                      <p className="py-10 text-center text-sm text-[var(--ws-muted)]">
-                        Nothing here yet — drop the couple&apos;s photos and videos below.
-                      </p>
-                    ) : visibleGalleryMedia.length === 0 ? (
-                      <div className="py-10 text-center">
-                        <p className="text-sm text-[var(--ws-muted)]">
-                          {mediaSearch.trim()
-                            ? `No photo or folder matches “${mediaSearch}”.`
-                            : detailTab === "videos"
-                              ? "No videos in this gallery yet."
-                              : `Folder "${activeFolderFilter}" is empty${canEditGallery ? " — upload into it below" : ""}.`}
-                        </p>
-                        {mediaSearch.trim() && (
-                          <button type="button" onClick={() => setMediaSearch("")}
-                            className="mt-3 inline-flex min-h-[44px] items-center rounded-full border border-[var(--ws-line)] bg-[var(--ws-card)] px-4 text-sm font-semibold">
-                            Clear search
-                          </button>
-                        )}
-                      </div>
                     ) : (
-                      <div className="mt-4 columns-2 gap-2.5 sm:columns-3 sm:gap-3 lg:columns-4 2xl:columns-5 [&>*]:mb-2.5 sm:[&>*]:mb-3">
+                      <div
+                        className={`mt-4 columns-2 gap-2.5 rounded-[18px] transition sm:columns-3 sm:gap-3 lg:columns-4 2xl:columns-5 [&>*]:mb-2.5 sm:[&>*]:mb-3 ${addDragOver ? "outline-dashed outline-2 outline-offset-4 outline-[var(--ws-accent)]" : ""}`}
+                        onDragEnter={(e) => {
+                          if (!canEditGallery || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
+                          e.preventDefault();
+                          addDragDepthRef.current += 1;
+                          setAddDragOver(true);
+                        }}
+                        onDragOver={(e) => {
+                          if (!canEditGallery || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "copy";
+                        }}
+                        onDragLeave={() => {
+                          addDragDepthRef.current = Math.max(0, addDragDepthRef.current - 1);
+                          if (!addDragDepthRef.current) setAddDragOver(false);
+                        }}
+                        onDrop={(e) => {
+                          if (!canEditGallery || !e.dataTransfer?.files?.length) return;
+                          e.preventDefault();
+                          addDragDepthRef.current = 0;
+                          setAddDragOver(false);
+                          handleGalleryFiles(e.dataTransfer.files);
+                        }}
+                      >
                         {canEditGallery && (
                         <button type="button"
-                          onClick={() => {
-                            setGalleryFolder(activeFolderFilter === "All" ? "General" : activeFolderFilter);
-                            setTimeout(() => document.querySelector("#gallery-photos [data-upload-drop]")?.click(), 50);
-                          }}
-                          className="flex aspect-[4/5] w-full break-inside-avoid flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-[var(--ws-line)] bg-[var(--ws-soft2)] p-4 text-center transition hover:bg-[var(--ws-soft)]">
+                          aria-label={`Add photos or videos into ${uploadAlbumLabel}. Tap to browse, or drag and drop files here.`}
+                          onClick={() => uploadInputRef.current?.click()}
+                          className={`flex aspect-[4/5] w-full break-inside-avoid flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed p-4 text-center transition ${addDragOver ? "border-[var(--ws-accent)] bg-[var(--ws-soft)]" : "border-[var(--ws-line)] bg-[var(--ws-soft2)] hover:bg-[var(--ws-soft)]"}`}>
                           <IconPlus size={26}/>
-                          <span className="text-sm font-bold">Add Photos</span>
-                          <span className="text-[12px] leading-snug text-[var(--ws-muted)]">into {activeFolderFilter === "All" ? "General (unfiled)" : activeFolderFilter}</span>
+                          <span className="text-sm font-bold">{addDragOver ? "Drop to add" : "Add Photos"}</span>
+                          <span className="whitespace-pre-line text-[12px] leading-snug text-[var(--ws-muted)]">
+                            {addDragOver ? `into ${uploadAlbumLabel}` : `Tap or drop photos & videos\ninto ${uploadAlbumLabel}`}
+                          </span>
                         </button>
                         )}
                         {visibleGalleryMedia.map((m, mediaIdx) => (
@@ -2918,68 +2938,37 @@ label,
                         ))}
                       </div>
                     )}
-                    <div className={`sticky bottom-3 z-30 mt-6 overflow-hidden rounded-[24px] border border-[var(--ws-line)] bg-[var(--ws-card)] shadow-float backdrop-blur-xl ${detailTab === "insights" || !canEditGallery ? "hidden" : ""}`}>
-                      {/* film perforation strip */}
-                      <div aria-hidden="true" className="flex items-center justify-between px-5 pt-3 opacity-50">
-                        {Array.from({length:18}).map((_,i)=>(<span key={i} className="h-1.5 w-3 rounded-full" style={{background:"var(--ws-line)"}} />))}
-                      </div>
-                      <div className="p-4 pt-3 sm:p-5 sm:pt-3">
-                      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
-                        <div className="min-w-0">
-                          <p className="text-[10.5px] font-bold uppercase tracking-[0.18em]" style={{color:"var(--ws-muted)"}}>Photo tray</p>
-                          <h3 className="mt-0.5 truncate font-serif text-[24px] leading-tight" style={{color:"var(--ws-text)"}}>
-                            Add photos to {galleryFolder === "Custom…"
-                              ? (galleryFolderCustom.trim() || "a new album")
-                              : galleryFolder === "General" ? "General (unfiled)" : galleryFolder}
-                          </h3>
-                        </div>
-                        <div className="flex items-center gap-2.5">
-                          <label htmlFor="gallery-folder-menu-button" className="whitespace-nowrap text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--ws-muted)"}}>
-                            Into album
-                          </label>
-                          <FolderMenu
-                            value={galleryFolder}
-                            options={[...new Set([...GALLERY_FOLDERS.slice(0, -1),
-                              ...galleryFoldersPresent, "Custom…"])]}
-                            onChange={setGalleryFolder}
-                          />
-                        </div>
-                      </div>
-                      {galleryFolder === "Custom…" && (
-                        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-[16px] border border-dashed border-[var(--ws-line)] bg-[var(--ws-soft2)] p-3">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--ws-on-accent)] [background:var(--ws-btn)]"><IconPlus size={16}/></span>
-                          <input
-                            value={galleryFolderCustom}
-                            onChange={(e) => setGalleryFolderCustom(e.target.value)}
-                            onKeyDown={(e)=>{ if(e.key==="Enter" && galleryFolderCustom.trim() && !folderCreating) handleCreateFolder(galleryFolderCustom); }}
-                            placeholder="New album name, e.g. Bride Entry" maxLength={60}
-                            className={`${fieldCls} min-w-0 flex-1 px-4 py-2.5`}
-                            style={{ color: "var(--ws-text)" }}
-                          />
-                          <button type="button" disabled={folderCreating || !galleryFolderCustom.trim()}
-                            onClick={() => handleCreateFolder(galleryFolderCustom)}
-                            className="min-h-[44px] rounded-full px-5 text-sm font-bold transition disabled:opacity-40"
-                            style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}>
-                            {folderCreating ? "Creating…" : "Create album"}
+                    {detailTab !== "insights" && !galleryLoading && visibleGalleryMedia.length === 0 && (
+                      <div className="py-6 text-center">
+                        <p className="text-sm text-[var(--ws-muted)]">
+                          {mediaSearch.trim()
+                            ? `No photo or folder matches “${mediaSearch}”.`
+                            : detailTab === "videos"
+                              ? "No videos in this gallery yet."
+                              : galleryMedia.length === 0
+                                ? "Nothing here yet — tap Add Photos or drop files on it."
+                                : `Album "${activeFolderFilter}" is empty${canEditGallery ? " — tap Add Photos or drop files on it" : ""}.`}
+                        </p>
+                        {mediaSearch.trim() && (
+                          <button type="button" onClick={() => setMediaSearch("")}
+                            className="mt-3 inline-flex min-h-[44px] items-center rounded-full border border-[var(--ws-line)] bg-[var(--ws-card)] px-4 text-sm font-semibold">
+                            Clear search
                           </button>
-                        </div>
-                      )}
-                      <UploadDropzone compact
-                        onFiles={handleGalleryFiles}
-                        accept="image/*,video/*"
-                        uploading={galleryUploading}
-                        folderName={galleryFolder === "Custom…" ? (galleryFolderCustom.trim() || "the new album") : galleryFolder}
-                        disabled={galleryUploading}
-                        label={galleryUploading ? "Uploading your photos…" : "Drop photos & videos here"}
-                        hint="PNG · JPG · WEBP · GIF · MP4 · MOV · WEBM — 10 at a time, each video under 100 MB"
-                      />
+                        )}
+                      </div>
+                    )}
+                    <input ref={uploadInputRef} type="file" multiple accept="image/*,video/*" className="hidden"
+                      aria-hidden="true" tabIndex={-1}
+                      onChange={(e) => { handleGalleryFiles(e.target.files); e.target.value = ""; }} />
+                    {detailTab !== "insights" && canEditGallery && (galleryUploading || galleryNote) && (
+                    <div className="sticky bottom-3 z-30 mt-4 rounded-[20px] border border-[var(--ws-line)] bg-[var(--ws-card)] p-3 shadow-float backdrop-blur-xl sm:p-4">
                       {galleryUploading && galleryProgress && (() => {
                         const p = galleryProgress;
                         const frac = p.totalBytes > 0 ? p.loadedBytes / p.totalBytes : p.total > 0 ? p.done / p.total : 0;
                         const pct = Math.min(100, Math.round(frac * 100));
                         const R = 26, C = 2 * Math.PI * R;
                         return (
-                          <div className="mt-4 flex items-center gap-4 rounded-[18px] border border-[var(--ws-line)] bg-[var(--ws-soft2)] p-4" aria-live="polite">
+                          <div className="flex items-center gap-4 rounded-[18px] border border-[var(--ws-line)] bg-[var(--ws-soft2)] p-4" aria-live="polite">
                             <span className="relative h-[64px] w-[64px] shrink-0">
                               <svg viewBox="0 0 64 64" className="h-full w-full -rotate-90">
                                 <circle cx="32" cy="32" r={R} fill="none" strokeWidth="6" style={{stroke:"var(--ws-soft)"}} />
@@ -2992,7 +2981,7 @@ label,
                             </span>
                             <div className="min-w-0 flex-1">
                               <p className="text-sm font-bold" style={{ color: "var(--ws-text)" }}>
-                                {p.done} of {p.total} files uploaded
+                                {p.done} of {p.total} files uploaded{queuedUploadCount ? ` · ${queuedUploadCount} queued` : ""}
                               </p>
                               {p.fileName && (
                                 <p className="mt-0.5 truncate text-xs" style={{ color: "var(--ws-muted)" }}>{p.fileName}</p>
@@ -3009,8 +2998,8 @@ label,
                           </div>
                         );
                       })()}
-                      {!galleryUploading && galleryNote && (
-                        <div className="animate-rise mt-4 flex items-center gap-3 rounded-[18px] border border-[rgba(31,157,99,0.35)] bg-[linear-gradient(120deg,#E7F4EC,#F2F9F4)] px-4 py-3" role="status">
+                      {galleryNote && (
+                        <div className="animate-rise mt-3 flex items-center gap-3 rounded-[18px] border border-[rgba(31,157,99,0.35)] bg-[linear-gradient(120deg,#E7F4EC,#F2F9F4)] px-4 py-3" role="status">
                           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1F9D63] text-white shadow-[0_6px_16px_-6px_rgba(31,157,99,0.8)]">
                             <IconCheck size={16} />
                           </span>
@@ -3021,8 +3010,8 @@ label,
                           </button>
                         </div>
                       )}
-                      </div>
                     </div>
+                    )}
                     {menuItem &&
                       createPortal(
                         <div
@@ -3451,7 +3440,7 @@ label,
                     </div>
                     <button
                       type="button"
-                      onClick={() => setDeleteGalleryConfirm({ busy: false, error: "" })}
+                      onClick={() => setDeleteGalleryConfirm({ busy: false, error: "", confirm: "" })}
                       className="min-h-[44px] shrink-0 rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-5 py-2.5 text-sm font-semibold text-[#B32626] transition hover:bg-[#FBE4E4]"
                     >
                       Delete gallery
@@ -3464,9 +3453,22 @@ label,
                       onClick={() => !deleteGalleryConfirm.busy && setDeleteGalleryConfirm(null)}>
                       <div className="w-full max-w-md rounded-[28px] bg-ivory p-7 text-center shadow-float"
                         onClick={(e) => e.stopPropagation()}>
-                        <p className="font-serif text-2xl text-ink">Delete gallery?</p>
+                        <p className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#FDF1F1] text-[#B32626]"><IconTrash size={24} /></p>
+                        <p className="mt-4 font-serif text-2xl text-ink">Delete gallery?</p>
                         <p className="mt-2 text-sm leading-relaxed" style={{ color: MUTED }}>
-                          Delete &quot;{selectedGallery.name}&quot; permanently? Its link, QR, PINs and photos will stop working / be removed. This cannot be undone.
+                          Delete &quot;{selectedGallery.name}&quot; permanently? Its link, QR, PINs and photos will stop working / be removed. This cannot be undone. To confirm, type the gallery name exactly:
+                        </p>
+                        <p className="mt-3 inline-block max-w-full break-words rounded-full bg-wine-soft px-4 py-1.5 font-mono text-sm font-bold tracking-wide text-wine">{selectedGallery.name}</p>
+                        <input autoFocus value={deleteGalleryConfirm.confirm || ""}
+                          onChange={(e) => setDeleteGalleryConfirm((c) => ({ ...c, confirm: e.target.value, error: "" }))}
+                          onKeyDown={(e) => { if (e.key === "Enter" && deleteGalleryConfirm.confirm === selectedGallery.name && !deleteGalleryConfirm.busy) handleDeleteGallery(); }}
+                          placeholder={`Type ${selectedGallery.name} here`} maxLength={120}
+                          aria-label="Type gallery name to confirm delete"
+                          className={`${fieldCls} mt-4 w-full text-center`} />
+                        <p className="mt-3 text-[12.5px] font-medium" style={{ color: deleteGalleryConfirm.confirm === selectedGallery.name ? "#1E6B45" : MUTED }}>
+                          {deleteGalleryConfirm.confirm === selectedGallery.name
+                            ? "✓ Name matches — you can delete now."
+                            : "Delete button unlocks when the name matches."}
                         </p>
                         {deleteGalleryConfirm.error && (
                           <p className="mt-3 rounded-[12px] bg-[#FDF1F1] px-3 py-2 text-sm text-[#B32626]">{deleteGalleryConfirm.error}</p>
@@ -3474,9 +3476,9 @@ label,
                         <div className="mt-5 flex justify-center gap-2">
                           <button type="button" className={btnOutlineCls} disabled={deleteGalleryConfirm.busy}
                             onClick={() => setDeleteGalleryConfirm(null)}>Cancel</button>
-                          <button type="button" disabled={deleteGalleryConfirm.busy}
+                          <button type="button" disabled={deleteGalleryConfirm.busy || deleteGalleryConfirm.confirm !== selectedGallery.name}
                             onClick={handleDeleteGallery}
-                            className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[#B3261E] px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+                            className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[#B3261E] px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-40">
                             {deleteGalleryConfirm.busy ? "Deleting…" : "Delete gallery"}
                           </button>
                         </div>
