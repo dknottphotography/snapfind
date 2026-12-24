@@ -564,13 +564,12 @@ export function parseGuestLink(text) {
   return null;
 }
 
-// Branded event cover card (same image WhatsApp previews use; a real
-// photo only when the event has no PIN). Public info itself carries
-// no media URLs, so guests load the cover from here.
-export const eventCoverUrl = (slug) =>
+// Stable event DP/cover image (same image WhatsApp previews use).
+// Public info carries no media URLs, so guests load cover from here.
+export const eventCoverUrl = (slug, version) =>
   isDemoMode() || !slug
     ? ""
-    : `${API_URL}/api/events/${encodeURIComponent(slug)}/share.jpg`;
+    : `${API_URL}/api/events/${encodeURIComponent(slug)}/share.jpg${version ? `?v=${encodeURIComponent(version)}` : ""}`;
 
 // Absolute URL of a gallery's QR code image (encodes the direct
 // gallery link — QR stays direct, no OG redirect hop).
@@ -579,12 +578,14 @@ export const galleryQrUrl = (slug) =>
     ? ""
     : `${API_URL}/api/gallery/${encodeURIComponent(slug)}/qr.png`;
 
-// Stable watermarked cover image for a gallery (branded card when the
-// gallery has no photo yet) — same image WhatsApp previews use.
-export const galleryCoverUrl = (slug) =>
-  isDemoMode()
+// Stable watermarked DP image for a gallery (branded card only when
+// no ready photo / offline) — same image WhatsApp previews use.
+// version (cover_media_id) busts the 1h cache when DP changes; the
+// presigned cover_url expires, this never does.
+export const galleryCoverUrl = (slug, version) =>
+  isDemoMode() || !slug
     ? ""
-    : `${API_URL}/api/gallery/${encodeURIComponent(slug)}/share.jpg`;
+    : `${API_URL}/api/gallery/${encodeURIComponent(slug)}/share.jpg${version ? `?v=${encodeURIComponent(version)}` : ""}`;
 
 /**
  * Upload gallery photos/videos directly to S3, 10 files in parallel

@@ -1655,7 +1655,7 @@ export default function AdminPage() {
                         selected ? "border-[rgba(82,19,36,0.45)] ring-2 ring-[rgba(82,19,36,0.25)]" : "border-hairline hover:border-[#CFC2B2]"}`}>
                       <span className="relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-[linear-gradient(135deg,#521324,#8A4B5E)]">
                         <span style={serif} className="text-2xl text-ivory">{galleryInitials(g.name)}</span>
-                        <CoverImage src={g.cover_url || galleryCoverUrl(g.slug)} />
+                        <CoverImage src={galleryCoverUrl(g.slug, g.cover_media_id) || g.cover_url} fallbackSrc={g.cover_url || null} />
                         <span className="absolute right-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[10.5px] font-bold text-white">{status}</span>
                         {selected && <span className="absolute left-2 top-2 rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ivory">Open</span>}
                       </span>
@@ -1740,7 +1740,7 @@ export default function AdminPage() {
                       )}
                       <span className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:h-16 sm:w-24 sm:rounded-[16px]">
                         <span style={serif} className="text-lg text-ivory">{galleryInitials(g.name)}</span>
-                        <CoverImage src={g.cover_url || galleryCoverUrl(g.slug)} />
+                        <CoverImage src={galleryCoverUrl(g.slug, g.cover_media_id) || g.cover_url} fallbackSrc={g.cover_url || null} />
                       </span>
 
                       <span className="min-w-0 flex-1">
@@ -2134,7 +2134,7 @@ export default function AdminPage() {
                         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl font-bold transition hover:bg-[var(--ws-soft)]">‹</button>
                       <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ws-soft)] font-serif text-lg">
                         {galleryInitials(selectedGallery.name)}
-                        <CoverImage fit="cover-top" src={selectedGallery.cover_url || galleryCoverUrl(selectedGallery.slug)} />
+                        <CoverImage fit="cover-top" src={galleryCoverUrl(selectedGallery.slug, selectedGallery.cover_media_id) || selectedGallery.cover_url} fallbackSrc={selectedGallery.cover_url || null} />
                       </span>
                       <div className="min-w-[170px] flex-1">
                         <h2 style={serif} className="truncate text-[24px] font-normal leading-tight sm:text-[28px]">{selectedGallery.name}</h2>
@@ -2256,7 +2256,7 @@ export default function AdminPage() {
                           // (admin-picked cover), album photo as fallback.
                           const dpCover = selectedGallery.cover_url
                             || (dpMedia && dpMedia.media_type !== "video" ? (dpMedia.display_url || dpMedia.url || dpMedia.clean_url) : null)
-                            || galleryCoverUrl(selectedGallery.slug);
+                            || galleryCoverUrl(selectedGallery.slug, selectedGallery.cover_media_id);
                           return {
                             name: f,
                             count: items.length,
