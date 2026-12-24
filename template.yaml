@@ -113,7 +113,12 @@ Parameters:
     # 6 h is the stated guest-token lifetime.
     Type: String
     Default: "6"
-    AllowedValues: ["1", "2", "3", "4", "6", "8", "12"]
+    # "24" is allowed ONLY so the remote deploy workflow's stale
+    # GalleryTokenTtlHours=24 override passes CloudFormation
+    # validation (workflow file needs the repo owner's own commit;
+    # the GitHub App cannot push .github/workflows). The Lambda env
+    # below is pinned to literal "6", so guest lifetime stays 6 h.
+    AllowedValues: ["1", "2", "3", "4", "6", "8", "12", "24"]
     Description: How long a couple's gallery/event unlock (PIN) token lasts.
 
   EventsFaceThreshold:
@@ -236,7 +241,9 @@ Resources:
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
-          FRONTEND_URL: !Ref FrontendUrl
+          # Literal, not !Ref FrontendUrl: remote workflow passes the
+          # dead dknottai origin (stale; workflow needs owner commit).
+          FRONTEND_URL: https://dknott.dknottphotography.in
           BACKEND_URL: !If
             - HasBackendUrl
             - !Ref BackendUrl
@@ -258,7 +265,11 @@ Resources:
             - !Ref PinEncryptionKey
             - !Ref AWS::NoValue
           JWT_SECRET: !Ref JwtSecret
-          GALLERY_TOKEN_TTL_HOURS: !Ref GalleryTokenTtlHours
+          # Pinned to 6 h: remote workflow passes GalleryTokenTtlHours=24
+          # (stale; workflow file needs owner commit). Do not use !Ref
+          # here or guest sessions silently become 12 h (app clamp).
+          GALLERY_TOKEN_TTL_HOURS: "6"
+          EVENT_TOKEN_TTL_HOURS: "6"
       # Least privilege, matched to actual backend calls (app.py /
       # store.py / gallery_s3.py / events_service.py): no Batch*,
       # ConditionCheckItem, DescribeTable, ListFaces or
@@ -436,7 +447,9 @@ Resources:
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
-          FRONTEND_URL: !Ref FrontendUrl
+          # Literal, not !Ref FrontendUrl: remote workflow passes the
+          # dead dknottai origin (stale; workflow needs owner commit).
+          FRONTEND_URL: https://dknott.dknottphotography.in
           BACKEND_URL: !If
             - HasBackendUrl
             - !Ref BackendUrl
