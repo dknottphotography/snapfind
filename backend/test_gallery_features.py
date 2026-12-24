@@ -153,6 +153,16 @@ class GalleryFeaturesTest(unittest.TestCase):
             else:
                 self.assertIn("originals/", m["download_original_url"])
 
+    def test_gallery_delete_requires_exact_name(self):
+        bad = self.client.delete(f"/api/admin/galleries/{self.g['id']}",
+                                 json={"confirm": "asha ravi"}, headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+        self.assertIsNotNone(self.store.get_gallery(self.g["id"]))
+        ok = self.client.delete(f"/api/admin/galleries/{self.g['id']}",
+                                json={"confirm": "Asha Ravi"}, headers=self.h)
+        self.assertEqual(ok.status_code, 200, ok.get_json())
+        self.assertIsNone(self.store.get_gallery(self.g["id"]))
+
     def test_empty_folder_create_upload_target_delete(self):
         r = self.client.post(f"/api/admin/galleries/{self.g['id']}/folders",
                              json={"name": "Bride Entry"}, headers=self.h)

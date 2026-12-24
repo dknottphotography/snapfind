@@ -384,8 +384,10 @@ export const listGalleries = () => api("/api/admin/galleries");
 export const createGallery = (name) =>
   api("/api/admin/galleries", { method: "POST", body: { name } });
 
-export const deleteGallery = (galleryId) =>
-  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}`, { method: "DELETE" });
+export const deleteGallery = (galleryId, confirm) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}`, {
+    method: "DELETE", body: { confirm },
+  });
 
 export const setGalleryPasscode = (galleryId, passcode, extra = {}) =>
   api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/passcode`, {

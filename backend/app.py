@@ -1655,6 +1655,8 @@ def delete_gallery(gallery_id):
     gallery = store().get_gallery(str(gallery_id))
     if gallery is None or gallery.admin_id != request.current_user.id:
         return jsonify({"error": "Only the gallery owner can delete it."}), 403
+    if _str_value(_json_body(), "confirm", 120) != gallery.name:
+        return jsonify({"error": "Type the gallery name exactly to delete it."}), 400
     failed = 0
     for item in _gallery_media(gallery):
         if _delete_gallery_media_files(item):
