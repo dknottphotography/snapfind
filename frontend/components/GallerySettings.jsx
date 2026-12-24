@@ -56,10 +56,11 @@ function Toggle({ checked, onChange, text, sub, disabled }) {
       <button type="button" role="switch" aria-checked={checked} aria-label={text}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative h-8 w-[52px] shrink-0 rounded-full transition disabled:opacity-40 ${
-          checked ? "bg-wine" : "bg-[#D8CEC0]"}`}>
-        <span className={`absolute top-1 flex h-6 w-6 items-center justify-center rounded-full bg-white shadow transition-all ${
-          checked ? "left-[24px]" : "left-1"}`}>
+        className="relative h-11 w-16 shrink-0 rounded-full transition disabled:opacity-40">
+        <span aria-hidden="true" className={`absolute inset-x-1 top-1/2 h-8 -translate-y-1/2 rounded-full transition ${
+          checked ? "bg-wine" : "bg-[#D8CEC0]"}`} />
+        <span className={`absolute top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-white shadow transition-all ${
+          checked ? "left-[32px]" : "left-2"}`}>
           {checked && <IconCheck size={12} className="text-wine" />}
         </span>
       </button>
@@ -126,10 +127,16 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
   const [guestPin, setGuestPin] = useState("");
   const [collabEmail, setCollabEmail] = useState("");
   const [collabRole, setCollabRole] = useState("view");
+  const [noteError, setNoteError] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState(null);
   const readOnly = g.access === "view";
 
   useEffect(() => { setG(gallery); }, [gallery]);
+  // Switching gallery must not leak the previous gallery's visitors,
+  // PIN/collaborator inputs or notes into this one.
   useEffect(() => {
+    setVisitors([]); setNote(""); setNoteError(false);
+    setGuestPin(""); setCollabEmail(""); setConfirmRemoveId(null);
     if (isDemoMode()) return; // demo preview: sample data, no real API
     let live = true;
     getGallerySettings(gallery.id)
@@ -141,14 +148,20 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
   const apply = (data) => {
     if (data.gallery) { setG(data.gallery); onChanged && onChanged(data.gallery); }
   };
+  const say = (msg, isError = false) => { setNote(msg); setNoteError(isError); };
   const save = async (fields, msg = "Saved.") => {
     if (isDemoMode()) {
-      setNote("Demo preview — settings changes are disabled and nothing was sent.");
-      return;
+      say("Demo preview — settings changes are disabled and nothing was sent.");
+      return false;
     }
-    setBusy(true); setNote("");
-    try { apply(await updateGallerySettings(g.id, fields)); setNote(msg); }
-    catch (e) { setNote(e.message); }
+    if (busy) { say("Still saving the last change — try again in a moment.", true); return false; }
+    const galleryId = g.id;
+    setBusy(true); say("");
+    try {
+      const data = await updateGallerySettings(galleryId, fields);
+      if (galleryId !== gallery.id) return true; // switched away mid-save
+      apply(data); say(msg); return true;
+    } catch (e) { say(e.message, true); return false; }
     finally { setBusy(false); }
   };
 
@@ -206,19 +219,22 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                     onChange={(e) => setGuestPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
                   <button className={`${btn} flex-1 sm:flex-none`} disabled={busy || guestPin.length !== 4}
                     onClick={async () => {
+                      if (isDemoMode()) { say("Demo preview — settings changes are disabled and nothing was sent."); return; }
                       setBusy(true);
                       try {
                         apply(await setGalleryPasscode(g.id, undefined, { guest_passcode: guestPin }));
-                        setGuestPin(""); setNote("Guest PIN set.");
-                      } catch (e) { setNote(e.message); } finally { setBusy(false); }
+                        setGuestPin(""); say("Guest PIN set.");
+                      } catch (e) { say(e.message, true); } finally { setBusy(false); }
                     }}>Set</button>
                   {guestPin.length > 0 && guestPin.length !== 4 && (
                     <span className="self-center text-[12px] font-medium text-warmgrey">{4 - guestPin.length} more digit{guestPin.length === 3 ? "" : "s"}</span>)}
                   {g.guest_pin_enabled && (
                     <button className={`${btnGhost} flex-1 sm:flex-none`} disabled={busy}
                       onClick={async () => {
-                        try { apply(await setGalleryPasscode(g.id, undefined, { guest_pin_enabled: false })); }
-                        catch (e) { setNote(e.message); }
+                        if (isDemoMode()) { say("Demo preview — settings changes are disabled and nothing was sent."); return; }
+                        setBusy(true);
+                        try { apply(await setGalleryPasscode(g.id, undefined, { guest_pin_enabled: false })); say("Guest PIN turned off."); }
+                        catch (e) { say(e.message, true); } finally { setBusy(false); }
                       }}>Off</button>)}
                 </div>)}
             </div>
@@ -226,10 +242,12 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
           {!readOnly && (
             <button className={`${btnGhost} mt-4`} disabled={busy}
               onClick={async () => {
+                if (isDemoMode()) { say("Demo preview — settings changes are disabled and nothing was sent."); return; }
+                setBusy(true);
                 try {
-                  if (!isDemoMode()) await resetGalleryLockout(g.id);
-                  setNote("PIN lockout cleared — guests can try again.");
-                } catch (e) { setNote(e.message); }
+                  await resetGalleryLockout(g.id);
+                  say("PIN lockout cleared — guests can try again.");
+                } catch (e) { say(e.message, true); } finally { setBusy(false); }
               }}>Clear PIN lockout</button>)}
         </Section>
 
@@ -250,13 +268,15 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
         <Section icon={IconEye} title="Visibility & dates"
           sub="Take the gallery offline anytime — photos stay safe, guests just can't open it.">
           <Toggle text={g.is_online ? "Gallery is online" : "Gallery is offline"}
-            sub={g.is_online ? "Anyone with the link + PIN can open it." : "Only you can preview it."}
-            checked={!!g.is_online} disabled={readOnly}
+            sub={!g.is_live && g.is_online
+              ? "Switch is on, but the expiry date has passed — guests still can't open it. Extend or clear the expiry below."
+              : g.is_online ? "Anyone with the link + PIN can open it." : "Only you can preview it."}
+            checked={!!g.is_online} disabled={readOnly || busy}
             onChange={(v) => !readOnly && save({ is_online: v })} />
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="block"><span className={label}>Event date</span>
               <input type="date" className={`${field} mt-1.5`} value={g.gallery_date || ""}
-                disabled={readOnly}
+                disabled={readOnly || busy}
                 onChange={(e) => save({ gallery_date: e.target.value },
                   e.target.value ? "Event date updated." : "Event date cleared.")} />
               <span className={help}>Auto-filled with the day this gallery was created — edit it if the event was on another day. Shown to the couple in their gallery.
@@ -271,11 +291,16 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
               </span></label>
             <label className="block"><span className={label}>Expiry date</span>
               <input type="date" className={`${field} mt-1.5`} value={g.expiry_date || ""}
-                disabled={readOnly}
-                onChange={(e) => save({ expiry_date: e.target.value })} />
-              <span className={help}>{g.expiry_date
-                ? "Gallery goes offline automatically after this date."
-                : "Optional — leave blank and the gallery never expires."}
+                disabled={readOnly || busy}
+                onChange={(e) => save({ expiry_date: e.target.value },
+                  e.target.value && e.target.value < todayIST()
+                    ? "Expiry saved — that date has passed, so guests can't open the gallery now."
+                    : "Expiry date updated.")} />
+              <span className={help}>{g.expiry_date && g.expiry_date < todayIST()
+                ? "This date has passed — guests cannot open the gallery. Pick a future date or clear the expiry."
+                : g.expiry_date
+                  ? "Gallery goes offline automatically after this date."
+                  : "Optional — leave blank and the gallery never expires."}
                 {g.expiry_date && !readOnly && (
                   <button type="button" className="ml-2 font-bold text-wine underline underline-offset-2"
                     onClick={() => save({ expiry_date: "" }, "Expiry removed — gallery stays online.")}>
@@ -295,29 +320,39 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
           <div className="divide-y divide-hairline">
             <Toggle text="Ask visitor details"
               sub="Name, email & phone before photos open — you see the list under Insights."
-              checked={!!g.visitor_form_enabled} disabled={readOnly}
+              checked={!!g.visitor_form_enabled} disabled={readOnly || busy}
               onChange={(v) => !readOnly && save({ visitor_form_enabled: v })} />
             <Toggle text="Show a call-to-action button"
               sub="A booking button inside the gallery, e.g. “Book your date”."
-              checked={!!g.cta_enabled} disabled={readOnly}
+              checked={!!g.cta_enabled} disabled={readOnly || busy}
               onChange={(v) => !readOnly && save({ cta_enabled: v })} />
           </div>
           {g.cta_enabled && (
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <label className="block"><span className={label}>Button text</span>
                 <input className={`${field} mt-1.5`} placeholder="Book your date" maxLength={80}
-                  defaultValue={g.cta_text || ""} disabled={readOnly}
-                  onBlur={(e) => save({ cta_text: e.target.value })} /></label>
+                  key={`${g.id}-cta-text-${g.cta_text || ""}`}
+                  defaultValue={g.cta_text || ""} disabled={readOnly || busy}
+                  onBlur={(e) => {
+                    const v = e.target.value.trim();
+                    if (!v) {
+                      e.target.value = g.cta_text || "";
+                      say("Button text can't be blank while the button is on — not saved.", true);
+                      return;
+                    }
+                    if (v !== (g.cta_text || "")) save({ cta_text: v }, "Button text saved.");
+                  }} /></label>
               <label className="block"><span className={label}>Button link</span>
                 <input className={`${field} mt-1.5`} placeholder="https://…" type="url" inputMode="url" maxLength={2048}
-                  defaultValue={g.cta_url || ""} disabled={readOnly}
+                  key={`${g.id}-cta-url-${g.cta_url || ""}`}
+                  defaultValue={g.cta_url || ""} disabled={readOnly || busy}
                   onBlur={(e) => {
                     const raw = e.target.value.trim();
                     if (!raw) { save({ cta_url: "" }); return; }
                     const safe = safeHttpsUrl(raw);
                     if (!safe) {
                       e.target.value = g.cta_url || "";
-                      setNote("Button link must be a full https:// address — not saved.");
+                      say("Button link must be a full https:// address — not saved.", true);
                       return;
                     }
                     save({ cta_url: safe });
@@ -330,9 +365,17 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
             </span>
             <input className={`${field} mt-1.5 sm:max-w-sm`} type="tel" maxLength={20}
               placeholder="+91 98765 43210" defaultValue={g.contact_number || ""}
-              disabled={readOnly} key={g.contact_number || ""}
-              onBlur={(e) => { if (e.target.value.trim() !== (g.contact_number || ""))
-                save({ contact_number: e.target.value.trim() }, "Contact number saved."); }} />
+              disabled={readOnly || busy} key={`${g.id}-${g.contact_number || ""}`}
+              onBlur={(e) => {
+                const v = e.target.value.trim();
+                if (v === (g.contact_number || "")) return;
+                if (v && v.replace(/\D/g, "").length < 7) {
+                  e.target.value = g.contact_number || "";
+                  say("That contact number looks too short — not saved.", true);
+                  return;
+                }
+                save({ contact_number: v }, v ? "Contact number saved." : "Contact number cleared for this gallery.");
+              }} />
             <span className={`${help} block`}>
               {g.contact_number
                 ? "This gallery's number is added to the WhatsApp share message."
@@ -400,6 +443,8 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                   <p className="mt-0.5 text-xs text-warmgrey">{sub}</p>
                 </div>))}
           </div>
+          {visitors.length === 0 && (
+            <p className={`${help} mt-3`}>No visitor details yet — they appear here when guests leave their name and contact.</p>)}
           {visitors.length > 0 && (
             <ul className="mt-4 max-h-48 divide-y divide-hairline overflow-auto">
               {[...visitors].reverse().map((v, i) => (
@@ -422,6 +467,8 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
         {g.access === "owner" && (
           <Section icon={IconUsers} title="Team access"
             sub="Give another Dknott admin view or edit access to only this gallery.">
+            {(g.collaborators || []).length === 0 && (
+              <p className={help}>No collaborators yet — add a teammate below.</p>)}
             {(g.collaborators || []).length > 0 && (
               <ul className="divide-y divide-hairline">
                 {(g.collaborators || []).map((c) => (
@@ -432,15 +479,33 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{c.email}</span>
                     <span className="rounded-full bg-ivory px-2.5 py-1 text-[11px] font-bold capitalize text-warmgrey">
                       {c.role}</span>
-                    <button className="min-h-[44px] px-2 text-sm font-semibold text-[#B32626] underline underline-offset-2 disabled:opacity-40"
-                      disabled={busy}
-                      onClick={() => save({ collaborators: g.collaborators.filter((x) => x.user_id !== c.user_id) }, "Collaborator removed.")}>
-                      Remove</button>
+                    {confirmRemoveId === c.user_id ? (
+                      <span className="inline-flex items-center gap-1">
+                        <button className="min-h-[44px] px-2 text-sm font-bold text-[#B32626] underline underline-offset-2 disabled:opacity-40"
+                          disabled={busy}
+                          onClick={async () => {
+                            if (await save({ collaborators: g.collaborators.filter((x) => x.user_id !== c.user_id) }, "Collaborator removed."))
+                              setConfirmRemoveId(null);
+                          }}>Confirm remove</button>
+                        <button className="min-h-[44px] px-2 text-sm font-semibold text-warmgrey underline underline-offset-2"
+                          onClick={() => setConfirmRemoveId(null)}>Keep</button>
+                      </span>
+                    ) : (
+                      <button className="min-h-[44px] px-2 text-sm font-semibold text-[#B32626] underline underline-offset-2 disabled:opacity-40"
+                        disabled={busy}
+                        onClick={() => setConfirmRemoveId(c.user_id)}>
+                        Remove</button>
+                    )}
                   </li>))}
               </ul>)}
             <div className="mt-3 flex flex-wrap gap-2">
               <input className={`${field} min-w-0 flex-[1_1_100%] sm:flex-1`} placeholder="Teammate's admin email" type="email" maxLength={254}
-                value={collabEmail} onChange={(e) => setCollabEmail(e.target.value)} />
+                value={collabEmail} onChange={(e) => setCollabEmail(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter") return;
+                  e.preventDefault();
+                  document.getElementById(`collab-add-${g.id}`)?.click();
+                }} />
               <div className="grid flex-1 grid-cols-2 gap-1 rounded-full border border-hairline bg-ivory p-1 sm:flex-none"
                 role="group" aria-label="Collaborator role">
                 {[["view", "View"], ["edit", "Edit"]].map(([v, text]) => (
@@ -450,24 +515,43 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                       collabRole === v ? "bg-wine text-ivory" : "text-warmgrey"}`}>{text}</button>
                 ))}
               </div>
-              <button className={`${btn} flex-1 sm:flex-none`} disabled={busy || !collabEmail.trim()}
-                onClick={() => save({ collaborators: [...(g.collaborators || []),
-                  { email: collabEmail.trim(), role: collabRole }] }, "Collaborator added.")
-                  .then(() => setCollabEmail(""))}>Add</button>
+              <button id={`collab-add-${g.id}`} className={`${btn} flex-1 sm:flex-none`} disabled={busy || !collabEmail.trim()}
+                onClick={async () => {
+                  const email = collabEmail.trim();
+                  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    say("Enter a valid email address for the collaborator.", true);
+                    return;
+                  }
+                  if ((g.collaborators || []).some((c) => (c.email || "").toLowerCase() === email.toLowerCase())) {
+                    say("That teammate already has access to this gallery.", true);
+                    return;
+                  }
+                  if (await save({ collaborators: [...(g.collaborators || []),
+                    { email, role: collabRole }] }, "Collaborator added."))
+                    setCollabEmail("");
+                }}>Add</button>
             </div>
             <p className={help}>{collabEmail.trim() ? "They must already have a Dknott admin account with this email." : "Type a teammate's email to enable Add. They must already have a Dknott admin account."}</p>
           </Section>)}
 
       </div>
 
-      {/* Sticky status bar */}
-      <div className="mt-4 flex items-center gap-3 rounded-[20px] border border-hairline bg-[rgba(250,247,242,0.92)] px-4 py-3 shadow-float backdrop-blur sm:rounded-full sm:py-2.5">
-        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-gold" : g.is_live ? "bg-success" : "bg-danger"}`} />
-        <p className="min-w-0 flex-1 text-[13px] font-medium leading-snug text-ink sm:truncate" role="status">
+      {/* Sticky status bar — stays visible while scrolling settings */}
+      <div className={`sticky bottom-3 z-20 mt-4 flex items-center gap-3 rounded-[20px] border px-4 py-3 shadow-float backdrop-blur sm:rounded-full sm:py-2.5 ${
+        noteError ? "border-[rgba(214,69,69,0.45)] bg-[rgba(253,241,241,0.95)]" : "border-hairline bg-[rgba(250,247,242,0.92)]"}`}>
+        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-gold" : noteError ? "bg-danger" : g.is_live ? "bg-success" : "bg-danger"}`} />
+        <p className={`min-w-0 flex-1 text-[13px] font-medium leading-snug sm:truncate ${noteError ? "text-[#B32626]" : "text-ink"}`}
+          role={noteError ? "alert" : "status"}>
           {busy ? "Saving…" : note || (g.is_live
             ? "Gallery is live — every change above saves instantly."
             : "Gallery is hidden from guests.")}
         </p>
+        {note && !busy && (
+          <button type="button" aria-label="Dismiss settings message"
+            onClick={() => say("")}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-warmgrey transition hover:bg-white">
+            ×
+          </button>)}
         <span className="hidden shrink-0 text-[12px] font-semibold text-warmgrey sm:block">
           PIN {g.pin_display || "••••"}{g.guest_pin_enabled ? ` · Guest ${g.guest_pin_display || "••••"}` : ""}
         </span>

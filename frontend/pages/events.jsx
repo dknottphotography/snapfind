@@ -79,9 +79,9 @@ const SOLUTIONS = [
 ];
 
 const OCCASIONS = [
-  { img: PHOTOS.occWeddings, alt: "Couple laughing together in traditional attire", title: "Weddings" },
-  { img: PHOTOS.occReceptions, alt: "Groom portrait at the reception", title: "Receptions" },
-  { img: PHOTOS.occEngagements, alt: "Couple walking together by the sea", title: "Engagements" },
+  { img: PHOTOS.occWeddings, alt: "Couple laughing together in traditional attire", title: "Weddings", copy: "Every guest finds their photos" },
+  { img: PHOTOS.occReceptions, alt: "Groom portrait at the reception", title: "Receptions", copy: "One QR code at the venue" },
+  { img: PHOTOS.occEngagements, alt: "Couple walking together by the sea", title: "Engagements", copy: "One selfie in, only your photos out" },
 ];
 
 const ADVANTAGES = [
@@ -183,10 +183,22 @@ function CheckList({ items }) {
 export default function EventsPage() {
   const [openFaq, setOpenFaq] = useState(0);
 
+  // FAQ accordion: arrows move between questions, Home/End jump.
+  const onFaqKeyDown = (e, index) => {
+    const last = FAQS.length - 1;
+    let next = null;
+    if (e.key === "ArrowDown") next = index === last ? 0 : index + 1;
+    else if (e.key === "ArrowUp") next = index === 0 ? last : index - 1;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = last;
+    if (next === null) return;
+    e.preventDefault();
+    document.getElementById(`events-faq-button-${next}`)?.focus();
+  };
+
   return (
     <>
       <Head>
-        <meta name="robots" content="noindex, nofollow" />
         <title>Dknott</title>
         <meta
           name="description"
@@ -198,7 +210,7 @@ export default function EventsPage() {
         <Navbar product="events" />
 
         {/* ---------------- HERO ---------------- */}
-        <section className="relative overflow-hidden px-5 pb-16 pt-40 sm:px-8 lg:pt-44">
+        <section className="relative overflow-hidden px-5 pb-16 pt-52 min-[380px]:pt-40 sm:px-8 lg:pt-44">
           <div aria-hidden="true" className="glow-peach -left-40 top-10 h-[420px] w-[420px]" />
           <div aria-hidden="true" className="glow-lavender -right-40 top-24 h-[420px] w-[420px]" />
           <div className="relative mx-auto max-w-[760px] text-center">
@@ -266,9 +278,9 @@ export default function EventsPage() {
                       Guests are finding their photos
                     </p>
                   </div>
-                  <span className="btn-primary shrink-0 !min-h-[44px] !px-5 !py-2 text-sm">
+                  <Link href="/events-login" className="btn-primary shrink-0 !min-h-[44px] !px-5 !py-2 text-sm">
                     + New event
-                  </span>
+                  </Link>
                 </div>
               </div>
               {/* miniature phone: one guest's matched photos */}
@@ -295,9 +307,9 @@ export default function EventsPage() {
                       )
                     )}
                   </div>
-                  <span className="btn-primary mt-4 w-full !min-h-[44px] !px-4 !py-2 text-sm">
+                  <Link href="/event" aria-label="Find my photos to download them all" className="btn-primary mt-4 w-full !min-h-[44px] !px-4 !py-2 text-sm">
                     <IconDownload size={14} /> Download all
-                  </span>
+                  </Link>
                 </div>
               </div>
             </div>
@@ -305,7 +317,7 @@ export default function EventsPage() {
         </section>
 
         {/* ---------------- SOLUTIONS ---------------- */}
-        <section id="solutions" className="scroll-mt-24 px-5 py-[100px] sm:px-8">
+        <section id="solutions" className="scroll-mt-[196px] min-[380px]:scroll-mt-40 md:scroll-mt-24 px-5 py-[100px] sm:px-8">
           <div className="mx-auto max-w-site">
             <Eyebrow center>Solutions</Eyebrow>
             <h2 className="mx-auto mt-4 max-w-[640px] text-center font-serif text-[40px] leading-[1.1] sm:text-[52px]">
@@ -332,21 +344,21 @@ export default function EventsPage() {
             </div>
             <div className="scrollbar-hide mt-6 flex gap-6 overflow-x-auto pb-2 md:grid md:grid-cols-3 md:overflow-visible">
               {OCCASIONS.map((o) => (
-                <Link
+                <figure
                   key={o.title}
-                  href="/event"
-                  className="group relative block w-[260px] shrink-0 overflow-hidden rounded-[18px] md:w-auto"
+                  className="relative m-0 block w-[260px] shrink-0 overflow-hidden rounded-[18px] md:w-auto"
                 >
                   <img
                     src={o.img}
                     alt={o.alt}
-                    className="aspect-[3/2] w-full object-cover transition duration-500 group-hover:scale-[1.03]"
+                    className="aspect-[3/2] w-full object-cover"
                     loading="lazy"
                   />
-                  <span className="absolute bottom-4 left-4 rounded-full bg-white px-4 py-1.5 font-serif text-[18px] text-ink">
-                    {o.title}
-                  </span>
-                </Link>
+                  <figcaption className="absolute bottom-4 left-4 rounded-[16px] bg-white px-4 py-2.5 text-ink">
+                    <span className="block font-serif text-[18px] leading-tight">{o.title}</span>
+                    <span className="block text-[12px] font-medium text-warmgrey">{o.copy}</span>
+                  </figcaption>
+                </figure>
               ))}
             </div>
           </div>
@@ -569,9 +581,9 @@ export default function EventsPage() {
                       Your reception photos are ready. Open your event link,
                       take one selfie, and get only the photos you are in.
                     </p>
-                    <p className="mt-1.5 text-[13px] font-semibold text-wine">
+                    <Link href="/event" className="mt-1.5 inline-flex min-h-[44px] items-center text-[13px] font-semibold text-wine underline-offset-2 hover:underline">
                       Open my event photos
-                    </p>
+                    </Link>
                     <p className="mt-1 text-right text-[11px] font-semibold text-success">
                       Delivered ✓✓
                     </p>
@@ -600,10 +612,10 @@ export default function EventsPage() {
                       </span>
                     </div>
                     <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-                      <span className="btn-primary flex-1 !min-h-[46px]">
+                      <Link href="/event" aria-label="Find my photos to download one" className="btn-primary flex-1 !min-h-[46px]">
                         <IconDownload size={15} /> Download
-                      </span>
-                      <span className="btn-secondary flex-1 !min-h-[46px]">Download all</span>
+                      </Link>
+                      <Link href="/event" aria-label="Find my photos to download them all" className="btn-secondary flex-1 !min-h-[46px]">Download all</Link>
                     </div>
                   </div>
                 </div>
@@ -693,7 +705,7 @@ export default function EventsPage() {
         </section>
 
         {/* ---------------- HOW IT WORKS ---------------- */}
-        <section id="how-it-works" className="scroll-mt-24 px-5 pb-[100px] sm:px-8">
+        <section id="how-it-works" className="scroll-mt-[196px] min-[380px]:scroll-mt-40 md:scroll-mt-24 px-5 pb-[100px] sm:px-8">
           <div className="mx-auto max-w-site">
             <Eyebrow>How it works</Eyebrow>
             <h2 className="mt-4 max-w-[680px] font-serif text-[40px] leading-[1.1] sm:text-[52px]">
@@ -738,7 +750,7 @@ export default function EventsPage() {
         </section>
 
         {/* ---------------- FAQ ---------------- */}
-        <section id="faq" className="scroll-mt-24 px-5 pb-[110px] sm:px-8">
+        <section id="faq" className="scroll-mt-[196px] min-[380px]:scroll-mt-40 md:scroll-mt-24 px-5 pb-[110px] sm:px-8">
           <div className="mx-auto max-w-[820px]">
             <Eyebrow>Questions</Eyebrow>
             <h2 className="mt-4 font-serif text-[40px] leading-[1.1] sm:text-[52px]">
@@ -751,7 +763,10 @@ export default function EventsPage() {
                   <div key={f.q} className="border-b border-hairline first:border-t">
                     <button
                       type="button"
+                      id={`events-faq-button-${i}`}
                       aria-expanded={open}
+                      aria-controls={`events-faq-panel-${i}`}
+                      onKeyDown={(e) => onFaqKeyDown(e, i)}
                       onClick={() => setOpenFaq(open ? -1 : i)}
                       className="flex min-h-[64px] w-full items-center justify-between gap-6 py-4 text-left"
                     >
@@ -766,9 +781,15 @@ export default function EventsPage() {
                       </span>
                     </button>
                     {open && (
-                      <p className="max-w-[680px] pb-6 text-[15px] leading-relaxed text-warmgrey">
-                        {f.a}
-                      </p>
+                      <div
+                        id={`events-faq-panel-${i}`}
+                        role="region"
+                        aria-labelledby={`events-faq-button-${i}`}
+                      >
+                        <p className="max-w-[680px] pb-6 text-[15px] leading-relaxed text-warmgrey">
+                          {f.a}
+                        </p>
+                      </div>
                     )}
                   </div>
                 );
@@ -846,8 +867,8 @@ export default function EventsPage() {
                 {
                   head: "Legal",
                   links: [
-                    ["/privacy", "Privacy Policy"],
-                    ["/terms", "Terms of Service"],
+                    ["/privacy?from=events", "Privacy Policy"],
+                    ["/terms?from=events", "Terms of Service"],
                   ],
                 },
               ].map((col) => (

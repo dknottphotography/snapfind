@@ -18,6 +18,7 @@ import {
   saveGalleryToken,
   clearGalleryToken,
   submitGalleryVisitor,
+  parseGuestLink,
   countGalleryDownload,
   galleryShareUrl,
   safeHttpsUrl,
@@ -181,10 +182,16 @@ export default function CoupleGallery() {
   const [galleryMeta, setGalleryMeta] = useState(null);
   const [visitor, setVisitor] = useState({ name: "", email: "", phone: "" });
   const [visitorDone, setVisitorDone] = useState(false);
+  const [visitorBusy, setVisitorBusy] = useState(false);
+  const [visitorSkipped, setVisitorSkipped] = useState(false);
   const [visitorError, setVisitorError] = useState("");
   const [viewer, setViewer] = useState(null); // {item, list}
   const [sheet, setSheet] = useState(null); // null | "download"
   const [downloadingAll, setDownloadingAll] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(null);
+  const downloadCancelRef = useRef(false);
+  const [viewerZoom, setViewerZoom] = useState(false);
+  const viewerTouchXRef = useRef(null);
   const [copied, setCopied] = useState(false);
   const [guestSearch, setGuestSearch] = useState("");
   const pinFormRef = useRef(null);
@@ -314,8 +321,12 @@ export default function CoupleGallery() {
           )
         );
         setUnlockError("");
+      } else if (err.status === 401 || err.status === 403) {
+        setUnlockError("Incorrect PIN. Please try again — or ask your photographer for the gallery PIN.");
+      } else if (!err.status || err.status >= 500) {
+        setUnlockError("Could not reach the gallery. Check your connection and try again — your PIN was not checked.");
       } else {
-        setUnlockError(err.message);
+        setUnlockError(err.message || "Something went wrong. Please try again.");
       }
       setPin("");
       setShake(true);
@@ -381,28 +392,19 @@ export default function CoupleGallery() {
     setView("hero");
   };
 
-  const extractSlug = (text) => {
-    const t = (text || "").trim();
-    if (!t) return null;
-    try {
-      const url = new URL(t);
-      const s = url.searchParams.get("gallery") || url.searchParams.get("event");
-      if (s) return s.toLowerCase();
-    } catch {
-      /* not a URL, maybe a raw code */
-    }
-    if (/^[a-z0-9-]{2,60}$/i.test(t)) return t.toLowerCase();
-    return null;
-  };
-
   const handleOpenGallery = (e) => {
     e.preventDefault();
-    const s = extractSlug(codeInput);
-    if (!s) {
-      setCodeError("That does not look like a gallery link or event code.");
+    const parsed = parseGuestLink(codeInput);
+    if (!parsed) {
+      setCodeError("That does not look like a gallery link or code. Paste the full link your photographer sent, or type the gallery code.");
       return;
     }
-    router.push(`/couple-gallery?gallery=${encodeURIComponent(s)}`);
+    if (parsed.type === "event") {
+      router.push(`/event?slug=${encodeURIComponent(parsed.slug)}`);
+      return;
+    }
+    router.push(
+      `/couple-gallery?gallery=${encodeURIComponent(parsed.slug)}${parsed.album ? `&album=${encodeURIComponent(parsed.album)}` : ""}`);
   };
 
   const copyLink = async () => {
@@ -423,23 +425,33 @@ export default function CoupleGallery() {
     : downloadMode === "originals"
       ? item.download_original_url || item.download_url
       : item.download_optimized_url || "";
-  const handleDownloadAll = async () => {
-    const downloadable = media.filter((m) => allowedDownloadUrl(m));
+  const handleDownloadAll = async (kind = "photo") => {
+    const downloadable = media.filter(
+      (m) => (kind === "video" ? m.media_type === "video" : m.media_type !== "video")
+        && allowedDownloadUrl(m));
     if (!downloadable.length) { showToast("Downloads are off for this gallery"); return; }
     if (downloadingAll) return;
+    downloadCancelRef.current = false;
     setDownloadingAll(true);
     countGalleryDownload(slug, getGalleryToken(slug));
+    let started = 0;
     for (const item of downloadable) {
+      if (downloadCancelRef.current) break;
       const a = document.createElement("a");
       a.href = allowedDownloadUrl(item);
       a.download = item.filename || "";
       document.body.appendChild(a);
       a.click();
       a.remove();
+      started += 1;
+      setDownloadProgress({ done: started, total: downloadable.length, kind });
       await new Promise((r) => setTimeout(r, 400));
     }
     setDownloadingAll(false);
-    showToast("Downloads started — check your downloads folder");
+    setDownloadProgress(null);
+    showToast(downloadCancelRef.current
+      ? `Download stopped — ${started} of ${downloadable.length} started`
+      : `${started} download${started === 1 ? "" : "s"} started — if your browser asks, allow multiple downloads`);
   };
 
   const downloadItem = (item, original) => {
@@ -489,14 +501,15 @@ export default function CoupleGallery() {
   };
 
   const searchedMedia = media.filter((m) =>
-    matchesQuery(guestSearch, m.filename, m.folder || "General"));
+    matchesQuery(guestSearch, m.filename, m.folder || "General",
+      m.media_type === "video" ? "video videos" : "photo photos"));
   const searchedFolders = folders.filter(([name]) =>
     matchesQuery(guestSearch, name));
   const searching = guestSearch.trim().length > 0;
   const cover = eventInfo?.cover_url || null;
   const mediaCount = eventInfo?.media_count ?? media.length;
 
-  const openViewer = (item, list) => setViewer({ item, list });
+  const openViewer = (item, list) => { setViewerZoom(false); setViewer({ item, list }); };
   const viewerIndex = viewer
     ? viewer.list.findIndex((m) => m.id === viewer.item.id)
     : -1;
@@ -518,22 +531,27 @@ export default function CoupleGallery() {
     if (!viewer || viewer.list.length < 2) return;
     const next =
       (viewerIndex + dir + viewer.list.length) % viewer.list.length;
+    setViewerZoom(false);
     setViewer({ item: viewer.list[next], list: viewer.list });
   };
 
   const lockedFolders = galleryMeta?.locked_folders || [];
   const tabs = [
     { key: "albums", label: "All Photos" },
-    ...folders.map(([name]) => ({ key: `folder:${name}`, label: name })),
+    ...folders.filter(([, items]) => items.length > 0)
+      .map(([name]) => ({ key: `folder:${name}`, label: name })),
     ...lockedFolders.map((name) => ({ key: `locked:${name}`, label: `🔒 ${name}` })),
-    { key: "videos", label: "Videos" },
-    { key: "favs", label: "Favourites" },
+    ...(videos.length > 0 || view === "videos"
+      ? [{ key: "videos", label: "Videos" }] : []),
+    ...(favItems.length > 0 || view === "favs"
+      ? [{ key: "favs", label: "Favourites" }] : []),
     { key: "more", label: "More" },
   ];
   const activeTab =
     view === "folder" && openFolder ? `folder:${openFolder}`
     : view === "locked-folder" && openFolder ? `locked:${openFolder}` : view;
   const pickTab = (key) => {
+    setGuestSearch(""); // tabs must respond even while searching
     if (key.startsWith("locked:")) {
       setOpenFolder(key.slice("locked:".length));
       setView("locked-folder");
@@ -831,8 +849,7 @@ export default function CoupleGallery() {
                   </p>
                 ) : unlockError && (
                   <p role="alert" className="mt-4 text-sm font-medium text-danger">
-                    Incorrect PIN. Please try again — or ask your photographer
-                    for the gallery PIN.
+                    {unlockError}
                   </p>
                 )}
 
@@ -941,21 +958,36 @@ export default function CoupleGallery() {
                 </a>
               </p>
             )}
-            {galleryMeta?.visitor_form_enabled && !visitorDone && (
+            {galleryMeta?.visitor_form_enabled && !visitorDone && !visitorSkipped && (
               <form className="mx-auto mt-6 w-full max-w-[520px] rounded-[20px] border p-5"
                 style={{ borderColor: theme.line, backgroundColor: theme.card }}
                 onSubmit={async (e) => {
-                  e.preventDefault(); setVisitorError("");
+                  e.preventDefault();
+                  if (visitorBusy) return;
+                  setVisitorError("");
+                  if (!visitor.name.trim()) { setVisitorError("Please enter your name."); return; }
+                  if (visitor.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(visitor.email.trim())) {
+                    setVisitorError("That email does not look right — check it or leave it blank."); return;
+                  }
+                  if (visitor.phone && visitor.phone.replace(/\D/g, "").length < 10) {
+                    setVisitorError("That mobile number looks too short — check it or leave it blank."); return;
+                  }
+                  setVisitorBusy(true);
                   try {
                     await submitGalleryVisitor(slug, getGalleryToken(slug), visitor);
                     setVisitorDone(true);
                     try { localStorage.setItem(`moments:visitor:${slug}`, "1"); } catch {}
                     showToast("Thank you!");
-                  } catch (err) { setVisitorError(err.message); }
+                  } catch (err) {
+                    setVisitorError(/429|too many/i.test(err.message || "")
+                      ? "Too many submissions from this connection (shared Wi-Fi can cause this). You can skip and browse — nothing is blocked."
+                      : err.message);
+                  } finally { setVisitorBusy(false); }
                 }}>
                 <p className="text-sm font-semibold">Before you browse</p>
                 <p className="mt-1 text-[13px]" style={{ color: theme.muted }}>
-                  Please share your details with the photographer.</p>
+                  Share your details with the photographer so they know
+                  who visited. Optional — you can skip and browse.</p>
                 {visitorError && <p className="mt-2 text-[13px] text-[#B32626]">{visitorError}</p>}
                 <div className="mt-3 grid gap-2">
                   {[["name", "Your name", "text", 120], ["email", "Email", "email", 254], ["phone", "Mobile number", "tel", 20]].map(([k, ph, type, max]) => (
@@ -964,8 +996,13 @@ export default function CoupleGallery() {
                       className="min-h-[48px] rounded-[14px] border px-3.5 text-sm outline-none"
                       style={{ borderColor: theme.line, backgroundColor: theme.ground, color: theme.text }} />
                   ))}
-                  <button className="min-h-[48px] rounded-full text-sm font-bold"
-                    style={{ backgroundColor: theme.accent, backgroundImage: theme.buttonGradient, color: theme.onAccent || theme.ground }}>Continue</button>
+                  <button disabled={visitorBusy}
+                    className="min-h-[48px] rounded-full text-sm font-bold disabled:opacity-50"
+                    style={{ backgroundColor: theme.accent, backgroundImage: theme.buttonGradient, color: theme.onAccent || theme.ground }}>
+                    {visitorBusy ? "Sending…" : "Continue"}</button>
+                  <button type="button" onClick={() => setVisitorSkipped(true)}
+                    className="min-h-[44px] rounded-full text-sm font-semibold"
+                    style={{ color: theme.muted }}>Skip for now</button>
                 </div>
               </form>
             )}
@@ -978,7 +1015,7 @@ export default function CoupleGallery() {
             {media.length > 0 && (
               <SearchBar className="mx-auto mt-8 w-full max-w-[520px]"
                 id="guest-gallery-search" value={guestSearch}
-                onChange={setGuestSearch} placeholder="Search folders or photos…"
+                onChange={setGuestSearch} placeholder="Search album name, or type video…"
                 resultCount={searchedMedia.length} totalCount={media.length}
                 inputStyle={{ backgroundColor: theme.card, color: theme.text,
                   borderColor: theme.line }} />
@@ -1039,7 +1076,8 @@ export default function CoupleGallery() {
                     Nothing matches “{guestSearch}”.
                   </p>
                 ) : (
-                  <Masonry items={searchedMedia} theme={theme}
+                  <Masonry items={searchedMedia} theme={theme} favs={favs}
+                    onToggleFav={toggleFav}
                     onOpen={(item, list) => openViewer(item, list)} />
                 )}
               </main>
@@ -1063,6 +1101,8 @@ export default function CoupleGallery() {
                   <Masonry
                     items={media}
                     theme={theme}
+                    favs={favs}
+                    onToggleFav={toggleFav}
                     onOpen={(item, list) => openViewer(item, list)}
                   />
                 )}
@@ -1088,6 +1128,8 @@ export default function CoupleGallery() {
                 title={openFolder}
                 items={folders.find(([n]) => n === openFolder)?.[1] || []}
                 theme={theme}
+                favs={favs}
+                onToggleFav={toggleFav}
                 onOpen={(item, list) => openViewer(item, list)}
               />
             )}
@@ -1097,6 +1139,8 @@ export default function CoupleGallery() {
                 title="Videos"
                 items={videos}
                 theme={theme}
+                favs={favs}
+                onToggleFav={toggleFav}
                 onOpen={(item, list) => openViewer(item, list)}
                 emptyText="No videos in this gallery yet."
               />
@@ -1107,20 +1151,47 @@ export default function CoupleGallery() {
                 title="Favourites"
                 items={favItems}
                 theme={theme}
+                favs={favs}
+                onToggleFav={toggleFav}
                 onOpen={(item, list) => openViewer(item, list)}
-                emptyText="Tap the heart on any photo to keep it here."
+                emptyText="Tap the heart on any photo in the gallery to keep it here."
               />
             )}
 
             {!searching && view === "more" && (
               <main className="mx-auto mt-10 w-full max-w-[420px] space-y-3">
                 <button
-                  onClick={handleDownloadAll}
-                  disabled={downloadingAll || media.length === 0}
-                  className="btn-primary w-full"
+                  onClick={() => handleDownloadAll("photo")}
+                  disabled={downloadingAll || photos.length === 0 || downloadMode === "off"}
+                  className="btn-primary w-full disabled:opacity-50"
                 >
-                  {downloadingAll ? "Downloading…" : "Download all photos"}
+                  {downloadingAll && downloadProgress?.kind === "photo"
+                    ? `Downloading ${downloadProgress.done}/${downloadProgress.total}…`
+                    : `Download all photos (${photos.length})`}
                 </button>
+                {videos.length > 0 && (
+                  <button
+                    onClick={() => handleDownloadAll("video")}
+                    disabled={downloadingAll || downloadMode === "off"}
+                    className="btn-secondary w-full disabled:opacity-50"
+                  >
+                    {downloadingAll && downloadProgress?.kind === "video"
+                      ? `Downloading ${downloadProgress.done}/${downloadProgress.total}…`
+                      : `Download all videos (${videos.length})`}
+                  </button>
+                )}
+                {downloadingAll && (
+                  <button onClick={() => { downloadCancelRef.current = true; }}
+                    className="btn-secondary w-full">
+                    Stop download
+                  </button>
+                )}
+                {downloadMode === "off" && (
+                  <p className="text-center text-[13px]" style={{ color: theme.muted }}>
+                    Downloads are off for this gallery — please ask your
+                    photographer.
+                  </p>
+                )}
                 <button onClick={handleLock} className="btn-secondary w-full">
                   Lock gallery
                 </button>
@@ -1211,6 +1282,16 @@ export default function CoupleGallery() {
                 >
                   {favs.includes(viewer.item.id) ? "♥" : "♡"}
                 </button>
+                {viewer.item.media_type !== "video" && (
+                <button
+                  onClick={() => setViewerZoom((z) => !z)}
+                  aria-label={viewerZoom ? "Zoom out" : "Zoom in"}
+                  aria-pressed={viewerZoom}
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-[rgba(250,247,242,0.14)] text-xl text-ivory transition hover:bg-[rgba(250,247,242,0.26)]"
+                >
+                  {viewerZoom ? "−" : "+"}
+                </button>
+                )}
                 {downloadMode !== "off" && (
                 <button
                   onClick={() => setSheet("download")}
@@ -1223,7 +1304,18 @@ export default function CoupleGallery() {
               </div>
             </div>
 
-            <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <div
+              className={`relative flex min-h-0 flex-1 items-center justify-center px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] ${viewerZoom ? "overflow-auto" : ""}`}
+              onTouchStart={(e) => { viewerTouchXRef.current = e.touches[0].clientX; }}
+              onTouchEnd={(e) => {
+                if (viewerTouchXRef.current === null || viewerZoom
+                    || viewer.item.media_type === "video") return;
+                const dx = e.changedTouches[0].clientX - viewerTouchXRef.current;
+                viewerTouchXRef.current = null;
+                if (dx < -48) stepViewer(1);
+                if (dx > 48) stepViewer(-1);
+              }}
+            >
               {viewer.list.length > 1 && (
                 <>
                   <button
@@ -1243,25 +1335,39 @@ export default function CoupleGallery() {
                 </>
               )}
               {viewer.item.media_type === "video" ? (
-                <video
-                  key={viewer.item.id}
-                  src={viewer.item.url}
-                  poster={videoPoster(viewer.item)}
-                  controls
-                  autoPlay
-                  playsInline
-                  className="max-h-full max-w-full rounded-[12px] object-contain"
-                />
+                viewer.item.url ? (
+                  <video
+                    key={viewer.item.id}
+                    src={viewer.item.url}
+                    poster={videoPoster(viewer.item)}
+                    controls
+                    autoPlay
+                    playsInline
+                    className="max-h-full max-w-full rounded-[12px] object-contain"
+                  />
+                ) : (
+                  <div className="max-w-[520px] px-4 text-center">
+                    {videoPoster(viewer.item) && (
+                      <img src={videoPoster(viewer.item)} alt={viewer.item.filename}
+                        className="mx-auto max-h-[60vh] rounded-[12px] object-contain" />
+                    )}
+                    <p className="mt-4 text-sm leading-relaxed text-[rgba(250,247,242,0.85)]">
+                      Video playback is off for this gallery. Please ask
+                      your photographer for this video.
+                    </p>
+                  </div>
+                )
               ) : (
                 <img
                   key={viewer.item.id}
                   src={viewer.item.url || viewer.item.display_url}
                   alt={viewer.item.filename}
+                  onDoubleClick={() => setViewerZoom((z) => !z)}
                   onError={(e) => {
                     const fb = viewer.item.display_url;
                     if (fb && e.currentTarget.src !== fb) e.currentTarget.src = fb;
                   }}
-                  className="max-h-full max-w-full rounded-[12px] bg-[rgba(250,247,242,0.08)] object-contain"
+                  className={`rounded-[12px] bg-[rgba(250,247,242,0.08)] object-contain ${viewerZoom ? "max-h-none max-w-none w-[200%] cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in"}`}
                 />
               )}
             </div>
@@ -1325,48 +1431,89 @@ export default function CoupleGallery() {
   );
 }
 
-function Masonry({ items, theme, onOpen }) {
+const MASONRY_PAGE = 60;
+
+function Masonry({ items, theme, onOpen, favs = [], onToggleFav }) {
+  // Large galleries render in pages instead of thousands of tiles.
+  const [shown, setShown] = useState(MASONRY_PAGE);
+  useEffect(() => { setShown(MASONRY_PAGE); }, [items]);
+  const visible = items.slice(0, shown);
   return (
-    <div className="columns-2 gap-3 sm:columns-3">
-      {items.map((item) => (
-        <button
-          key={item.id}
-          onClick={() => onOpen(item, items)}
-          className="group relative mb-3 block w-full break-inside-avoid overflow-hidden rounded-[16px]"
-          style={{ backgroundColor: theme.card }}
-          aria-label={item.filename}
-        >
-          {item.media_type === "video" ? (
-            <span className="relative block aspect-[4/3] w-full">
-              <video
-                src={videoThumbSrc(item)}
-                poster={videoPoster(item)}
-                preload="metadata"
-                muted
-                playsInline
-                className="h-full w-full object-cover"
-              />
-              <span className="absolute inset-0 flex items-center justify-center">
-                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[rgba(23,18,20,0.72)] text-sm text-ivory">
-                  ▶
+    <>
+      <div className="columns-2 gap-3 sm:columns-3">
+        {visible.map((item) => (
+          <div
+            key={item.id}
+            className="group relative mb-3 block w-full break-inside-avoid overflow-hidden rounded-[16px]"
+            style={{ backgroundColor: theme.card }}
+          >
+            <button
+              onClick={() => onOpen(item, items)}
+              className="block w-full"
+              aria-label={item.filename}
+            >
+              {item.media_type === "video" ? (
+                <span className="relative block aspect-[4/3] w-full">
+                  {item.url || videoPoster(item) ? (
+                    <video
+                      src={videoThumbSrc(item)}
+                      poster={videoPoster(item)}
+                      preload="metadata"
+                      muted
+                      playsInline
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-full w-full items-center justify-center px-3 text-center text-[12px] font-semibold"
+                      style={{ color: theme.muted }}>
+                      Video
+                    </span>
+                  )}
+                  <span className="absolute inset-0 flex items-center justify-center">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[rgba(23,18,20,0.72)] text-sm text-ivory">
+                      {item.url ? "▶" : "🔒"}
+                    </span>
+                  </span>
                 </span>
-              </span>
-            </span>
-          ) : (
-            <img
-              src={item.display_url || item.url}
-              alt={item.filename}
-              className="w-full object-cover transition duration-500 group-hover:scale-[1.02]"
-              loading="lazy"
-            />
-          )}
-        </button>
-      ))}
-    </div>
+              ) : (
+                <img
+                  src={item.display_url || item.url}
+                  alt={item.filename}
+                  className="w-full object-cover transition duration-500 group-hover:scale-[1.02]"
+                  loading="lazy"
+                />
+              )}
+            </button>
+            {onToggleFav && (
+              <button
+                type="button"
+                onClick={() => onToggleFav(item.id)}
+                aria-label={favs.includes(item.id) ? "Remove from favourites" : "Add to favourites"}
+                aria-pressed={favs.includes(item.id)}
+                className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full bg-[rgba(23,18,20,0.55)] text-lg text-ivory transition hover:bg-wine"
+              >
+                {favs.includes(item.id) ? "♥" : "♡"}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {shown < items.length && (
+        <div className="mt-4 text-center">
+          <button
+            type="button"
+            onClick={() => setShown((n) => n + MASONRY_PAGE)}
+            className="btn-secondary"
+          >
+            Show more ({items.length - shown} remaining)
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 
-function FolderGrid({ title, items, theme, onOpen, emptyText }) {
+function FolderGrid({ title, items, theme, onOpen, emptyText, favs, onToggleFav }) {
   return (
     <main className="mt-8">
       <div className="flex items-baseline gap-3 pb-5">
@@ -1385,7 +1532,8 @@ function FolderGrid({ title, items, theme, onOpen, emptyText }) {
           {emptyText || "Nothing here yet."}
         </p>
       ) : (
-        <Masonry items={items} theme={theme} onOpen={onOpen} />
+        <Masonry items={items} theme={theme} onOpen={onOpen}
+          favs={favs} onToggleFav={onToggleFav} />
       )}
     </main>
   );

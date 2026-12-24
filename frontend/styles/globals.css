@@ -141,6 +141,7 @@ body {
 .link-arrow {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   gap: 0.4rem;
   font-weight: 600;
   font-size: 15px;
@@ -187,12 +188,6 @@ body {
   animation: moments-shake 0.5s ease;
 }
 
-/* Upload progress stripes */
-@keyframes moments-stripes {
-  from { background-position: 0 0; }
-  to { background-position: 40px 0; }
-}
-
 /* Gentle rise-in */
 @keyframes moments-rise {
   from { opacity: 0; transform: translateY(14px); }
@@ -202,17 +197,7 @@ body {
   animation: moments-rise 0.6s ease both;
 }
 
-/* ---- Photographer Studio (admin) panels ---- */
-.panel {
-  background: #ffffff;
-  border: 1px solid var(--hairline);
-  border-radius: 20px;
-}
-.panel-inset {
-  background: var(--ivory);
-  border: 1px solid var(--hairline);
-  border-radius: 16px;
-}
+/* Studio form field (admin + guest pages) */
 .field {
   background: #ffffff;
   border: 1px solid var(--hairline);
@@ -223,42 +208,6 @@ body {
   border-color: var(--wine);
   outline: 2px solid rgba(82, 19, 36, 0.18);
 }
-.btn-solid {
-  background: var(--wine);
-  color: var(--ivory);
-  font-weight: 600;
-  border-radius: 9999px;
-  transition: background 0.15s ease;
-}
-.btn-solid:hover { background: var(--wine-deep); }
-.btn-solid:disabled { opacity: 0.5; }
-.btn-outline {
-  background: #ffffff;
-  border: 1px solid var(--hairline);
-  border-radius: 9999px;
-  font-weight: 600;
-  color: var(--ink);
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-.btn-outline:hover { border-color: #cfc2b2; }
-.btn-danger {
-  background: #fdf1f1;
-  color: #b32626;
-  border: 1px solid rgba(214, 69, 69, 0.4);
-  border-radius: 9999px;
-  font-weight: 600;
-  transition: background 0.15s ease;
-}
-.btn-danger:hover { background: #fbe4e4; }
-.btn-teal {
-  background: var(--wine);
-  color: var(--ivory);
-  font-weight: 600;
-  border-radius: 9999px;
-  transition: background 0.15s ease;
-}
-.btn-teal:hover { background: var(--wine-deep); }
-.btn-teal:disabled { opacity: 0.5; }
 
 /* Range slider (logo editor): custom wine track + thumb, no native look */
 input[type="range"] {
@@ -300,3 +249,23 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; backgr
 
 /* Search pill owns the rounded focus ring; no sharp inner rectangle */
 .search-pill input:focus, .search-pill input:focus-visible { outline: none !important; box-shadow: none !important; }
+
+/* Product toggle (Dknott | Events) links: 44px tap targets */
+[aria-label="Choose product"] a {
+  min-height: 44px;
+}
+
+/* Reduced motion: no smooth scroll, no rise/shake/hover animation */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

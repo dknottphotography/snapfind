@@ -55,7 +55,7 @@ export default function SearchBar({
         {value ? (
           <button type="button" aria-label="Clear search" title="Clear search"
             onClick={() => { onChange(""); ref.current?.focus(); }}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:opacity-80"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition hover:opacity-80"
             style={{ background: "var(--ws-soft, #F3E4E7)", color: "var(--ws-accent, #521324)" }}>
             <IconX size={15} />
           </button>

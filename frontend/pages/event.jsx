@@ -16,6 +16,9 @@ import {
 import {
   getEventPublic,
   searchEventPhotos,
+  unlockEvent,
+  parseGuestLink,
+  eventCoverUrl,
   resolveUrl,
   eventShareUrl,
   readPinLockSeconds,
@@ -80,10 +83,21 @@ export default function EventPage() {
   const [photos, setPhotos] = useState([]);
   const [viewerIndex, setViewerIndex] = useState(null);
   const [downloadingAll, setDownloadingAll] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(null);
+  const [downloadNote, setDownloadNote] = useState("");
+  const [codeError, setCodeError] = useState("");
+  const [expired, setExpired] = useState(false);
+  const [searchesRemaining, setSearchesRemaining] = useState(null);
+  const [pinChecking, setPinChecking] = useState(false);
+  const guestTokenRef = useRef(null); // unlock token, memory only
+  const downloadCancelRef = useRef(false);
 
   // In-page selfie camera.
   const [showCamera, setShowCamera] = useState(false);
   const [cameraError, setCameraError] = useState("");
+  const [cameraReady, setCameraReady] = useState(false);
+  const [captured, setCaptured] = useState(null); // {file, url} preview
+  const capturedUrlRef = useRef(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const cameraGenRef = useRef(0); // invalidates in-flight getUserMedia
@@ -101,6 +115,16 @@ export default function EventPage() {
   }, []);
 
   useEffect(() => () => stopCamera(), [stopCamera]);
+
+  // Retake remounts the <video>; re-attach the live stream if the
+  // element appeared after getUserMedia resolved.
+  useEffect(() => {
+    if (showCamera && !captured && streamRef.current && videoRef.current
+        && videoRef.current.srcObject !== streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [showCamera, captured]);
 
   // PIN lockout countdown (persisted + server-confirmed on load, so
   // refresh does not offer a fresh PIN try).
@@ -128,8 +152,13 @@ export default function EventPage() {
     let cancelled = false;
     // Slug change: never carry PIN/selfie/consent/camera across events
     // (shared-device reuse).
-    stopCamera(); setShowCamera(false);
+    stopCamera(); setShowCamera(false); setCameraReady(false);
+    setCaptured(null);
+    if (capturedUrlRef.current) URL.revokeObjectURL(capturedUrlRef.current);
+    capturedUrlRef.current = null;
     setPin(""); setConsent(false); lastSelfieRef.current = null;
+    guestTokenRef.current = null;
+    setExpired(false); setSearchesRemaining(null); setDownloadNote("");
     setPhase("loading"); setError(""); setLoadError(false); setPhotos([]); setViewerIndex(null);
     setLockSeconds(readPinLockSeconds("event", slug.toLowerCase()));
     getEventPublic(slug)
@@ -141,7 +170,8 @@ export default function EventPage() {
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err?.status !== 404) setLoadError(true);
+        if (err?.status === 410) setExpired(true);
+        else if (err?.status !== 404) setLoadError(true);
         setPhase("invalid");
       });
     return () => { cancelled = true; };
@@ -149,11 +179,52 @@ export default function EventPage() {
   }, [router.isReady, router.query.slug, reloadKey]);
 
   // ---- selfie search ----
+  const handlePinFailure = (err) => {
+    // Only a real PIN lockout starts the countdown / clears the PIN.
+    // A search-rate or search-cap 429 must not be labelled as one.
+    const code = err.data?.code;
+    if (code === "search_rate" || code === "search_cap" || code === "rate_limited")
+      return false;
+    if (err.data?.locked) {
+      setLockSeconds(
+        savePinLock(
+          "event",
+          event.slug,
+          err.retryAfter || err.data?.retry_after || 900,
+          err.data?.retry_until
+        )
+      );
+      setPin("");
+      guestTokenRef.current = null;
+      return true;
+    }
+    return false;
+  };
+
+  const searchErrorText = (err) => {
+    const code = err.data?.code;
+    if (code === "search_rate")
+      return "Too many photo searches from this connection right now. Please wait a little and try again — your PIN is fine.";
+    if (code === "search_cap" || (err.status === 429 && !err.data?.locked))
+      return "This event has reached its photo-search limit. Please ask your photographer for help.";
+    if (code === "event_offline")
+      return "This event is currently offline. Please ask your photographer.";
+    if (err.status === 429 && err.data?.locked)
+      return "Too many incorrect PINs. Please wait for the countdown, then try again.";
+    if (err.status === 401 || err.status === 403)
+      return "Wrong PIN — check with your photographer and try again.";
+    if (err.status === 410)
+      return "This event has ended and its photos have been removed. Please ask your photographer.";
+    if (!err.status || err.status >= 500)
+      return "Could not reach the photo service. Check your connection and try again.";
+    return err.message || "Something went wrong. Please try again.";
+  };
+
   const runSearch = async (file) => {
     if (!event || !file) return;
     if (lockSeconds > 0) return;
-    if (event.pin_required && pin.trim().length < 4) {
-      setError("Enter the 4-digit event PIN, then take your selfie.");
+    if (event.pin_required && !guestTokenRef.current && pin.trim().length < 4) {
+      setError("Enter the 4-digit event PIN first, then take your selfie.");
       return;
     }
     setError("");
@@ -161,37 +232,18 @@ export default function EventPage() {
     try {
       const selfie = await resizeSelfie(file);
       lastSelfieRef.current = selfie;
-      const data = await searchEventPhotos(event.slug, selfie, pin.trim() || undefined);
+      const data = await searchEventPhotos(
+        event.slug, selfie, pin.trim() || undefined, guestTokenRef.current);
       clearPinLock("event", event.slug);
       setPhotos(data.photos);
+      setSearchesRemaining(data.searchesRemaining);
       setPhase("results");
     } catch (err) {
       setPhotos([]);
       setPhase("ready");
-      if (err.data?.locked) {
-        setLockSeconds(
-          savePinLock(
-            "event",
-            event.slug,
-            err.retryAfter || err.data?.retry_after || 900,
-            err.data?.retry_until
-          )
-        );
-        setPin("");
-      }
-      setError(
-        err.status === 401 || err.status === 403
-          ? "Wrong PIN — check with your photographer and try again."
-          : err.status === 429 && (err.retryAfter || err.data?.retry_after)
-            ? `Too many incorrect PINs. Please try again in ${Math.max(1, Math.ceil((err.retryAfter || err.data.retry_after) / 60))} minute${Math.ceil((err.retryAfter || err.data.retry_after) / 60) === 1 ? "" : "s"}.`
-            : err.status === 429
-            ? "This event has reached its photo-search limit. Please ask your photographer for help."
-            : err.status === 410
-              ? "This event has ended and its photos have been removed. Please ask your photographer."
-              : !err.status || err.status >= 500
-              ? "Could not reach the photo service. Check your connection and try again."
-              : err.message || "Something went wrong. Please try again."
-      );
+      handlePinFailure(err);
+      if (err.status === 401) guestTokenRef.current = null;
+      setError(searchErrorText(err));
     }
   };
 
@@ -209,8 +261,36 @@ export default function EventPage() {
       setError("Please tick the consent box first, then take your selfie.");
       return;
     }
+    if (event?.is_online === false) {
+      setError("This event is currently offline. Please ask your photographer.");
+      return;
+    }
+    // PIN first, camera second: verify with the server before the
+    // guest spends a selfie (a wrong PIN used to discard it).
+    if (event?.pin_required && !guestTokenRef.current) {
+      if (pin.trim().length < 4) {
+        setError("Enter the 4-digit event PIN first — we check it before opening the camera.");
+        document.getElementById("event-pin")?.focus();
+        return;
+      }
+      setPinChecking(true);
+      setError("");
+      try {
+        const { token } = await unlockEvent(event.slug, pin.trim());
+        guestTokenRef.current = token;
+        clearPinLock("event", event.slug);
+      } catch (err) {
+        handlePinFailure(err);
+        setError(searchErrorText(err));
+        return;
+      } finally {
+        setPinChecking(false);
+      }
+    }
     setError("");
     setCameraError("");
+    setCameraReady(false);
+    setCaptured(null);
     setShowCamera(true);
     stopCamera();
     const gen = cameraGenRef.current;
@@ -232,7 +312,7 @@ export default function EventPage() {
       }
     } catch {
       setCameraError(
-        "Couldn't access your camera. Check the browser permission, or choose a photo from your gallery instead."
+        "Couldn't access your camera. For security only a live camera selfie is accepted, so please allow camera access in your browser and tap Try again."
       );
     }
   };
@@ -241,22 +321,50 @@ export default function EventPage() {
     stopCamera();
     setShowCamera(false);
     setCameraError("");
+    setCameraReady(false);
+    setCaptured(null);
+    if (capturedUrlRef.current) URL.revokeObjectURL(capturedUrlRef.current);
+    capturedUrlRef.current = null;
+  };
+
+  const retakeSelfie = () => {
+    setCaptured(null);
+    if (capturedUrlRef.current) URL.revokeObjectURL(capturedUrlRef.current);
+    capturedUrlRef.current = null;
+    openCamera();
   };
 
   const capturePhoto = () => {
     const video = videoRef.current;
-    if (!video || !video.videoWidth) return;
+    if (!video || !video.videoWidth || !cameraReady) return;
+    // Crop to the frame the guest actually sees (the preview is
+    // aspect-[3/2] object-cover), so the oval guide matches the
+    // captured selfie instead of silently widening it.
+    const targetRatio = 3 / 2;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    let sw = vw, sh = vh, sx = 0, sy = 0;
+    if (vw / vh > targetRatio) { sw = Math.round(vh * targetRatio); sx = Math.round((vw - sw) / 2); }
+    else { sh = Math.round(vw / targetRatio); sy = Math.round((vh - sh) / 2); }
     const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
+    canvas.width = sw;
+    canvas.height = sh;
     const ctx = canvas.getContext("2d");
     ctx.translate(canvas.width, 0);
     ctx.scale(-1, 1); // un-mirror the preview
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
     canvas.toBlob(
       (blob) => {
-        closeCamera();
-        if (blob) runSearch(new File([blob], "selfie.jpg", { type: "image/jpeg" }));
+        if (!blob) return;
+        // Preview + retake first: a bad selfie should not burn one
+        // of the hourly searches.
+        stopCamera();
+        const url = URL.createObjectURL(blob);
+        capturedUrlRef.current = url;
+        setCaptured({
+          file: new File([blob], "selfie.jpg", { type: "image/jpeg" }),
+          url,
+        });
       },
       "image/jpeg",
       0.92
@@ -265,34 +373,59 @@ export default function EventPage() {
 
   // ---- downloads ----
   const downloadPhoto = async (photo) => {
-    const url = resolveUrl(photo.full_url || photo.url);
+    const url = resolveUrl(photo.download_url || photo.full_url || photo.url);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("download failed");
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objectUrl;
+    a.download = photo.filename || "event-photo.jpg";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 5000);
+  };
+
+  const downloadOne = async (photo) => {
     try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error("download failed");
-      const blob = await res.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objectUrl;
-      a.download = photo.filename || "event-photo.jpg";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 5000);
+      await downloadPhoto(photo);
     } catch {
-      window.open(url, "_blank", "noopener");
+      window.open(
+        resolveUrl(photo.download_url || photo.full_url || photo.url),
+        "_blank", "noopener");
     }
   };
 
   const downloadAll = async () => {
     if (downloadingAll) return;
+    downloadCancelRef.current = false;
     setDownloadingAll(true);
+    setDownloadNote("");
+    let done = 0;
+    let failed = 0;
     try {
       for (const photo of photos) {
-        // Sequential, through the same per-photo path.
-        await downloadPhoto(photo);
+        if (downloadCancelRef.current) break;
+        setDownloadProgress({ done, total: photos.length });
+        try {
+          await downloadPhoto(photo);
+          done += 1;
+        } catch {
+          failed += 1;
+        }
+        setDownloadProgress({ done: done + failed, total: photos.length });
       }
     } finally {
       setDownloadingAll(false);
+      setDownloadProgress(null);
+      setDownloadNote(
+        downloadCancelRef.current
+          ? `Download stopped — ${done} of ${photos.length} saved.`
+          : failed
+            ? `${done} downloaded, ${failed} could not be downloaded. Open a photo and use its Download button to retry.`
+            : `All ${done} photo${done === 1 ? "" : "s"} downloaded.`
+      );
     }
   };
 
@@ -310,7 +443,12 @@ export default function EventPage() {
   }, [viewerIndex, photos.length]);
 
   const eventDate = formatEventDate(event?.date);
-  const currentStep = phase === "results" ? 3 : phase === "searching" ? 2 : 1;
+  // The ready screen IS the selfie step (PIN + consent + camera);
+  // step 1 (opening the event) is already done by then.
+  const currentStep = phase === "results" ? 3 : 2;
+  const shareText = event
+    ? `${event.name} — find your event photos with one selfie: ${eventShareUrl(event.slug)}${event.pin_required && pin.trim().length === 4 ? `\nEvent PIN: ${pin.trim()}` : ""}`
+    : "";
   const steps = [
     { n: 1, label: "Your event" },
     { n: 2, label: "Selfie" },
@@ -378,6 +516,8 @@ export default function EventPage() {
                 {phase === "invalid" ? (
                   loadError ? (
                     <>Something <em className="text-wine">went wrong</em></>
+                  ) : expired ? (
+                    <>Event <em className="text-wine">ended</em></>
                   ) : (
                     <>Event <em className="text-wine">not found</em></>
                   )
@@ -391,23 +531,34 @@ export default function EventPage() {
                 {phase === "invalid" && loadError
                   ? "Could not reach the photo service. Check your connection and try again."
                   : phase === "invalid"
-                    ? "This invite link looks invalid or expired. Check the event code, or ask your photographer for a fresh QR code."
-                  : "Scan the QR code at the venue, or type the event code from your invite. One selfie then finds only your photos — no app, no signup."}
+                    ? expired
+                      ? "This event has ended and its photos have been removed. Please ask your photographer."
+                      : "This invite link looks invalid or expired. Check the event code, or ask your photographer for a fresh QR code."
+                  : "Scan the QR code at the venue, or paste your invite link / type the event code. One selfie then finds only your photos — no app, no signup."}
               </p>
               <form
                 className="mt-7 flex flex-col gap-3 sm:flex-row"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const slug = codeInput.trim().toLowerCase();
-                  if (slug) router.push(`/event?slug=${encodeURIComponent(slug)}`);
+                  const parsed = parseGuestLink(codeInput);
+                  if (!parsed) {
+                    setCodeError("That does not look like an event link or code. Paste the full invite link, or type the event code.");
+                    return;
+                  }
+                  setCodeError("");
+                  if (parsed.type === "gallery") {
+                    router.push(`/couple-gallery?gallery=${encodeURIComponent(parsed.slug)}${parsed.album ? `&album=${encodeURIComponent(parsed.album)}` : ""}`);
+                  } else {
+                    router.push(`/event?slug=${encodeURIComponent(parsed.slug)}`);
+                  }
                 }}
               >
                 <input
                   value={codeInput}
-                  onChange={(e) => setCodeInput(e.target.value)}
-                  placeholder="Event code, e.g. ananya-rohan"
-                  aria-label="Event code"
-                  maxLength={120}
+                  onChange={(e) => { setCodeInput(e.target.value); setCodeError(""); }}
+                  placeholder="Paste invite link or event code"
+                  aria-label="Event link or code"
+                  maxLength={2048}
                   autoCapitalize="none"
                   autoCorrect="off"
                   className="field min-h-[48px] min-w-0 flex-1 px-4 py-3 text-[15px]"
@@ -420,6 +571,9 @@ export default function EventPage() {
                   Open event <IconArrowRight size={16} />
                 </button>
               </form>
+              {codeError && (
+                <p role="alert" className="mt-3 text-sm font-medium text-danger">{codeError}</p>
+              )}
               {loadError && (
                 <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="btn-secondary mt-4">
                   <IconRefresh size={16} /> Try again
@@ -483,10 +637,11 @@ export default function EventPage() {
 
               {phase !== "results" && (
                 <article className="card mx-auto mt-6 max-w-[560px] overflow-hidden shadow-float">
-                  {event.cover_url && (
+                  {(event.cover_url || eventCoverUrl(event.slug)) && (
                     <div className="relative">
                       <img
-                        src={resolveUrl(event.cover_url)}
+                        src={resolveUrl(event.cover_url) || eventCoverUrl(event.slug)}
+                        onError={(e) => { e.currentTarget.parentElement.style.display = "none"; }}
                         alt={`Cover photo for ${event.name}`}
                         className="aspect-[4/3] w-full object-cover object-[center_18%]"
                       />
@@ -510,6 +665,13 @@ export default function EventPage() {
                       Take one selfie and we&apos;ll find only the photos you
                       appear in — group shots included. No app, no signup.
                     </p>
+                    {event.is_online === false && (
+                      <p role="alert" className="mx-auto mt-4 max-w-[440px] rounded-[14px] border border-[rgba(214,69,69,0.4)] bg-[#FDF1F1] px-4 py-3 text-center text-sm font-medium text-[#B32626]">
+                        This event is currently offline. Please ask your
+                        photographer — your photos are not deleted, just
+                        paused.
+                      </p>
+                    )}
 
                     {event.pin_required && (
                       <div className="mx-auto mt-6 max-w-[300px]">
@@ -558,8 +720,11 @@ export default function EventPage() {
                       />
                       <span className="text-[13.5px] font-medium leading-relaxed text-ink">
                         I agree to my selfie being used only to find my photos
-                        in this event. It is matched in memory, never stored,
-                        and only photos I appear in are shown to me.
+                        in this event. It is matched in memory, never stored
+                        on the server, and only photos I appear in are shown
+                        to me. This tab keeps it in memory only so
+                        &ldquo;Search again&rdquo; can reuse it — closing the
+                        tab removes it.
                       </span>
                     </label>
 
@@ -585,14 +750,31 @@ export default function EventPage() {
                         <button
                           type="button"
                           onClick={openCamera}
-                          disabled={lockSeconds > 0}
+                          disabled={lockSeconds > 0 || pinChecking || event.is_online === false}
                           className="btn-primary w-full disabled:opacity-50"
                         >
                           <IconCamera size={18} />{" "}
-                          {lockSeconds > 0
-                            ? `Try again in ${Math.floor(lockSeconds / 60)}:${String(lockSeconds % 60).padStart(2, "0")}`
-                            : "Take selfie & find my photos"}
+                          {pinChecking
+                            ? "Checking PIN…"
+                            : lockSeconds > 0
+                              ? `Try again in ${Math.floor(lockSeconds / 60)}:${String(lockSeconds % 60).padStart(2, "0")}`
+                              : event.is_online === false
+                                ? "Event offline"
+                                : "Take selfie & find my photos"}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setShareOpen(true)}
+                          className="btn-secondary w-full"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <IconShare size={16} /> Share this event…
+                          </span>
+                        </button>
+                        <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
+                          title={event.name}
+                          url={eventShareUrl(event.slug)}
+                          text={shareText} />
                       </div>
                     )}
 
@@ -603,8 +785,10 @@ export default function EventPage() {
                       <span>
                         Only confident face matches are shown. Event photos
                         and face data are deleted when the retention period
-                        ends ({event.retention_days} days) or the photographer
-                        deletes the event.
+                        ends ({event.retention_days} days
+                        {event.expires_at
+                          ? `, by ${formatEventDate(event.expires_at)}`
+                          : ""}) or the photographer deletes the event.
                       </span>
                     </p>
                     <p className="mt-4 text-center text-[12px] font-semibold uppercase tracking-[0.16em] text-warmgrey">
@@ -629,7 +813,7 @@ export default function EventPage() {
                       <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
                         title={event.name}
                         url={eventShareUrl(event.slug)}
-                        text={`${event.name} — find your event photos with one selfie: ${eventShareUrl(event.slug)}`} />
+                        text={shareText} />
                       <h1 className="mt-2 font-serif text-[34px] leading-[1.12] sm:text-[42px]">
                         {photos.length > 0 ? (
                           <>
@@ -668,7 +852,7 @@ export default function EventPage() {
                             onClick={() => runSearch(lastSelfieRef.current)}
                             className="btn-primary"
                           >
-                            <IconRefresh size={16} /> Search again
+                            <IconRefresh size={16} /> Search again (uses 1 search)
                           </button>
                         )}
                         <button
@@ -690,15 +874,26 @@ export default function EventPage() {
                           className="btn-primary w-full sm:w-auto"
                         >
                           <IconDownload size={16} />
-                          {downloadingAll ? "Downloading…" : "Download all"}
+                          {downloadingAll
+                            ? `Downloading ${downloadProgress ? `${downloadProgress.done}/${downloadProgress.total}` : "…"}`
+                            : `Download all (${photos.length})`}
                         </button>
+                        {downloadingAll && (
+                          <button
+                            type="button"
+                            onClick={() => { downloadCancelRef.current = true; }}
+                            className="btn-secondary w-full sm:w-auto"
+                          >
+                            Stop download
+                          </button>
+                        )}
                         {lastSelfieRef.current && (
                           <button
                             type="button"
                             onClick={() => runSearch(lastSelfieRef.current)}
                             className="btn-secondary w-full sm:w-auto"
                           >
-                            <IconRefresh size={16} /> Search again
+                            <IconRefresh size={16} /> Search again (uses 1 search)
                           </button>
                         )}
                         <button
@@ -712,6 +907,11 @@ export default function EventPage() {
                           <IconCamera size={16} /> New selfie
                         </button>
                       </div>
+                      {downloadNote && (
+                        <p role="status" className="mt-4 rounded-[14px] bg-sage px-4 py-3 text-sm font-medium text-ink">
+                          {downloadNote}
+                        </p>
+                      )}
                       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                         {photos.map((photo, i) => (
                           <button
@@ -724,7 +924,7 @@ export default function EventPage() {
                             <img
                               src={resolveUrl(photo.url)}
                               alt={photo.alt || photo.filename || "Your matched event photo"}
-                              className="aspect-square w-full object-cover transition duration-500 group-hover:scale-[1.03]"
+                              className="aspect-[4/3] w-full object-cover object-[center_20%] transition duration-500 group-hover:scale-[1.03]"
                               loading="lazy"
                             />
                             <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-sage px-2.5 py-1 text-[11px] font-bold text-ink">
@@ -741,7 +941,10 @@ export default function EventPage() {
                       <p className="mt-6 text-center text-[13px] text-warmgrey">
                         These are only the photos you appear in. More may
                         arrive as the photographer uploads — search again
-                        later.
+                        later (each search counts
+                        {searchesRemaining != null
+                          ? `; ${searchesRemaining} left for this event`
+                          : ""}).
                       </p>
                     </>
                   )}
@@ -795,8 +998,33 @@ export default function EventPage() {
                   >
                     {cameraError}
                   </p>
-                  <p className="mt-4 text-center text-sm text-warmgrey">For security, only a live camera selfie is accepted. Please allow camera access and try again.</p>
+                  <button type="button" onClick={openCamera} className="btn-primary mt-4 w-full">
+                    <IconRefresh size={16} /> Try again
+                  </button>
                 </div>
+              ) : captured ? (
+                <>
+                  <div className="relative bg-ink">
+                    <img src={captured.url} alt="Your selfie preview"
+                      className="aspect-[3/2] w-full object-cover" />
+                  </div>
+                  <p className="px-5 pt-4 text-center text-sm text-warmgrey">
+                    Face clear and centred? Searching uses one of this
+                    event&apos;s photo searches.
+                  </p>
+                  <div className="flex flex-col gap-2.5 px-5 py-5 sm:flex-row">
+                    <button type="button" onClick={retakeSelfie} className="btn-secondary flex-1">
+                      <IconRefresh size={16} /> Retake
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { const f = captured.file; closeCamera(); runSearch(f); }}
+                      className="btn-primary flex-1"
+                    >
+                      <IconSearch size={16} /> Use this photo
+                    </button>
+                  </div>
+                </>
               ) : (
                 <>
                   <div className="relative bg-ink">
@@ -805,8 +1033,15 @@ export default function EventPage() {
                       autoPlay
                       playsInline
                       muted
+                      onLoadedMetadata={() => setCameraReady(true)}
+                      onCanPlay={() => setCameraReady(true)}
                       className="aspect-[3/2] w-full -scale-x-100 object-cover"
                     />
+                    {!cameraReady && (
+                      <p className="absolute inset-0 flex items-center justify-center text-sm font-semibold text-ivory" aria-live="polite">
+                        Starting camera…
+                      </p>
+                    )}
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-0 flex items-center justify-center"
@@ -821,9 +1056,10 @@ export default function EventPage() {
                     <button
                       type="button"
                       onClick={capturePhoto}
-                      className="btn-primary w-full sm:w-auto sm:px-10"
+                      disabled={!cameraReady}
+                      className="btn-primary w-full disabled:opacity-50 sm:w-auto sm:px-10"
                     >
-                      <IconCamera size={18} /> Capture
+                      <IconCamera size={18} /> {cameraReady ? "Capture" : "Starting camera…"}
                     </button>
                   </div>
                 </>
@@ -859,7 +1095,7 @@ export default function EventPage() {
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => downloadPhoto(photos[viewerIndex])}
+                  onClick={() => downloadOne(photos[viewerIndex])}
                   className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-ivory px-5 py-2.5 text-sm font-semibold text-ink transition hover:bg-white"
                 >
                   <IconDownload size={16} /> Download

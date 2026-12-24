@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { IconUpload, IconCheck } from "./icons";
 
 // "Photo tray" dropzone: film-frame corner brackets, a wine medallion
@@ -14,16 +14,33 @@ export default function UploadDropzone({
   compact = false,
   folderName = "",
   uploading = false,
+  disabled = false,
 }) {
   const inputRef = useRef(null);
   const dragDepth = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const [files, setFiles] = useState([]);
 
+  // Locked while a batch is in flight (or still listed): a second drop
+  // must never look accepted and then silently vanish. Parents that
+  // pass `uploading` auto-clear the list when the batch finishes;
+  // parents that don't leave Clear as the explicit unlock.
+  const locked = disabled || uploading || files.length > 0;
+  const wasUploading = useRef(false);
+  useEffect(() => {
+    if (wasUploading.current && !uploading) {
+      setFiles([]);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+    wasUploading.current = uploading;
+  }, [uploading]);
+
   const pick = (list) => {
+    if (locked) return;
     const arr = [...list];
     if (!arr.length) return;
     setFiles(multiple ? arr : [arr[0]]);
+    if (inputRef.current) inputRef.current.value = "";
     onFiles(multiple ? arr : [arr[0]]);
   };
 
@@ -40,10 +57,12 @@ export default function UploadDropzone({
       <div
         data-upload-drop=""
         role="button"
-        tabIndex={0}
-        aria-label={label}
-        onClick={() => inputRef.current?.click()}
+        tabIndex={locked ? -1 : 0}
+        aria-disabled={locked}
+        aria-label={locked ? "Upload in progress — wait for it to finish before adding more" : label}
+        onClick={() => { if (!locked) inputRef.current?.click(); }}
         onKeyDown={(e) => {
+          if (locked) return;
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             inputRef.current?.click();
@@ -51,6 +70,7 @@ export default function UploadDropzone({
         }}
         onDragEnter={(e) => {
           e.preventDefault();
+          if (locked) return;
           dragDepth.current += 1;
           setDragOver(true);
         }}
@@ -65,7 +85,7 @@ export default function UploadDropzone({
           setDragOver(false);
           pick(e.dataTransfer.files);
         }}
-        className={`group relative flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-[20px] text-center outline-none transition-all duration-300 focus-visible:ring-2 focus-visible:ring-[var(--ws-accent,#521324)] ${
+        className={`group relative flex flex-col items-center justify-center overflow-hidden rounded-[20px] text-center outline-none transition-all duration-300 focus-visible:ring-2 focus-visible:ring-[var(--ws-accent,#521324)] ${locked ? "cursor-not-allowed opacity-75" : "cursor-pointer"} ${
           compact ? "min-h-[248px] px-4 py-6 sm:py-7" : "px-5 py-10 sm:px-6 sm:py-12"
         } ${dragOver ? "scale-[1.01]" : ""}`}
         style={{
@@ -104,25 +124,31 @@ export default function UploadDropzone({
           className={`mt-4 font-serif leading-snug transition-colors ${compact ? "text-[21px]" : "text-[24px]"}`}
           style={{ color: dragOver ? "var(--ws-on-accent,#FAF7F2)" : "var(--ws-text,#171214)" }}
         >
-          {dragOver
-            ? folderName
-              ? `Release to add to ${folderName}`
-              : "Release to add your photos"
-            : label}
+          {locked && !dragOver
+            ? uploading
+              ? "Uploading — please wait"
+              : "Batch selected — clear it to add more"
+            : dragOver
+              ? folderName
+                ? `Release to add to ${folderName}`
+                : "Release to add your photos"
+              : label}
         </p>
         <p
           className="mt-1.5 max-w-md text-[12.5px] leading-relaxed transition-colors"
           style={{ color: dragOver ? "var(--ws-on-accent,#FAF7F2)" : "var(--ws-muted,#6F6A64)", opacity: dragOver ? 0.85 : 1 }}
         >
-          {dragOver ? "They upload 10 at a time, logo printed automatically." : hint}
+          {locked && !dragOver
+            ? "Adding more is paused so no batch is lost. It unlocks when this batch finishes."
+            : dragOver ? "They upload 10 at a time, logo printed automatically." : hint}
         </p>
 
         {!dragOver && (
           <span
-            className="mt-4 inline-flex min-h-[40px] items-center rounded-full px-5 text-[13px] font-bold transition group-hover:opacity-90"
+            className="mt-4 inline-flex min-h-[44px] items-center rounded-full px-5 text-[13px] font-bold transition group-hover:opacity-90"
             style={{ background: "var(--ws-btn,linear-gradient(120deg,#521324,#A12B4C))", color: "var(--ws-on-accent,#FAF7F2)" }}
           >
-            Browse files
+            {locked ? "Please wait…" : "Browse files"}
           </span>
         )}
       </div>
@@ -132,6 +158,7 @@ export default function UploadDropzone({
         type="file"
         accept={accept}
         multiple={multiple}
+        disabled={locked}
         className="hidden"
         onChange={(e) => pick(e.target.files)}
       />
@@ -143,14 +170,17 @@ export default function UploadDropzone({
               <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#1F9D63] text-white">
                 <IconCheck size={13} />
               </span>
-              {files.length} file{files.length > 1 ? "s" : ""} selected
+              {files.length} file{files.length > 1 ? "s" : ""} {uploading ? "uploading" : "selected"}
             </p>
-            <button
-              onClick={clear}
-              className="min-h-[44px] px-2 text-[13px] font-semibold text-wine underline-offset-2 hover:underline"
-            >
-              Clear
-            </button>
+            {!uploading && (
+              <button
+                type="button"
+                onClick={clear}
+                className="min-h-[44px] px-2 text-[13px] font-semibold text-wine underline-offset-2 hover:underline"
+              >
+                Clear
+              </button>
+            )}
           </div>
           <ul className="scrollbar-hide max-h-32 space-y-1 overflow-y-auto text-[13px] text-warmgrey">
             {files.map((f, i) => (

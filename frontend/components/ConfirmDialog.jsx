@@ -6,19 +6,34 @@ import { IconTrash, IconShield } from "./icons";
 // dialog: { title, body, confirmLabel, danger, busy, error, onConfirm }
 export default function ConfirmDialog({ dialog, onClose }) {
   const confirmRef = useRef(null);
+  const cancelRef = useRef(null);
+  const restoreRef = useRef(null);
+  const danger = dialog?.danger !== false;
   useEffect(() => {
-    if (dialog) confirmRef.current?.focus();
-  }, [dialog]);
+    if (!dialog) return;
+    restoreRef.current = document.activeElement;
+    // Destructive dialogs start on Cancel so Enter/Space can't delete
+    // by reflex; safe dialogs start on the confirm action.
+    (danger ? cancelRef.current : confirmRef.current)?.focus();
+    return () => restoreRef.current?.focus?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!dialog]);
   useEffect(() => {
     if (!dialog) return;
     const onKey = (e) => {
       if (e.key === "Escape" && !dialog.busy) onClose();
+      if (e.key === "Tab") {
+        const els = [cancelRef.current, confirmRef.current].filter(Boolean);
+        if (!els.length) return;
+        const i = els.indexOf(document.activeElement);
+        e.preventDefault();
+        els[(i + (e.shiftKey ? -1 : 1) + els.length) % els.length]?.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [dialog, onClose]);
   if (!dialog) return null;
-  const danger = dialog.danger !== false;
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
@@ -46,6 +61,7 @@ export default function ConfirmDialog({ dialog, onClose }) {
         <div className="mt-6 flex justify-center gap-2.5">
           <button
             type="button"
+            ref={cancelRef}
             disabled={dialog.busy}
             onClick={onClose}
             className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-hairline bg-white px-6 text-sm font-semibold text-ink transition hover:border-[#CFC2B2] disabled:opacity-50"

@@ -120,9 +120,9 @@ function ProductFrame() {
                 Reception folder · PIN set · shared on WhatsApp
               </p>
             </div>
-            <span className="ml-auto hidden shrink-0 rounded-full bg-wine px-4 py-2 text-[12px] font-semibold text-ivory md:block">
+            <Link href="/login" className="ml-auto hidden min-h-[44px] shrink-0 items-center rounded-full bg-wine px-4 py-2 text-[12px] font-semibold text-ivory md:inline-flex">
               + New gallery
-            </span>
+            </Link>
           </div>
         </div>
         {/* couple phone miniature */}
@@ -197,7 +197,7 @@ function PinGateCard() {
             </span>
           ))}
         </div>
-        <span className="btn-primary mt-5 !min-h-[44px] w-full max-w-[260px]">Open gallery</span>
+        <Link href="/couple-gallery" className="btn-primary mt-5 !min-h-[44px] w-full max-w-[260px]">Open gallery</Link>
       </div>
     </div>
   );
@@ -242,14 +242,9 @@ function FoldersCard() {
           <span>Standard 9%</span>
           <span>25% bold</span>
         </div>
-        <div className="mt-4 flex gap-2">
-          <span className="rounded-full bg-wine px-4 py-2 text-[12px] font-semibold text-ivory">
-            Bottom left
-          </span>
-          <span className="rounded-full border border-hairline bg-white px-4 py-2 text-[12px] font-semibold text-ink">
-            Bottom right
-          </span>
-        </div>
+        <p className="mt-4 text-[12px] font-medium text-warmgrey">
+          Watermark position: <span className="font-semibold text-ink">bottom left</span> or bottom right — set per gallery in the studio.
+        </p>
       </div>
     </div>
   );
@@ -313,8 +308,8 @@ function DownloadsCard() {
           </span>
         </div>
         <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-          <span className="btn-primary flex-1 !min-h-[46px]">Download Original</span>
-          <span className="btn-secondary flex-1 !min-h-[46px]">Download Optimized</span>
+          <Link href="/couple-gallery" aria-label="Open my gallery to download the original" className="btn-primary flex-1 !min-h-[46px]">Download Original</Link>
+          <Link href="/couple-gallery" aria-label="Open my gallery to download an optimized copy" className="btn-secondary flex-1 !min-h-[46px]">Download Optimized</Link>
         </div>
       </div>
     </div>
@@ -374,10 +369,10 @@ const FEATURES = [
         Delivered where the family <em className="text-wine">already is.</em>
       </>
     ),
-    copy: "Send the gallery on WhatsApp with the link, the PIN and your studio's Instagram and YouTube in one ready-made message. Pick the display picture that shows in the link preview.",
+    copy: "Send the gallery on WhatsApp with the link, the PIN and your studio's Instagram and YouTube in one ready-made message. Pick the preview photo that shows in the link preview.",
     checks: [
       "One-tap WhatsApp message with link and PIN",
-      "Choose the WhatsApp display picture per gallery",
+      "Choose the WhatsApp preview photo per gallery",
       "Preview the gallery exactly as the couple sees it",
     ],
     visual: <WhatsAppCard />,
@@ -427,9 +422,9 @@ const SOLUTIONS = [
 ];
 
 const OCCASIONS = [
-  { img: PHOTOS.occWeddings, alt: "Wedding ceremony with family and guests", title: "Weddings" },
-  { img: PHOTOS.occReceptions, alt: "Couple dancing under reception stage lights", title: "Receptions" },
-  { img: PHOTOS.occEngagements, alt: "Couple walking together by the sea", title: "Engagements" },
+  { img: PHOTOS.occWeddings, alt: "Wedding ceremony with family and guests", title: "Weddings", copy: "A private PIN gallery for the couple" },
+  { img: PHOTOS.occReceptions, alt: "Couple dancing under reception stage lights", title: "Receptions", copy: "A folder for every ceremony" },
+  { img: PHOTOS.occEngagements, alt: "Couple walking together by the sea", title: "Engagements", copy: "Shared by link, QR or WhatsApp" },
 ];
 
 const ADVANTAGES = [
@@ -523,6 +518,34 @@ export default function Home() {
     saveGalleryTheme(t.id);
   };
 
+  // Radio-group keyboard pattern for the palette picker: arrows move
+  // and select, Home/End jump to the ends.
+  const onThemeKeyDown = (e, index) => {
+    const last = GALLERY_THEMES.length - 1;
+    let next = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = index === last ? 0 : index + 1;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = index === 0 ? last : index - 1;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = last;
+    if (next === null) return;
+    e.preventDefault();
+    pickTheme(GALLERY_THEMES[next]);
+    document.getElementById(`theme-option-${GALLERY_THEMES[next].id}`)?.focus();
+  };
+
+  // FAQ accordion: arrows move between questions, Home/End jump.
+  const onFaqKeyDown = (e, index) => {
+    const last = FAQS.length - 1;
+    let next = null;
+    if (e.key === "ArrowDown") next = index === last ? 0 : index + 1;
+    else if (e.key === "ArrowUp") next = index === 0 ? last : index - 1;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = last;
+    if (next === null) return;
+    e.preventDefault();
+    document.getElementById(`faq-button-${next}`)?.focus();
+  };
+
   return (
     <>
       <Head>
@@ -570,7 +593,7 @@ export default function Home() {
         </section>
 
         {/* ---------------- SOLUTIONS ---------------- */}
-        <section id="solutions" className="scroll-mt-24 px-5 py-[100px] sm:px-8">
+        <section id="solutions" className="scroll-mt-[196px] min-[380px]:scroll-mt-40 md:scroll-mt-24 px-5 py-[100px] sm:px-8">
           <div className="mx-auto max-w-site">
             <Eyebrow>Solutions</Eyebrow>
             <h2 className="mt-4 max-w-[640px] font-serif text-[40px] leading-[1.1] sm:text-[52px]">
@@ -597,21 +620,21 @@ export default function Home() {
             </div>
             <div className="scrollbar-hide mt-6 flex gap-6 overflow-x-auto pb-2 md:grid md:grid-cols-3 md:overflow-visible">
               {OCCASIONS.map((o) => (
-                <Link
+                <figure
                   key={o.title}
-                  href="/login"
-                  className="group relative block w-[260px] shrink-0 overflow-hidden rounded-[18px] md:w-auto"
+                  className="relative m-0 block w-[260px] shrink-0 overflow-hidden rounded-[18px] md:w-auto"
                 >
                   <img
                     src={o.img}
                     alt={o.alt}
-                    className="aspect-[3/2] w-full object-cover transition duration-500 group-hover:scale-[1.03]"
+                    className="aspect-[3/2] w-full object-cover"
                     loading="lazy"
                   />
-                  <span className="absolute bottom-4 left-4 rounded-full bg-white px-4 py-1.5 font-serif text-[18px] text-ink">
-                    {o.title}
-                  </span>
-                </Link>
+                  <figcaption className="absolute bottom-4 left-4 rounded-[16px] bg-white px-4 py-2.5 text-ink">
+                    <span className="block font-serif text-[18px] leading-tight">{o.title}</span>
+                    <span className="block text-[12px] font-medium text-warmgrey">{o.copy}</span>
+                  </figcaption>
+                </figure>
               ))}
             </div>
           </div>
@@ -619,7 +642,7 @@ export default function Home() {
 
 
         {/* ---- Dknott Events: separate product, one entry section ---- */}
-        <section id="events" className="scroll-mt-24 px-5 pb-[100px] sm:px-8">
+        <section id="events" className="scroll-mt-[196px] min-[380px]:scroll-mt-40 md:scroll-mt-24 px-5 pb-[100px] sm:px-8">
           <div className="mx-auto grid max-w-site items-center gap-10 lg:grid-cols-2 lg:gap-20">
             <div>
               <Eyebrow>Dknott Events · Guest photo finder</Eyebrow>
@@ -763,7 +786,7 @@ export default function Home() {
         </section>
 
         {/* ---------------- GALLERY THEMES / PALETTE PICKER ---------------- */}
-        <section id="gallery-themes" className="relative scroll-mt-24 overflow-hidden py-[110px]">
+        <section id="gallery-themes" className="relative scroll-mt-[196px] min-[380px]:scroll-mt-40 md:scroll-mt-24 overflow-hidden py-[110px]">
           <img
             src={PHOTOS.pinBg}
             alt=""
@@ -929,14 +952,17 @@ export default function Home() {
                 <p className="font-serif text-[20px] text-wine">{theme.name}</p>
               </div>
               <div className="mt-4 flex flex-wrap gap-3" role="radiogroup" aria-label="Gallery colour theme">
-                {GALLERY_THEMES.map((t) => (
+                {GALLERY_THEMES.map((t, ti) => (
                   <button
                     key={t.id}
+                    id={`theme-option-${t.id}`}
                     type="button"
                     role="radio"
                     aria-checked={theme.id === t.id}
                     aria-label={`${t.name} theme`}
                     title={t.name}
+                    tabIndex={theme.id === t.id ? 0 : -1}
+                    onKeyDown={(e) => onThemeKeyDown(e, ti)}
                     onClick={() => pickTheme(t)}
                     className={`h-11 w-11 shrink-0 rounded-full border transition ${
                       theme.id === t.id
@@ -1028,7 +1054,7 @@ export default function Home() {
         </section>
 
         {/* ---------------- HOW IT WORKS ---------------- */}
-        <section id="how-it-works" className="scroll-mt-24 px-5 py-[100px] sm:px-8">
+        <section id="how-it-works" className="scroll-mt-[196px] min-[380px]:scroll-mt-40 md:scroll-mt-24 px-5 py-[100px] sm:px-8">
           <div className="mx-auto max-w-site">
             <Eyebrow>How it works</Eyebrow>
             <h2 className="mt-4 max-w-[680px] font-serif text-[40px] leading-[1.1] sm:text-[52px]">
@@ -1047,7 +1073,7 @@ export default function Home() {
         </section>
 
         {/* ---------------- FAQ ---------------- */}
-        <section id="faq" className="scroll-mt-24 px-5 pb-[110px] sm:px-8">
+        <section id="faq" className="scroll-mt-[196px] min-[380px]:scroll-mt-40 md:scroll-mt-24 px-5 pb-[110px] sm:px-8">
           <div className="mx-auto max-w-[820px]">
             <Eyebrow>Questions</Eyebrow>
             <h2 className="mt-4 font-serif text-[40px] leading-[1.1] sm:text-[52px]">
@@ -1060,7 +1086,10 @@ export default function Home() {
                   <div key={f.q} className="border-b border-hairline first:border-t">
                     <button
                       type="button"
+                      id={`faq-button-${i}`}
                       aria-expanded={open}
+                      aria-controls={`faq-panel-${i}`}
+                      onKeyDown={(e) => onFaqKeyDown(e, i)}
                       onClick={() => setOpenFaq(open ? -1 : i)}
                       className="flex min-h-[64px] w-full items-center justify-between gap-6 py-4 text-left"
                     >
@@ -1075,9 +1104,15 @@ export default function Home() {
                       </span>
                     </button>
                     {open && (
-                      <p className="max-w-[680px] pb-6 text-[15px] leading-relaxed text-warmgrey">
-                        {f.a}
-                      </p>
+                      <div
+                        id={`faq-panel-${i}`}
+                        role="region"
+                        aria-labelledby={`faq-button-${i}`}
+                      >
+                        <p className="max-w-[680px] pb-6 text-[15px] leading-relaxed text-warmgrey">
+                          {f.a}
+                        </p>
+                      </div>
                     )}
                   </div>
                 );
