@@ -331,6 +331,11 @@ class CoupleGallery:
     contact_number: str = ""  # shown in WhatsApp share text if set
     collaborators_json: str = "[]"
     folders_json: str = "[]"  # empty custom folders, names list
+    # Per-album metadata: {album_name: {"locked": bool,
+    # "cover_media_id": str|None}}. Locked albums are hidden from
+    # guests (media, folder list, public count, cover fallback).
+    # Legacy records may lack it — read via getattr in app.py.
+    album_meta_json: str = "{}"
     visitors_json: str = "[]"
     views: int = 0
     pin_opens: int = 0
@@ -339,6 +344,9 @@ class CoupleGallery:
     cover_media_id: str = None
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
+    # Last admin mutation (settings/rename/cover/album ops/bulk/
+    # reorder). Legacy records may lack it — getattr everywhere.
+    updated_at: str = field(default_factory=_now_iso)
 
     def set_passcode(self, passcode: str) -> None:
         self.passcode_hash = hash_pin(passcode)
@@ -533,7 +541,14 @@ def _from_item(kind: str, item: dict):
         kwargs[k] = v
     # Ignore unknown attributes (forward compatibility).
     allowed = set(cls.__dataclass_fields__)
-    return cls(**{k: v for k, v in kwargs.items() if k in allowed})
+    kwargs = {k: v for k, v in kwargs.items() if k in allowed}
+    if cls is CoupleGallery and not kwargs.get("updated_at"):
+        # Legacy record predating updated_at: fall back to its
+        # creation time instead of the dataclass default (now),
+        # which would make every legacy gallery look just-edited
+        # on every read. Payload still maxes with latest media.
+        kwargs["updated_at"] = kwargs.get("created_at") or _now_iso()
+    return cls(**kwargs)
 
 
 def _sort_gallery_media(rows):

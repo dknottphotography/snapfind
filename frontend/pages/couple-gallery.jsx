@@ -258,7 +258,18 @@ export default function CoupleGallery() {
       try { setVisitorDone(localStorage.getItem(`moments:visitor:${slug}`) === "1"); } catch {}
       setUnlocked(true);
       setUnlockError("");
-      setView("albums");
+      const wantedAlbum = typeof router.query.album === "string" ? router.query.album : "";
+      const albumNames = [...new Set([
+        ...(data.folders || []),
+        ...(data.media || []).map((m) => (m.folder || "").trim() || "General"),
+      ])];
+      const match = wantedAlbum && albumNames.find(
+        (n) => n.toLowerCase() === wantedAlbum.toLowerCase());
+      if (match) { setOpenFolder(match); setView("folder"); }
+      else if (wantedAlbum && (data.locked_folders || []).some(
+        (n) => n.toLowerCase() === wantedAlbum.toLowerCase())) {
+        setOpenFolder(wantedAlbum); setView("locked-folder");
+      } else setView("albums");
     } catch (err) {
       clearGalleryToken(slug);
       setUnlocked(false);
@@ -510,17 +521,23 @@ export default function CoupleGallery() {
     setViewer({ item: viewer.list[next], list: viewer.list });
   };
 
+  const lockedFolders = galleryMeta?.locked_folders || [];
   const tabs = [
     { key: "albums", label: "All Photos" },
     ...folders.map(([name]) => ({ key: `folder:${name}`, label: name })),
+    ...lockedFolders.map((name) => ({ key: `locked:${name}`, label: `🔒 ${name}` })),
     { key: "videos", label: "Videos" },
     { key: "favs", label: "Favourites" },
     { key: "more", label: "More" },
   ];
   const activeTab =
-    view === "folder" && openFolder ? `folder:${openFolder}` : view;
+    view === "folder" && openFolder ? `folder:${openFolder}`
+    : view === "locked-folder" && openFolder ? `locked:${openFolder}` : view;
   const pickTab = (key) => {
-    if (key.startsWith("folder:")) {
+    if (key.startsWith("locked:")) {
+      setOpenFolder(key.slice("locked:".length));
+      setView("locked-folder");
+    } else if (key.startsWith("folder:")) {
       setOpenFolder(key.slice("folder:".length));
       setView("folder");
     } else {
@@ -1051,6 +1068,20 @@ export default function CoupleGallery() {
                 )}
               </main>
             ) : null}
+
+            {!searching && view === "locked-folder" && openFolder && (
+              <main className="mx-auto mt-10 w-full max-w-[520px]">
+                <div className="rounded-[24px] border p-10 text-center"
+                  style={{ borderColor: theme.line, backgroundColor: theme.card }}>
+                  <p aria-hidden="true" className="text-4xl">🔒</p>
+                  <h2 style={serif} className="mt-3 text-[26px]">{openFolder}</h2>
+                  <p className="mt-2 text-[15px] leading-relaxed" style={{ color: theme.muted }}>
+                    This album is locked by your photographer. Please contact
+                    them if you need access.
+                  </p>
+                </div>
+              </main>
+            )}
 
             {!searching && view === "folder" && openFolder && (
               <FolderGrid

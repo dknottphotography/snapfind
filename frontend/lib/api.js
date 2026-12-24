@@ -411,6 +411,24 @@ export const deleteGalleryFolder = (galleryId, folder, confirm) =>
     method: "DELETE", body: { folder, confirm },
   });
 
+export const renameGalleryFolder = (galleryId, folder, newName) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/folder/rename`, {
+    method: "PATCH", body: { folder, new_name: newName },
+  });
+
+export const setAlbumLock = (galleryId, folder, locked) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/folder/lock`, {
+    method: "POST", body: { folder, locked },
+  });
+
+export const setAlbumCover = (galleryId, folder, mediaId) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/folder/cover`, {
+    method: "PUT", body: { folder, media_id: mediaId },
+  });
+
+export const albumDownloadList = (galleryId, folder) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/folder/download?folder=${encodeURIComponent(folder)}`);
+
 export const bulkGalleryMedia = (galleryId, action, mediaIds, folder) =>
   api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media/bulk`, {
     method: "POST", body: { action, media_ids: mediaIds, folder },

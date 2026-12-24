@@ -40,6 +40,11 @@ import {
   setMediaEdit,
   deleteGalleryFolder,
   createGalleryFolder,
+  renameGalleryFolder,
+  setAlbumLock,
+  setAlbumCover,
+  albumDownloadList,
+  getGallerySettings,
   updateGallerySettings,
 } from "../lib/api";
 
@@ -98,6 +103,27 @@ function galleryInitials(name) {
   const parts = String(name || "").split(/&|\s+/).filter(Boolean);
   return parts.slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "D";
 }
+// ve.ai galleries home: relative age under the gallery name.
+function relativeAge(value) {
+  if (!value) return "";
+  const t = new Date(value).getTime();
+  if (Number.isNaN(t)) return "";
+  const days = Math.floor((Date.now() - t) / 86400000);
+  if (days <= 0) return "today";
+  if (days === 1) return "1 day ago";
+  if (days < 30) return `${days} days ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} month${months === 1 ? "" : "s"} ago`;
+  const years = Math.floor(months / 12);
+  return `${years} year${years === 1 ? "" : "s"} ago`;
+}
+const GALLERY_SORTS = [
+  ["updated", "Recently Updated"],
+  ["created", "Recently Created"],
+  ["name", "A-Z"],
+  ["albums", "Albums Count"],
+  ["images", "Images Count"],
+];
 
 
 // QR image with a graceful fallback instead of broken-image alt text.
@@ -212,6 +238,52 @@ export default function AdminPage() {
   const [mediaSearch, setMediaSearch] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
+  // ve.ai circled features (24 Dec): galleries sort/view, detail tabs,
+  // Edit menu, album menu, dialogs, toast.
+  const [gallerySort, setGallerySort] = useState("updated");
+  const [gallerySortDir, setGallerySortDir] = useState("desc");
+  const [galleriesView, setGalleriesView] = useState("list"); // list | grid
+  const [detailTab, setDetailTab] = useState("albums"); // albums | videos | insights
+  const [editMenuOpen, setEditMenuOpen] = useState(false);
+  const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
+  const [albumShare, setAlbumShare] = useState(null); // album name
+  const [adminToast, setAdminToast] = useState("");
+  const [editDialog, setEditDialog] = useState(null); // rename|date|expiry|cover|style
+  const [albumDialog, setAlbumDialog] = useState(null); // rename|cover|lightroom
+  const [dialogValue, setDialogValue] = useState("");
+  const [dialogBusy, setDialogBusy] = useState(false);
+  const [dialogError, setDialogError] = useState("");
+  const [insightsVisitors, setInsightsVisitors] = useState([]);
+  const toastTimerRef = useRef(null);
+  const showAdminToast = (msg) => {
+    setAdminToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setAdminToast(""), 3200);
+  };
+  useEffect(() => {
+    try {
+      const sort = localStorage.getItem("dknott:galleries-sort");
+      const dir = localStorage.getItem("dknott:galleries-sort-dir");
+      const view = localStorage.getItem("dknott:galleries-view");
+      if (GALLERY_SORTS.some(([k]) => k === sort)) setGallerySort(sort);
+      if (dir === "asc" || dir === "desc") setGallerySortDir(dir);
+      if (view === "list" || view === "grid") setGalleriesView(view);
+    } catch { /* private mode */ }
+  }, []);
+  const pickGallerySort = (key) => {
+    const dir = key === gallerySort
+      ? (gallerySortDir === "desc" ? "asc" : "desc")
+      : (key === "name" ? "asc" : "desc");
+    setGallerySort(key); setGallerySortDir(dir);
+    try {
+      localStorage.setItem("dknott:galleries-sort", key);
+      localStorage.setItem("dknott:galleries-sort-dir", dir);
+    } catch {}
+  };
+  const pickGalleriesView = (view) => {
+    setGalleriesView(view);
+    try { localStorage.setItem("dknott:galleries-view", view); } catch {}
+  };
   const toggleGalleryOnline = async () => { if (!selectedGallery || onlineBusy) return; const v = selectedGallery.is_online === false; if (demoAdmin) { setGalleries((gs)=>gs.map((g)=>g.id===selectedGallery.id?{...g,is_online:v,is_live:v}:g)); return; } setOnlineBusy(true); try { const d = await updateGallerySettings(selectedGallery.id,{is_online:v}); if(d.gallery) setGalleries((gs)=>gs.map((g)=>g.id===d.gallery.id?{...g,...d.gallery}:g)); } catch(e){ setError(e.message); } finally { setOnlineBusy(false); } };
   const [logoOverride, setLogoOverride] = useState("");
   const [galleryCreating, setGalleryCreating] = useState(false);
@@ -243,10 +315,13 @@ export default function AdminPage() {
         url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         clean_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
       }));
+      const demoCover = (id) => `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,h_460,c_fill,g_auto,q_auto,f_auto/${id}`;
       setGalleries([
-        { id: "demo-gallery-3", name: "Ashruth & Ramya", slug: "ashruth-ramya", media_count: 1, has_passcode: true, pin_display: "1234", gallery_date: "2026-12-22", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ashruth-ramya", cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939889/DKN_6119.jpg" },
-        { id: "demo-gallery", theme: (typeof router.query.theme === "string" ? router.query.theme : "wine-rose"), name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, has_passcode: true, pin_display: "4021", guest_pin_display: "2468", gallery_date: "2026-12-20", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", insights: { views: 128, pin_opens: 46, downloads: 32, visitors: 18 }, cover_media_id: "demo-media-1", folders: ["Pre-Wedding","Haldi","Wedding","Reception"], cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939947/DSC_5088.jpg" },
-        { id: "demo-gallery-2", name: "Kavya & Goutham", slug: "kavya-goutham", media_count: 42, has_passcode: true, pin_display: "1357", gallery_date: "2026-12-14", is_online: false, is_live: false, gallery_url: "/couple-gallery?gallery=kavya-goutham", cover_url: "https://res.cloudinary.com/ddcwf9ji/image/upload/w_400,h_300,c_fill,g_auto,q_auto,f_auto/v1788939963/DKN_2843.jpg" },
+        { id: "demo-gallery-3", name: "Ashruth & Ramya", slug: "ashruth-ramya", media_count: 40, albums_count: 1, images_count: 39, videos_count: 1, has_passcode: true, pin_display: "1234", gallery_date: "2026-12-22", created_at: "2026-12-15T10:00:00Z", updated_at: "2026-12-15T10:00:00Z", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ashruth-ramya", folders: ["Wedding"], cover_url: demoCover("v1788939889/DKN_6119.jpg") },
+        { id: "demo-gallery", theme: (typeof router.query.theme === "string" ? router.query.theme : "wine-rose"), name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, albums_count: 4, images_count: 16, videos_count: 0, has_passcode: true, pin_display: "4021", guest_pin_display: "2468", gallery_date: "2026-12-20", created_at: "2026-11-24T10:00:00Z", updated_at: "2026-12-23T10:00:00Z", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", insights: { views: 128, pin_opens: 46, downloads: 32, visitors: 18 }, cover_media_id: "demo-media-1", folders: ["Pre-Wedding","Haldi","Wedding","Reception"], album_meta: { Haldi: { locked: true, cover_media_id: null } }, cover_url: demoCover("v1788939947/DSC_5088.jpg") },
+        { id: "demo-gallery-2", name: "Kavya & Goutham", slug: "kavya-goutham", media_count: 42, albums_count: 2, images_count: 40, videos_count: 2, has_passcode: true, pin_display: "1357", gallery_date: "2026-12-14", created_at: "2026-08-24T10:00:00Z", updated_at: "2026-08-24T10:00:00Z", is_online: false, is_live: false, gallery_url: "/couple-gallery?gallery=kavya-goutham", folders: ["Wedding","Reception"], cover_url: demoCover("v1788939963/DKN_2843.jpg") },
+        { id: "demo-gallery-4", name: "Sravya & Shankar With A Very Long Gallery Name For Wrapping", slug: "sravya-shankar", media_count: 0, albums_count: 0, images_count: 0, videos_count: 0, has_passcode: false, gallery_date: "2026-12-01", created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=sravya-shankar", folders: [], cover_url: null },
+        { id: "demo-gallery-5", name: "Priya & Sanjeev", slug: "priya-sanjeev", media_count: 512, albums_count: 8, images_count: 500, videos_count: 12, has_passcode: true, pin_display: "9876", gallery_date: "2025-12-24", created_at: "2025-12-24T10:00:00Z", updated_at: "2025-12-24T10:00:00Z", is_online: true, is_live: false, expiry_date: "2026-01-01", gallery_url: "/couple-gallery?gallery=priya-sanjeev", folders: ["Wedding"], cover_url: demoCover("v1788940079/DKN_6907.jpg") },
       ]);
       setSelectedGalleryId("demo-gallery");
       setGalleryMedia(demoMedia);
@@ -333,6 +408,17 @@ export default function AdminPage() {
   const filteredGalleries = galleries.filter((g) =>
     matchesQuery(gallerySearch, g.name, g.slug, g.pin_display,
       g.guest_pin_display));
+  const sortedGalleries = [...filteredGalleries].sort((a, b) => {
+    const dir = gallerySortDir === "asc" ? 1 : -1;
+    const num = (g, k) => Number(g[k] || 0);
+    let cmp = 0;
+    if (gallerySort === "name") cmp = String(a.name || "").localeCompare(String(b.name || ""));
+    else if (gallerySort === "albums") cmp = num(a, "albums_count") - num(b, "albums_count");
+    else if (gallerySort === "images") cmp = num(a, "images_count") - num(b, "images_count") || num(a, "media_count") - num(b, "media_count");
+    else if (gallerySort === "created") cmp = String(a.created_at || "").localeCompare(String(b.created_at || ""));
+    else cmp = String(a.updated_at || a.created_at || "").localeCompare(String(b.updated_at || b.created_at || ""));
+    return cmp * dir || String(a.name || "").localeCompare(String(b.name || ""));
+  });
   const folderFilteredMedia =
     activeFolderFilter === "All"
       ? galleryMedia
@@ -341,6 +427,7 @@ export default function AdminPage() {
         );
   // Media search matches photo filename or its folder name.
   const visibleGalleryMedia = folderFilteredMedia.filter((m) =>
+    (detailTab !== "videos" || m.media_type === "video") &&
     matchesQuery(mediaSearch, m.filename, m.folder || "General"));
   const searchedFolders = galleryFoldersPresent.filter((f) =>
     matchesQuery(mediaSearch, f));
@@ -360,6 +447,26 @@ export default function AdminPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [viewerIndex, visibleGalleryMedia.length]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      setEditMenuOpen(false); setAlbumMenuOpen(false);
+      setEditDialog(null); setAlbumDialog(null);
+    };
+    const onDown = (e) => {
+      if (!e.target.closest('[role="menu"]') &&
+          !e.target.closest('[aria-haspopup="menu"]')) {
+        setEditMenuOpen(false); setAlbumMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onDown);
+    };
+  }, []);
 
   useEffect(() => {
     if (!wmEditingId) return;
@@ -497,7 +604,9 @@ export default function AdminPage() {
     if (!selectedGalleryId || !name || folderCreating) return;
     setFolderCreating(true); setError("");
     try {
-      const data = await createGalleryFolder(selectedGalleryId, name);
+      const data = demoAdmin
+        ? { folders: [...new Set([...(selectedGallery?.folders || []), name])] }
+        : await createGalleryFolder(selectedGalleryId, name);
       setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId
         ? { ...g, folders: data.folders || g.folders } : g));
       setGalleryFolder(name);
@@ -621,6 +730,135 @@ export default function AdminPage() {
     } finally {
       setRenameSaving(false);
     }
+  };
+
+  // ---- ve.ai circled menus: album + gallery Edit actions ----
+  const patchGalleryLocal = (id, patch) =>
+    setGalleries((gs) => gs.map((g) => g.id === id ? { ...g, ...patch } : g));
+  const albumMetaFor = (album) =>
+    (selectedGallery?.album_meta || {})[album] || {};
+  const albumItems = (album) =>
+    galleryMedia.filter((m) => (m.folder || "General") === album);
+  const openDialog = (kind, which, value = "") => {
+    setDialogError(""); setDialogValue(value);
+    if (which === "edit") setEditDialog(kind); else setAlbumDialog(kind);
+    setEditMenuOpen(false); setAlbumMenuOpen(false);
+  };
+  const saveGalleryField = async (fields, msg) => {
+    if (!selectedGallery) return;
+    setDialogBusy(true); setDialogError("");
+    try {
+      if (demoAdmin) patchGalleryLocal(selectedGallery.id, fields);
+      else {
+        const d = await updateGallerySettings(selectedGallery.id, fields);
+        if (d.gallery) patchGalleryLocal(selectedGallery.id, d.gallery);
+      }
+      setEditDialog(null); showAdminToast(msg);
+    } catch (e) { setDialogError(e.message); }
+    finally { setDialogBusy(false); }
+  };
+  const handleAlbumLock = async (album, locked) => {
+    if (!selectedGallery) return;
+    setAlbumMenuOpen(false);
+    try {
+      if (demoAdmin) {
+        patchGalleryLocal(selectedGallery.id, { album_meta: {
+          ...(selectedGallery.album_meta || {}),
+          [album]: { ...albumMetaFor(album), locked } } });
+      } else {
+        const d = await setAlbumLock(selectedGallery.id, album, locked);
+        if (d.gallery) patchGalleryLocal(selectedGallery.id, d.gallery);
+      }
+      showAdminToast(locked
+        ? `"${album}" locked — guests cannot see this album.`
+        : `"${album}" unlocked — guests can see this album.`);
+    } catch (e) { setError(e.message); }
+  };
+  const handleAlbumRename = async () => {
+    const album = activeFolderFilter;
+    const name = dialogValue.trim();
+    if (!selectedGallery || !name || album === "All") return;
+    setDialogBusy(true); setDialogError("");
+    try {
+      if (demoAdmin) {
+        setGalleryMedia((ms) => ms.map((m) =>
+          (m.folder || "General") === album ? { ...m, folder: name } : m));
+        const meta = { ...(selectedGallery.album_meta || {}) };
+        if (meta[album]) { meta[name] = meta[album]; delete meta[album]; }
+        patchGalleryLocal(selectedGallery.id, {
+          folders: (selectedGallery.folders || []).map((f) => f === album ? name : f),
+          album_meta: meta });
+      } else {
+        const d = await renameGalleryFolder(selectedGallery.id, album, name);
+        if (d.gallery) patchGalleryLocal(selectedGallery.id, d.gallery);
+        refreshGallery(selectedGallery.id, true);
+      }
+      setGalleryFolderFilter(name); setGalleryFolder(name);
+      setAlbumDialog(null); showAdminToast(`Album renamed to "${name}".`);
+    } catch (e) { setDialogError(e.message); }
+    finally { setDialogBusy(false); }
+  };
+  const handleAlbumCover = async (mediaId) => {
+    const album = activeFolderFilter;
+    if (!selectedGallery || album === "All") return;
+    setDialogBusy(true); setDialogError("");
+    try {
+      if (demoAdmin) {
+        patchGalleryLocal(selectedGallery.id, { album_meta: {
+          ...(selectedGallery.album_meta || {}),
+          [album]: { ...albumMetaFor(album), cover_media_id: mediaId } } });
+      } else {
+        const d = await setAlbumCover(selectedGallery.id, album, mediaId);
+        if (d.gallery) patchGalleryLocal(selectedGallery.id, d.gallery);
+      }
+      setAlbumDialog(null);
+      showAdminToast(mediaId ? "Album cover updated." : "Album cover reset.");
+    } catch (e) { setDialogError(e.message); }
+    finally { setDialogBusy(false); }
+  };
+  const handleDownloadAlbum = async (album) => {
+    if (!selectedGallery) return;
+    setAlbumMenuOpen(false);
+    try {
+      const files = demoAdmin
+        ? albumItems(album).map((m) => ({ filename: m.filename, download_url: m.url }))
+        : (await albumDownloadList(selectedGallery.id, album)).files || [];
+      if (!files.length) { showAdminToast(`"${album}" has no downloadable files yet.`); return; }
+      showAdminToast(`Downloading ${files.length} file${files.length === 1 ? "" : "s"} from "${album}"…`);
+      for (const f of files) {
+        const a = document.createElement("a");
+        a.href = f.download_url; a.download = f.filename || "";
+        document.body.appendChild(a); a.click(); a.remove();
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    } catch (e) { setError(e.message); }
+  };
+  const handleLightRoomCopy = async (album) => {
+    setAlbumMenuOpen(false);
+    const names = albumItems(album)
+      .filter((m) => m.media_type !== "video")
+      .map((m) => m.filename).filter(Boolean);
+    if (!names.length) { showAdminToast(`"${album}" has no photos to copy.`); return; }
+    const list = names.join("\n");
+    try {
+      await navigator.clipboard.writeText(list);
+      showAdminToast(`Lightroom list copied — ${names.length} filename${names.length === 1 ? "" : "s"}.`);
+    } catch {
+      openDialog("lightroom", "album", list);
+    }
+  };
+  const albumShareUrl = (album) => {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return `${origin}/couple-gallery?gallery=${encodeURIComponent(selectedGallery.slug)}&album=${encodeURIComponent(album)}`;
+  };
+  const albumShareText = (album) => {
+    const lines = [`Hi! Your "${album}" album is ready: ${albumShareUrl(album)}`];
+    const pin = selectedGallery.pin_display ||
+      (savedPin.galleryId === selectedGallery.id ? savedPin.pin : "");
+    if (pin) lines.push("", `Gallery PIN: ${pin}`);
+    const contact = selectedGallery.contact_number || me?.default_contact_number || DEFAULT_CONTACT_NUMBER;
+    if (contact) lines.push("", `Contact: ${contact}`);
+    return lines.join("\n");
   };
 
   // Logo size editor: open it for one photo, then apply the slider
@@ -1155,11 +1393,95 @@ export default function AdminPage() {
                 </span>
               </div>
 
-              <SearchBar className="mt-4" id="gallery-search" value={gallerySearch}
-                onChange={setGallerySearch}
-                placeholder="Search by couple name or PIN"
-                resultCount={filteredGalleries.length} totalCount={galleries.length} />
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <Dropdown value={gallerySort} ariaLabel="Sort galleries"
+                  options={GALLERY_SORTS.map(([value, label]) => ({
+                    value, label: value === gallerySort
+                      ? `${label} ${gallerySortDir === "asc" ? "↑" : "↓"}` : label }))}
+                  onChange={pickGallerySort}
+                  buttonClassName="rounded-full" className="shrink-0" />
+                <SearchBar className="min-w-[180px] flex-1 sm:max-w-xs" id="gallery-search" value={gallerySearch}
+                  onChange={setGallerySearch}
+                  placeholder="Search"
+                  resultCount={filteredGalleries.length} totalCount={galleries.length} />
+                <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-hairline bg-white p-1" role="group" aria-label="Galleries view">
+                  {[["list", "List view", "☰"], ["grid", "Grid view", "▦"]].map(([v, label, glyph]) => (
+                    <button key={v} type="button" aria-label={label} aria-pressed={galleriesView === v}
+                      onClick={() => pickGalleriesView(v)}
+                      className={`flex h-10 w-11 items-center justify-center rounded-full text-[15px] transition ${
+                        galleriesView === v ? "bg-wine font-bold text-ivory" : "text-warmgrey hover:text-ink"}`}>
+                      {glyph}
+                    </button>
+                  ))}
+                </span>
+              </div>
 
+              <form onSubmit={handleCreateGallery}
+                className="mt-3 flex items-center gap-3.5 rounded-[20px] border border-hairline bg-white px-3.5 py-3.5 shadow-soft sm:gap-5 sm:px-5 sm:py-4">
+                <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-wine-soft text-wine">
+                  <IconPlus size={19} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-bold" style={{ color: PAPER }}>Create Gallery</span>
+                  <span className="mt-0.5 block text-[13px] leading-snug" style={{ color: MUTED }}>
+                    Create a new gallery and organize your images and videos.
+                  </span>
+                  <span className="mt-2 flex gap-2">
+                    <label htmlFor="new-gallery-name" className="sr-only">Couple&apos;s name</label>
+                    <input id="new-gallery-name" value={newGalleryName}
+                      onChange={(e) => setNewGalleryName(e.target.value)}
+                      placeholder="Couple's name" maxLength={120}
+                      className={`${fieldCls} min-w-0 flex-1 sm:max-w-sm`} style={{ color: PAPER }} />
+                  </span>
+                </span>
+                <button type="submit" aria-label="Create gallery"
+                  disabled={galleryCreating || !newGalleryName.trim()}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] text-lg font-bold text-ivory transition disabled:opacity-40"
+                  style={{ backgroundColor: TEAL }}>
+                  {galleryCreating ? "…" : "+"}
+                </button>
+              </form>
+
+              {galleriesView === "grid" ? (
+              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+                {galleries.length > 0 && filteredGalleries.length === 0 && (
+                  <div className="col-span-full rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
+                    <p className="text-sm font-medium" style={{ color: PAPER }}>No gallery matches “{gallerySearch}”.</p>
+                    <button type="button" onClick={() => setGallerySearch("")}
+                      className="mt-3 inline-flex min-h-[44px] items-center rounded-full border border-hairline bg-white px-4 py-2 text-sm font-semibold text-wine">Clear search</button>
+                  </div>
+                )}
+                {sortedGalleries.map((g) => {
+                  const selected = g.id === selectedGalleryId;
+                  const status = g.is_live !== false ? "Online" : g.is_online === false ? "Offline" : "Expired";
+                  return (
+                    <button key={g.id} type="button" aria-pressed={selected}
+                      aria-label={`Open gallery ${g.name}`}
+                      onClick={() => { setSelectedGalleryId(g.id); setGalleryFolderFilter("All"); setMediaSearch("");
+                        setTimeout(() => document.getElementById("gallery-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }}
+                      className={`group overflow-hidden rounded-[18px] border bg-white text-left transition hover:shadow-soft ${
+                        selected ? "border-[rgba(82,19,36,0.45)] ring-2 ring-[rgba(82,19,36,0.25)]" : "border-hairline hover:border-[#CFC2B2]"}`}>
+                      <span className="relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-[linear-gradient(135deg,#521324,#8A4B5E)]">
+                        <span style={serif} className="text-2xl text-ivory">{galleryInitials(g.name)}</span>
+                        <CoverImage src={g.cover_url || galleryCoverUrl(g.slug)} />
+                        <span className="absolute right-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[10.5px] font-bold text-white">{status}</span>
+                        {selected && <span className="absolute left-2 top-2 rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ivory">Open</span>}
+                      </span>
+                      <span className="block px-3.5 py-3">
+                        <span style={serif} className="block truncate text-[17px] leading-tight" title={g.name}>{g.name}</span>
+                        <span className="mt-1 block text-[12px]" style={{ color: MUTED }}>
+                          {relativeAge(g.updated_at || g.created_at)} · {g.albums_count ?? (g.folders?.length || 0)} albums · {g.images_count ?? g.media_count ?? 0} images · {g.videos_count ?? 0} videos
+                        </span>
+                        <span className="mt-1 block text-[12px] font-semibold" style={{ color: PAPER }}>
+                          {g.pin_display ? `PIN ${g.pin_display}` : g.has_passcode ? "PIN ••••" : "No PIN yet"}
+                          {g.guest_pin_display ? ` · Guest ${g.guest_pin_display}` : ""}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              ) : (
               <div className={`mt-3 space-y-2.5 ${filteredGalleries.length > 5 ? "xl:max-h-[540px] xl:overflow-y-auto xl:pr-1" : ""}`}>
                 {galleries.length > 0 && filteredGalleries.length === 0 && (
                   <div className="rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
@@ -1180,7 +1502,7 @@ export default function AdminPage() {
                     </p>
                   </div>
                 )}
-                {filteredGalleries.map((g) => {
+                {sortedGalleries.map((g) => {
                   const selected = g.id === selectedGalleryId;
                   const status = g.is_live !== false
                     ? { label: "Online", bg: "#E7EDE4", fg: "#1F7A4D", dot: "#1F9D63" }
@@ -1241,9 +1563,9 @@ export default function AdminPage() {
                           )}
                         </span>
                         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]" style={{ color: MUTED }}>
-                          {dateLabel && <span>{dateLabel}</span>}
-                          {dateLabel && <span aria-hidden="true">·</span>}
-                          <span>{fileCount} file{fileCount === 1 ? "" : "s"}</span>
+                          <span>{relativeAge(g.updated_at || g.created_at) || dateLabel}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{g.albums_count ?? (g.folders?.length || 0)} albums · {g.images_count ?? fileCount} images · {g.videos_count ?? 0} videos</span>
                           <span className="inline-flex items-center gap-1.5 font-bold sm:hidden" style={{ color: status.fg }}>
                             <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: status.dot }} />
                             {status.label}
@@ -1279,44 +1601,8 @@ export default function AdminPage() {
                   );
                 })}
               </div>
+              )}
 
-              {/* Create — its own long row, separate from the list */}
-              <form onSubmit={handleCreateGallery}
-                className="mt-3 flex flex-col gap-3.5 rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/70 p-4 sm:flex-row sm:items-center sm:p-5">
-                <div className="flex min-w-0 items-center gap-3.5 sm:w-72 sm:shrink-0">
-                  <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-wine-soft text-wine">
-                    <IconPlus size={19} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[15px] font-bold" style={{ color: PAPER }}>
-                      Create a new gallery
-                    </span>
-                    <span className="mt-0.5 block text-[13px] leading-snug" style={{ color: MUTED }}>
-                      Private and passcode-protected — just the couple&apos;s name to start.
-                    </span>
-                  </span>
-                </div>
-                <div className="flex min-w-0 flex-1 gap-2">
-                  <label htmlFor="new-gallery-name" className="sr-only">Couple&apos;s name</label>
-                  <input
-                    id="new-gallery-name"
-                    value={newGalleryName}
-                    onChange={(e) => setNewGalleryName(e.target.value)}
-                    placeholder="Couple's name"
-                    maxLength={120}
-                    className={`${fieldCls} min-w-0 flex-1`}
-                    style={{ color: PAPER }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={galleryCreating || !newGalleryName.trim()}
-                    className={`${btnTealCls} shrink-0 px-6`}
-                    style={{ backgroundColor: TEAL, color: "#ffffff" }}
-                  >
-                    {galleryCreating ? "Creating…" : "Create"}
-                  </button>
-                </div>
-              </form>
               <p className="mt-2.5 px-1 text-xs leading-relaxed" style={{ color: MUTED }}>
                 Files are stored permanently in private cloud storage.
               </p>
@@ -1622,6 +1908,9 @@ export default function AdminPage() {
                   {/* photos & videos — ve.ai-inspired album workspace, wine/ivory */}
                   <div id="gallery-photos" data-theme={wsTheme.id} style={wsVars} className="mt-10 scroll-mt-24 overflow-hidden rounded-[28px] p-4 shadow-float sm:p-6">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
+                      <button type="button" aria-label="Back to galleries"
+                        onClick={() => document.querySelector('[aria-label="Your galleries"]')?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl font-bold transition hover:bg-[var(--ws-soft)]">‹</button>
                       <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ws-soft)] font-serif text-lg">
                         {galleryInitials(selectedGallery.name)}
                         <CoverImage fit="cover-top" src={selectedGallery.cover_url || galleryCoverUrl(selectedGallery.slug)} />
@@ -1629,17 +1918,36 @@ export default function AdminPage() {
                       <div className="min-w-[170px] flex-1">
                         <h2 style={serif} className="truncate text-[24px] font-normal leading-tight sm:text-[28px]">{selectedGallery.name}</h2>
                         <p className="text-[12.5px] text-[var(--ws-muted)]">
-                          {galleryMedia.length} item{galleryMedia.length === 1 ? "" : "s"}{formatGalleryDate(selectedGallery.gallery_date) ? ` · ${formatGalleryDate(selectedGallery.gallery_date)}` : ""} · Photos &amp; videos
+                          {galleryMedia.filter((m) => m.media_type !== "video").length} Images
+                          {galleryMedia.some((m) => m.media_type === "video") ? ` · ${galleryMedia.filter((m) => m.media_type === "video").length} Videos` : ""}
                         </p>
                       </div>
-                      <button type="button" onClick={() => { setRenameInput(selectedGallery.name); setRenameEditing(true); document.getElementById("gallery-share")?.scrollIntoView({behavior:"smooth"}); }}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
-                        <IconSliders size={16}/> Edit</button>
+                      <span className="relative">
+                        <button type="button" aria-haspopup="menu" aria-expanded={editMenuOpen}
+                          onClick={() => { setEditMenuOpen(!editMenuOpen); setAlbumMenuOpen(false); }}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
+                          <IconSliders size={16}/> Edit</button>
+                        {editMenuOpen && (
+                          <span role="menu" aria-label="Edit gallery" className="absolute right-0 top-full z-40 mt-1 block w-60 overflow-hidden rounded-[16px] border border-hairline bg-white py-1.5 text-ink shadow-float">
+                            {[["rename", "Rename Gallery", selectedGallery.name],
+                              ["date", "Change Gallery Date", selectedGallery.gallery_date || ""],
+                              ["expiry", "Change Expiry Date", selectedGallery.expiry_date || ""],
+                              ["cover", "Change Gallery Cover", ""],
+                              ["style", "Change Gallery Style", ""]].map(([kind, label, val]) => (
+                              <button key={kind} type="button" role="menuitem"
+                                onClick={() => openDialog(kind, "edit", val)}
+                                className="flex min-h-[44px] w-full items-center px-4 text-left text-sm font-medium transition hover:bg-wine-soft">
+                                {label}
+                              </button>
+                            ))}
+                          </span>
+                        )}
+                      </span>
                       <button type="button" onClick={() => setShareOpen(true)}
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
                         <IconShare size={16}/> Share</button>
                       <span className="inline-flex items-center gap-2 rounded-full border border-[var(--ws-line)] py-1.5 pl-3.5 pr-1.5 text-[13px] font-bold">
-                        Gallery {selectedGallery.is_online === false ? "Offline" : "Online"}
+                        Gallery {selectedGallery.is_live === false && selectedGallery.is_online !== false ? "Expired" : selectedGallery.is_online === false ? "Offline" : "Online"}
                         <button type="button" role="switch" aria-checked={selectedGallery.is_online !== false}
                           aria-label="Gallery online" disabled={onlineBusy} onClick={toggleGalleryOnline}
                           className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-50 ${selectedGallery.is_online === false ? "bg-[var(--ws-soft)]" : "bg-[#1F9D63]"}`}>
@@ -1647,7 +1955,53 @@ export default function AdminPage() {
                         </button>
                       </span>
                     </div>
-                    {galleryMedia.length > 0 && (
+                    <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Gallery sections">
+                      {[["albums", "Albums", galleryFoldersPresent.length],
+                        ["videos", "Videos", galleryMedia.filter((m) => m.media_type === "video").length],
+                        ["insights", "Insights", null]].map(([key, label, count]) => (
+                        <button key={key} type="button" role="tab" aria-selected={detailTab === key}
+                          onClick={() => {
+                            setDetailTab(key);
+                            if (key === "insights" && !demoAdmin) {
+                              getGallerySettings(selectedGallery.id)
+                                .then((d) => setInsightsVisitors(d.visitors || []))
+                                .catch(() => {});
+                            }
+                          }}
+                          className={`min-h-[52px] min-w-[104px] rounded-[14px] px-4 py-2 text-left transition ${
+                            detailTab === key ? "bg-[var(--ws-card)] shadow-soft ring-1 ring-[var(--ws-line)]" : "bg-[var(--ws-soft)] hover:bg-[var(--ws-card)]"}`}>
+                          <span className="block text-[13px] font-bold">{label}</span>
+                          {count !== null && <span className="block text-[12px] text-[var(--ws-muted)]">{count}</span>}
+                        </button>
+                      ))}
+                    </div>
+                    {detailTab === "insights" && (
+                      <div className="mt-4 rounded-[20px] bg-[var(--ws-card)] p-5 shadow-soft">
+                        <h3 className="font-serif text-[24px]">Insights</h3>
+                        <p className="mt-1 text-[13px] text-[var(--ws-muted)]">How this gallery is being enjoyed.</p>
+                        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                          {[["Views", selectedGallery.insights?.views], ["PIN opens", selectedGallery.insights?.pin_opens],
+                            ["Downloads", selectedGallery.insights?.downloads], ["Visitors", selectedGallery.insights?.visitors]]
+                            .map(([t, v]) => (
+                              <div key={t} className="rounded-[16px] bg-[var(--ws-soft)] px-3 py-4 text-center">
+                                <p className="font-serif text-[32px] leading-none">{v ?? 0}</p>
+                                <p className="mt-1.5 text-[11px] font-bold uppercase tracking-wide text-[var(--ws-muted)]">{t}</p>
+                              </div>))}
+                        </div>
+                        {!(selectedGallery.insights?.views) && (
+                          <p className="mt-4 text-sm text-[var(--ws-muted)]">No views yet — share the link to start.</p>)}
+                        {insightsVisitors.length > 0 && (
+                          <ul className="mt-4 divide-y divide-[var(--ws-line)]">
+                            {[...insightsVisitors].reverse().slice(0, 20).map((v, i) => (
+                              <li key={i} className="flex flex-wrap gap-x-3 py-2.5 text-sm">
+                                <span className="font-semibold">{v.name}</span>
+                                <span className="text-[var(--ws-muted)]">{v.email || "—"} · {v.phone || "—"}</span>
+                                {v.at && <span className="ml-auto text-[12px] text-[var(--ws-muted)]">{new Date(v.at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>}
+                              </li>))}
+                          </ul>)}
+                      </div>
+                    )}
+                    {galleryMedia.length > 0 && detailTab !== "insights" && (
                       <SearchBar className="mt-5 max-w-md [&_input]:border-transparent" id="media-search"
                         value={mediaSearch} onChange={setMediaSearch} shortcut={false}
                         placeholder="Search photos or folders…"
@@ -1674,44 +2028,42 @@ export default function AdminPage() {
                         })}
                         onPick={(f) => { setGalleryFolderFilter(f); setGalleryFolder(f); setMediaSearch(""); }} />
                     )}
-                    {(galleryMedia.length > 0 || galleryFoldersPresent.length > 0) && (
+                    {detailTab !== "insights" && (
                       <div className="scrollbar-hide -mx-4 mt-3 flex gap-2.5 overflow-x-auto px-4 pb-2 pt-2.5 [scroll-padding-inline:16px] sm:-mx-6 sm:px-6 sm:[scroll-padding-inline:24px]" aria-label="Albums">
-                        {["All", ...galleryFoldersPresent].map((f) => {
-                          const items = f === "All" ? galleryMedia : galleryMedia.filter((m) => (m.folder || "General") === f);
-                          const cover = items.find((m) => m.media_type !== "video" && m.status === "ready" && !brokenPreviewIds.has(m.id) && (m.display_url || m.url)) || items.find((m) => m.media_type !== "video" && m.clean_url);
-                          const active = activeFolderFilter === f;
-                          return (
-                            <span key={f} className="relative shrink-0">
-                              <button type="button" aria-pressed={active}
-                                onClick={() => { setGalleryFolderFilter(f); if (f !== "All") setGalleryFolder(f); }}
-                                className={`block w-[132px] overflow-hidden rounded-[16px] text-left transition sm:w-[150px] ${active ? "ring-[3px] ring-[#7ED3A6]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
-                                <span className="relative block h-[74px] [background:var(--ws-btn)]">
-                                  {cover && <CoverImage src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} fallbackSrc={cover.clean_url || null} />}
-                                  <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(23,18,20,0.72))] px-2.5 pb-1.5 pt-5">
-                                    <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-white">{f === "All" ? "All photos" : f}</span>
-                                    <span className="block text-[11px] text-[rgba(255,255,255,0.85)]">{items.length} photo{items.length === 1 ? "" : "s"}</span>
-                                  </span>
-                                </span>
-                              </button>
-                              {f !== "All" && (
-                                <button type="button" aria-label={`Delete folder ${f}`} title={`Delete folder ${f}`}
-                                  onClick={() => setFolderDelete({ name: f, confirm: "", busy: false, error: "" })}
-                                  className="absolute -right-1.5 -top-1.5 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#B32626] shadow-float">
-                                  <IconTrash size={13} />
-                                </button>
-                              )}
-                            </span>
-                          );
-                        })}
                         <button type="button"
                           onClick={() => document.getElementById("new-album-name")?.focus()}
-                          className="flex w-[110px] shrink-0 flex-col items-center justify-center gap-1 rounded-[16px] border border-dashed border-[var(--ws-line)] text-[12.5px] font-bold transition hover:bg-[var(--ws-soft)]">
-                          <IconPlus size={18}/> Create album
+                          className="flex h-[86px] w-[118px] shrink-0 flex-col items-center justify-center gap-1 rounded-[16px] bg-[var(--ws-soft)] text-[12.5px] font-bold transition hover:bg-[var(--ws-card)]">
+                          <IconPlus size={16}/> Create Album
                         </button>
+                        {galleryFoldersPresent.map((f) => {
+                          const items = galleryMedia.filter((m) => (m.folder || "General") === f);
+                          const meta = (selectedGallery.album_meta || {})[f] || {};
+                          const cover = items.find((m) => m.id === meta.cover_media_id)
+                            || items.find((m) => m.media_type !== "video" && m.status === "ready" && !brokenPreviewIds.has(m.id) && (m.display_url || m.url))
+                            || items.find((m) => m.media_type !== "video" && m.clean_url);
+                          const active = activeFolderFilter === f;
+                          return (
+                            <button key={f} type="button" aria-pressed={active}
+                              onClick={() => { setGalleryFolderFilter(f); setGalleryFolder(f); setDetailTab("albums"); }}
+                              className={`relative block h-[86px] w-[132px] shrink-0 overflow-hidden rounded-[16px] text-left transition sm:w-[150px] ${active ? "ring-[3px] ring-[#7ED3A6]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
+                              <span className="relative block h-full [background:var(--ws-btn)]">
+                                {cover && <CoverImage src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} fallbackSrc={cover.clean_url || null} />}
+                                {meta.locked && (
+                                  <span className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-[rgba(23,18,20,0.68)] px-2 py-0.5 text-[10.5px] font-bold text-white">
+                                    <IconLock size={11}/> Locked
+                                  </span>)}
+                                <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(23,18,20,0.72))] px-2.5 pb-1.5 pt-5">
+                                  <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-white">{f}</span>
+                                  <span className="block text-[11px] text-[rgba(255,255,255,0.85)]">{items.length} photo{items.length === 1 ? "" : "s"}</span>
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
                         <span aria-hidden="true" className="w-1 shrink-0" />
                       </div>
                     )}
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <div className={`mt-2 flex flex-wrap items-center gap-2 ${detailTab === "insights" ? "hidden" : ""}`}>
                       <input id="new-album-name" value={newFolderName}
                         onChange={(e) => setNewFolderName(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreateFolder(newFolderName); } }}
@@ -1882,9 +2234,9 @@ export default function AdminPage() {
                         <div className="w-full max-w-md rounded-[28px] bg-ivory p-7 text-center shadow-float"
                           onClick={(e) => e.stopPropagation()}>
                           <p className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#FDF1F1] text-[#B32626]"><IconTrash size={24} /></p>
-                          <p className="mt-4 font-serif text-[24px] leading-tight text-ink">Delete “{folderDelete.name}” folder?</p>
+                          <p className="mt-4 font-serif text-[24px] leading-tight text-ink">Delete “{folderDelete.name}” album?</p>
                           <p className="mt-2 text-sm leading-relaxed text-warmgrey">
-                            Every photo in this folder is permanently deleted. To confirm, type the folder name exactly:
+                            {albumItems(folderDelete.name).length} photo{albumItems(folderDelete.name).length === 1 ? "" : "s"} in this album will be permanently deleted. To confirm, type the album name exactly:
                           </p>
                           <p className="mt-3 inline-block rounded-full bg-wine-soft px-4 py-1.5 font-mono text-sm font-bold tracking-wide text-wine">{folderDelete.name}</p>
                           <input autoFocus value={folderDelete.confirm}
@@ -1906,11 +2258,14 @@ export default function AdminPage() {
                               onClick={async () => {
                                 setFolderDelete({ ...folderDelete, busy: true, error: "" });
                                 try {
-                                  const d = await deleteGalleryFolder(selectedGalleryId, folderDelete.name, folderDelete.confirm);
+                                  const d = demoAdmin
+                                    ? { folder: folderDelete.name, deleted: albumItems(folderDelete.name).length, folders: galleryFoldersPresent.filter((f) => f !== folderDelete.name) }
+                                    : await deleteGalleryFolder(selectedGalleryId, folderDelete.name, folderDelete.confirm);
+                                  if (demoAdmin) setGalleryMedia((ms) => ms.filter((m) => (m.folder || "General") !== folderDelete.name));
                                   setFolderDelete(null);
                                   if (d.folders) setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId ? { ...g, folders: d.folders } : g));
                                   setGalleryFolderFilter("All");
-                                  setGalleryNote(`Deleted folder ${d.folder} (${d.deleted} file(s)).`);
+                                  showAdminToast(`Deleted album ${d.folder} (${d.deleted} file(s)).`);
                                   refreshGallery(selectedGalleryId);
                                 } catch (e) {
                                   setFolderDelete((fd) => fd && { ...fd, busy: false, error: e.message });
@@ -1922,8 +2277,25 @@ export default function AdminPage() {
                         </div>
                       </div>
                     )}
-                    {galleryMedia.length > 0 && (
-                      <div className={`mt-4 flex flex-wrap items-center gap-x-1 gap-y-2 ${selectMode ? "sticky top-3 z-30 rounded-[20px] bg-[var(--ws-card)] p-3 backdrop-blur-xl shadow-float backdrop-blur" : ""}`}>
+                    {detailTab !== "insights" && (
+                      <div className="mt-4 flex flex-wrap items-center gap-2">
+                        <button type="button" aria-pressed={activeFolderFilter === "All"}
+                          onClick={() => setGalleryFolderFilter("All")}
+                          className={`inline-flex min-h-[40px] items-center gap-2 rounded-full px-3.5 text-sm font-semibold transition ${
+                            activeFolderFilter === "All" ? "bg-[var(--ws-card)] shadow-soft ring-1 ring-[var(--ws-line)]" : "hover:bg-[var(--ws-soft)]"}`}>
+                          All
+                          <span className="rounded-full bg-[var(--ws-soft)] px-2 py-0.5 text-[11px] font-bold">{galleryMedia.length}</span>
+                        </button>
+                        {activeFolderFilter !== "All" && (
+                          <span className="text-sm font-semibold text-[var(--ws-muted)]">
+                            {activeFolderFilter} · {albumItems(activeFolderFilter).length}
+                            {albumMetaFor(activeFolderFilter).locked ? " · Locked for guests" : ""}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {galleryMedia.length > 0 && detailTab !== "insights" && (
+                      <div className={`mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 ${selectMode ? "sticky top-3 z-30 rounded-[20px] bg-[var(--ws-card)] p-3 backdrop-blur-xl shadow-float backdrop-blur" : ""}`}>
                         {(() => { const tb = selectMode ? "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]" : "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]";
                           const toggleSelect = () => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); };
                           return (<>
@@ -1933,21 +2305,58 @@ export default function AdminPage() {
                         <button type="button" className={tb} aria-pressed={selectMode} onClick={() => { if (!selectMode) toggleSelect(); }}>
                           <IconSliders size={15}/> Rearrange
                         </button>
-                        <button type="button" className={tb} onClick={() => document.getElementById("media-search")?.focus()}>
-                          <IconSearch size={15}/> Filter
-                        </button>
-                        <button type="button" className={tb} onClick={() => document.querySelector("#gallery-detail .eyebrow")?.scrollIntoView({behavior:"smooth"})}>
-                          <IconEye size={15}/> Album Settings
-                        </button>
-                        <span className={`ml-auto inline-flex items-center gap-2 text-[13px] font-bold `}>
-                          Album {selectedGallery.is_online === false ? "Offline" : "Online"}
-                          <button type="button" role="switch" aria-checked={selectedGallery.is_online !== false}
-                            aria-label="Album online" title="Same switch as Gallery Online — folders share the gallery's online state"
-                            disabled={onlineBusy} onClick={toggleGalleryOnline}
-                            className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-50 ${selectedGallery.is_online === false ? "bg-[rgba(140,120,110,0.55)]" : "bg-[#1F9D63]"}`}>
-                            <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${selectedGallery.is_online === false ? "left-1" : "left-[24px]"}`} />
+                        <span className="relative ml-auto">
+                          <button type="button" className={tb} aria-haspopup="menu" aria-expanded={albumMenuOpen}
+                            disabled={activeFolderFilter === "All"}
+                            title={activeFolderFilter === "All" ? "Select an album first" : `Album menu for ${activeFolderFilter}`}
+                            onClick={() => { setAlbumMenuOpen(!albumMenuOpen); setEditMenuOpen(false); }}>
+                            Album Settings ▾
                           </button>
+                          {albumMenuOpen && activeFolderFilter !== "All" && (
+                            <span role="menu" aria-label={`Album menu for ${activeFolderFilter}`}
+                              className="absolute right-0 top-full z-40 mt-1 block w-64 overflow-hidden rounded-[16px] border border-hairline bg-white py-1.5 text-ink shadow-float">
+                              <span className="flex min-h-[48px] items-center justify-between gap-3 px-4">
+                                <span className="text-sm font-medium">Lock Album</span>
+                                <button type="button" role="switch"
+                                  aria-checked={!!albumMetaFor(activeFolderFilter).locked}
+                                  aria-label={`Lock album ${activeFolderFilter}`}
+                                  onClick={() => handleAlbumLock(activeFolderFilter, !albumMetaFor(activeFolderFilter).locked)}
+                                  className={`relative h-7 w-12 shrink-0 rounded-full transition ${albumMetaFor(activeFolderFilter).locked ? "bg-wine" : "bg-[#D8CEC0]"}`}>
+                                  <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${albumMetaFor(activeFolderFilter).locked ? "left-[24px]" : "left-1"}`} />
+                                </button>
+                              </span>
+                              {[["Rename Album", () => openDialog("rename", "album", activeFolderFilter)],
+                                ["Share Album", () => { setAlbumMenuOpen(false); setAlbumShare(activeFolderFilter); }],
+                                ["Download Album", () => handleDownloadAlbum(activeFolderFilter)],
+                                ["Light Room Copy List", () => handleLightRoomCopy(activeFolderFilter)],
+                                ["Album Cover", () => openDialog("cover", "album")],
+                              ].map(([label, fn]) => (
+                                <button key={label} type="button" role="menuitem" onClick={fn}
+                                  className="flex min-h-[44px] w-full items-center px-4 text-left text-sm font-medium transition hover:bg-wine-soft">
+                                  {label}
+                                </button>
+                              ))}
+                              <button type="button" role="menuitem"
+                                onClick={() => { setAlbumMenuOpen(false); setFolderDelete({ name: activeFolderFilter, confirm: "", busy: false, error: "" }); }}
+                                className="flex min-h-[44px] w-full items-center px-4 text-left text-sm font-semibold text-[#B32626] transition hover:bg-[#FDF1F1]">
+                                Delete Album
+                              </button>
+                            </span>
+                          )}
                         </span>
+                        {activeFolderFilter !== "All" && (
+                          <span className="inline-flex items-center gap-2 text-[13px] font-bold">
+                            Album {albumMetaFor(activeFolderFilter).locked ? "Offline" : "Online"}
+                            <button type="button" role="switch"
+                              aria-checked={!albumMetaFor(activeFolderFilter).locked}
+                              aria-label={`Album online for ${activeFolderFilter}`}
+                              title="Album Online off = album locked for guests"
+                              onClick={() => handleAlbumLock(activeFolderFilter, !albumMetaFor(activeFolderFilter).locked)}
+                              className={`relative h-7 w-12 shrink-0 rounded-full transition ${albumMetaFor(activeFolderFilter).locked ? "bg-[rgba(140,120,110,0.55)]" : "bg-[#1F9D63]"}`}>
+                              <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${albumMetaFor(activeFolderFilter).locked ? "left-1" : "left-[24px]"}`} />
+                            </button>
+                          </span>
+                        )}
                           </>); })()}
                         {selectMode && (
                         <div className="flex w-full flex-col gap-2.5 pt-1">
@@ -1994,7 +2403,7 @@ export default function AdminPage() {
                         </div>)}
                       </div>
                     )}
-                    {galleryLoading ? (
+                    {detailTab === "insights" ? null : galleryLoading ? (
                       <p className="py-10 text-center text-sm text-[var(--ws-muted)]">Loading…</p>
                     ) : galleryMedia.length === 0 ? (
                       <p className="py-10 text-center text-sm text-[var(--ws-muted)]">
@@ -2161,7 +2570,7 @@ export default function AdminPage() {
                         ))}
                       </div>
                     )}
-                    <div className="sticky bottom-3 z-30 mt-6 overflow-hidden rounded-[24px] border border-[var(--ws-line)] bg-[var(--ws-card)] shadow-float backdrop-blur-xl">
+                    <div className={`sticky bottom-3 z-30 mt-6 overflow-hidden rounded-[24px] border border-[var(--ws-line)] bg-[var(--ws-card)] shadow-float backdrop-blur-xl ${detailTab === "insights" ? "hidden" : ""}`}>
                       {/* film perforation strip */}
                       <div aria-hidden="true" className="flex items-center justify-between px-5 pt-3 opacity-50">
                         {Array.from({length:18}).map((_,i)=>(<span key={i} className="h-1.5 w-3 rounded-full" style={{background:"var(--ws-line)"}} />))}
@@ -2476,6 +2885,173 @@ export default function AdminPage() {
                         document.body
                       )}
                   </div>
+
+                  {/* ve.ai circled menus: dialogs + album share + toast */}
+                  <ShareSheet open={!!albumShare} onClose={() => setAlbumShare(null)}
+                    title={albumShare ? `${selectedGallery.name} · ${albumShare}` : ""}
+                    url={albumShare ? albumShareUrl(albumShare) : ""}
+                    text={albumShare ? albumShareText(albumShare) : ""}
+                    qrUrl={galleryQrUrl(selectedGallery.slug)} />
+                  {(editDialog || albumDialog) && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
+                      role="dialog" aria-modal="true"
+                      aria-label={editDialog ? `Edit gallery ${editDialog}` : `Album ${albumDialog}`}
+                      onClick={() => !dialogBusy && (setEditDialog(null), setAlbumDialog(null))}>
+                      <div className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-[28px] bg-ivory p-6 shadow-float sm:p-7"
+                        onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-start justify-between gap-3">
+                          <h3 className="font-serif text-[26px] leading-tight text-ink">
+                            {editDialog === "rename" && "Rename Gallery"}
+                            {editDialog === "date" && "Change Gallery Date"}
+                            {editDialog === "expiry" && "Change Expiry Date"}
+                            {editDialog === "cover" && "Change Gallery Cover"}
+                            {editDialog === "style" && "Change Gallery Style"}
+                            {albumDialog === "rename" && "Rename Album"}
+                            {albumDialog === "cover" && "Album Cover"}
+                            {albumDialog === "lightroom" && "Light Room Copy List"}
+                          </h3>
+                          <button type="button" aria-label="Close dialog"
+                            onClick={() => { setEditDialog(null); setAlbumDialog(null); }}
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-xl shadow-soft">×</button>
+                        </div>
+                        {dialogError && (
+                          <p className="mt-3 rounded-[12px] bg-[#FDF1F1] px-3 py-2 text-sm text-[#B32626]">{dialogError}</p>)}
+                        {(editDialog === "rename" || albumDialog === "rename") && (
+                          <form className="mt-4" onSubmit={(e) => { e.preventDefault();
+                            if (albumDialog === "rename") handleAlbumRename();
+                            else saveGalleryField({ name: dialogValue.trim() }, "Gallery renamed — link and QR stay the same."); }}>
+                            <input autoFocus value={dialogValue} maxLength={120}
+                              onChange={(e) => setDialogValue(e.target.value)}
+                              aria-label={albumDialog ? "Album name" : "Gallery name"}
+                              className={`${fieldCls} w-full`} style={{ color: PAPER }} />
+                            <div className="mt-4 flex justify-end gap-2">
+                              <button type="button" className={btnOutlineCls} onClick={() => { setEditDialog(null); setAlbumDialog(null); }}>Cancel</button>
+                              <button type="submit" disabled={dialogBusy || !dialogValue.trim()}
+                                className={btnTealCls} style={{ backgroundColor: TEAL, color: "#fff" }}>
+                                {dialogBusy ? "Saving…" : "Save"}</button>
+                            </div>
+                          </form>
+                        )}
+                        {(editDialog === "date" || editDialog === "expiry") && (
+                          <div className="mt-4">
+                            <input type="date" autoFocus value={dialogValue}
+                              aria-label={editDialog === "date" ? "Gallery date" : "Expiry date"}
+                              onChange={(e) => setDialogValue(e.target.value)}
+                              className={`${fieldCls} w-full`} style={{ color: PAPER }} />
+                            <p className="mt-2 text-[13px]" style={{ color: MUTED }}>
+                              {editDialog === "date"
+                                ? "Shown to the couple in their gallery."
+                                : dialogValue
+                                  ? "Gallery goes offline automatically after this date."
+                                  : "Leave blank and the gallery never expires."}
+                            </p>
+                            {editDialog === "expiry" && dialogValue &&
+                              dialogValue < new Date().toISOString().slice(0, 10) && (
+                              <p className="mt-3 rounded-[12px] bg-[#FDF1F1] px-3 py-2 text-sm font-semibold text-[#B32626]">
+                                This date has passed — saving hides the gallery from guests now.
+                              </p>)}
+                            <div className="mt-4 flex flex-wrap justify-end gap-2">
+                              {editDialog === "expiry" && selectedGallery.expiry_date && (
+                                <button type="button" className={btnOutlineCls} disabled={dialogBusy}
+                                  onClick={() => saveGalleryField({ expiry_date: "" }, "Expiry removed — gallery stays online.")}>
+                                  Clear expiry</button>)}
+                              <button type="button" className={btnOutlineCls} onClick={() => setEditDialog(null)}>Cancel</button>
+                              <button type="button" disabled={dialogBusy || (editDialog === "date" && !dialogValue)}
+                                className={btnTealCls} style={{ backgroundColor: TEAL, color: "#fff" }}
+                                onClick={() => saveGalleryField(
+                                  editDialog === "date" ? { gallery_date: dialogValue } : { expiry_date: dialogValue },
+                                  editDialog === "date" ? "Gallery date updated." : "Expiry date updated.")}>
+                                {dialogBusy ? "Saving…" : "Save"}</button>
+                            </div>
+                          </div>
+                        )}
+                        {(editDialog === "cover" || albumDialog === "cover") && (
+                          <div className="mt-4">
+                            <p className="text-[13px]" style={{ color: MUTED }}>
+                              {editDialog === "cover"
+                                ? "Pick the photo shown on the gallery and WhatsApp preview."
+                                : `Pick the cover photo for "${activeFolderFilter}".`}
+                            </p>
+                            <div className="mt-3 grid max-h-[46vh] grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
+                              {(editDialog === "cover" ? galleryMedia : albumItems(activeFolderFilter))
+                                .filter((m) => m.media_type !== "video" && (m.display_url || m.url))
+                                .map((m) => {
+                                  const isCurrent = editDialog === "cover"
+                                    ? m.id === selectedGallery.cover_media_id
+                                    : m.id === albumMetaFor(activeFolderFilter).cover_media_id;
+                                  return (
+                                    <button key={m.id} type="button" disabled={dialogBusy}
+                                      aria-label={`Use ${m.filename} as cover`} aria-pressed={isCurrent}
+                                      onClick={async () => {
+                                        if (albumDialog === "cover") { handleAlbumCover(m.id); return; }
+                                        setDialogBusy(true);
+                                        try {
+                                          if (demoAdmin) patchGalleryLocal(selectedGallery.id, { cover_media_id: m.id, cover_url: m.display_url || m.url });
+                                          else await handleSetCover(m.id);
+                                          setEditDialog(null); showAdminToast("Gallery cover updated.");
+                                        } finally { setDialogBusy(false); }
+                                      }}
+                                      className={`relative aspect-square overflow-hidden rounded-[14px] ${isCurrent ? "ring-[3px] ring-wine" : "ring-1 ring-hairline"}`}>
+                                      <CoverImage src={m.display_url || m.url} fallbackSrc={m.clean_url || null} />
+                                      {isCurrent && <span className="absolute bottom-1.5 left-1.5 rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold text-ivory">Cover</span>}
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                            {(editDialog === "cover" ? galleryMedia : albumItems(activeFolderFilter))
+                              .filter((m) => m.media_type !== "video").length === 0 && (
+                              <p className="py-6 text-center text-sm" style={{ color: MUTED }}>No photos yet — upload photos first.</p>)}
+                            <div className="mt-4 flex justify-end gap-2">
+                              {albumDialog === "cover" && albumMetaFor(activeFolderFilter).cover_media_id && (
+                                <button type="button" className={btnOutlineCls} disabled={dialogBusy}
+                                  onClick={() => handleAlbumCover(null)}>Reset cover</button>)}
+                              <button type="button" className={btnOutlineCls}
+                                onClick={() => { setEditDialog(null); setAlbumDialog(null); }}>Cancel</button>
+                            </div>
+                          </div>
+                        )}
+                        {editDialog === "style" && (
+                          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3" role="group" aria-label="Gallery style">
+                            <button type="button" disabled={dialogBusy} aria-pressed={!selectedGallery.theme}
+                              onClick={() => saveGalleryField({ theme: "" }, "Style: guest's choice.")}
+                              className={`rounded-[16px] border bg-white p-2 text-left ${!selectedGallery.theme ? "border-wine ring-2 ring-[rgba(82,19,36,0.25)]" : "border-hairline"}`}>
+                              <span className="block h-14 rounded-[10px] border border-hairline" style={{ background: "linear-gradient(135deg,#FAF7F2 50%,#E7DFD6 50%)" }} />
+                              <span className="mt-2 block text-[13px] font-bold text-ink">Guest&apos;s choice</span>
+                            </button>
+                            {GALLERY_THEMES.map((t) => (
+                              <button key={t.id} type="button" disabled={dialogBusy}
+                                aria-pressed={selectedGallery.theme === t.id} title={t.name}
+                                onClick={() => saveGalleryField({ theme: t.id }, `Style: ${t.name}.`)}
+                                className={`rounded-[16px] border bg-white p-2 text-left ${selectedGallery.theme === t.id ? "border-wine ring-2 ring-[rgba(82,19,36,0.25)]" : "border-hairline"}`}>
+                                <span className="block h-14 rounded-[10px]" style={{ background: t.gradient || t.ground }} />
+                                <span className="mt-2 block text-[13px] font-bold text-ink">{t.name}{t.isGradient ? " ✦" : ""}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {albumDialog === "lightroom" && (
+                          <div className="mt-4">
+                            <p className="text-[13px]" style={{ color: MUTED }}>
+                              Clipboard was blocked — copy this filename list for Lightroom.
+                            </p>
+                            <textarea readOnly value={dialogValue} rows={10}
+                              aria-label="Lightroom filename list"
+                              onFocus={(e) => e.target.select()}
+                              className={`${fieldCls} mt-3 w-full font-mono text-[12.5px]`} style={{ color: PAPER }} />
+                            <div className="mt-4 flex justify-end">
+                              <button type="button" className={btnTealCls} style={{ backgroundColor: TEAL, color: "#fff" }}
+                                onClick={() => setAlbumDialog(null)}>Done</button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {adminToast && (
+                    <div role="status" className="fixed bottom-5 left-1/2 z-[60] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-full bg-ink px-5 py-3 text-center text-sm font-semibold text-ivory shadow-float">
+                      {adminToast}
+                    </div>
+                  )}
 
                   {/* danger zone */}
                   <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-hairline pt-6">
