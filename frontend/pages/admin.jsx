@@ -1747,20 +1747,30 @@ label,
               </div>
 
               <form onSubmit={handleCreateGallery}
-                className="relative mt-3 overflow-hidden rounded-[24px] px-5 py-5 shadow-soft sm:px-7 sm:py-6"
-                style={{ background: "linear-gradient(115deg,#3D0D1B 0%,#521324 52%,#7A1E38 100%)" }}>
-                <span aria-hidden="true" className="pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full border border-white/15" />
-                <span aria-hidden="true" className="pointer-events-none absolute -right-2 -top-8 h-32 w-32 rounded-full border border-white/10" />
+                className="relative mt-3 overflow-hidden rounded-[24px] border px-5 py-5 shadow-soft sm:px-7 sm:py-6"
+                style={{
+                  backgroundColor: wsTheme.ground || "#521324",
+                  backgroundImage: wsTheme.gradient || "linear-gradient(115deg,#3D0D1B 0%,#521324 52%,#7A1E38 100%)",
+                  borderColor: "var(--ws-line)", color: "var(--ws-text)",
+                  transition: "background-color .45s ease, color .45s ease",
+                  "--ws-text": wsTheme.text, "--ws-muted": wsTheme.muted, "--ws-line": wsTheme.line,
+                  "--ws-card": wsTheme.card, "--ws-accent": wsTheme.accent,
+                  "--ws-on-accent": wsTheme.onAccent || wsTheme.ground,
+                  "--ws-btn": wsTheme.buttonGradient || wsTheme.accent,
+                  "--ws-soft": wsTheme.dark ? "rgba(255,255,255,0.14)" : "rgba(23,18,20,0.07)",
+                }}>
+                <span aria-hidden="true" className="pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full border" style={{ borderColor: "var(--ws-line)" }} />
+                <span aria-hidden="true" className="pointer-events-none absolute -right-2 -top-8 h-32 w-32 rounded-full border" style={{ borderColor: "var(--ws-line)" }} />
                 <span aria-hidden="true" className="pointer-events-none absolute bottom-0 right-24 hidden h-24 w-24 translate-y-1/2 rounded-full sm:block"
-                  style={{ background: "radial-gradient(circle,rgba(244,194,154,.45),transparent 70%)" }} />
+                  style={{ background: `radial-gradient(circle, ${wsTheme.accent}66, transparent 70%)` }} />
                 <span className="relative flex items-start gap-4">
-                  <span aria-hidden="true" className="mt-1 hidden h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/25 bg-white/10 text-ivory sm:flex">
+                  <span aria-hidden="true" className="mt-1 hidden h-12 w-12 shrink-0 items-center justify-center rounded-full border sm:flex" style={{ borderColor: "var(--ws-line)", backgroundColor: "var(--ws-soft)", color: "var(--ws-text)" }}>
                     <IconPlus size={20} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[10.5px] font-bold uppercase tracking-[0.22em]" style={{ color: "#F4C29A" }}>New story</span>
-                    <span className="mt-1 block font-serif text-[26px] leading-none text-ivory sm:text-[30px]">Create Gallery</span>
-                    <span className="mt-1.5 block text-[13px] leading-snug text-ivory/70">
+                    <span className="block text-[10.5px] font-bold uppercase tracking-[0.22em]" style={{ color: wsTheme.dark ? "var(--ws-muted)" : "var(--ws-accent)" }}>New story</span>
+                    <span className="mt-1 block font-serif text-[26px] leading-none sm:text-[30px]" style={{ color: "var(--ws-text)" }}>Create Gallery</span>
+                    <span className="mt-1.5 block text-[13px] leading-snug" style={{ color: "var(--ws-muted)" }}>
                       One name is all it takes — albums, PIN and sharing come next.
                     </span>
                     <span className="relative mt-4 block max-w-xl">
@@ -1768,12 +1778,12 @@ label,
                       <input id="new-gallery-name" value={newGalleryName}
                         onChange={(e) => setNewGalleryName(e.target.value)}
                         placeholder="Couple's name" maxLength={120}
-                        className="h-14 w-full rounded-full border border-white/20 bg-ivory pl-5 pr-[128px] text-[15px] font-medium shadow-inner outline-none transition placeholder:text-warmgrey focus:ring-4 focus:ring-white/25 sm:pr-[140px]"
-                        style={{ color: PAPER }} />
+                        className="h-14 w-full rounded-full border pl-5 pr-[128px] text-[15px] font-medium shadow-inner outline-none transition placeholder:text-[var(--ws-muted)] focus:ring-4 focus:ring-[var(--ws-line)] sm:pr-[140px]"
+                        style={{ color: "var(--ws-text)", backgroundColor: "var(--ws-card)", borderColor: "var(--ws-line)" }} />
                       <button type="submit" aria-label="Create gallery"
                         disabled={galleryCreating || !newGalleryName.trim()}
-                        className="absolute right-1.5 top-1/2 flex h-11 -translate-y-1/2 items-center justify-center gap-1 rounded-full px-4 text-sm font-bold text-ivory transition disabled:opacity-40 sm:px-5"
-                        style={{ backgroundColor: TEAL }}>
+                        className="absolute right-1.5 top-1/2 flex h-11 -translate-y-1/2 items-center justify-center gap-1 rounded-full px-4 text-sm font-bold transition disabled:opacity-40 sm:px-5"
+                        style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}>
                         {galleryCreating ? "Creating…" : "+ Create"}
                       </button>
                     </span>
