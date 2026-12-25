@@ -1069,6 +1069,7 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
         "wm_position": getattr(item, "wm_position", None) or "left",
         "folder": _effective_folder(item.folder, media_type),
         "sort_order": int(getattr(item, "sort_order", 0) or 0),
+        "size_bytes": int(getattr(item, "size_bytes", 0) or 0),
         "created_at": item.created_at,
     }
     if admin and media_type == "photo":

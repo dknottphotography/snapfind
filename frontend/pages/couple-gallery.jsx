@@ -614,7 +614,7 @@ export default function CoupleGallery() {
                 alt="Couple in traditional wedding attire"
                 className="absolute inset-0 h-full w-full object-cover object-[center_8%] lg:object-[center_18%]"
               />
-              <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.38)]" />
+              <div aria-hidden="true" className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(23,18,20,0) 45%, rgba(23,18,20,0.55) 100%)" }} />
               <div className="relative px-6 pb-10 sm:px-10 lg:pb-14">
                 <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[rgba(250,247,242,0.85)]">
                   Dknott Photography
@@ -727,11 +727,10 @@ export default function CoupleGallery() {
             ) : (
               <div className="absolute inset-0 bg-wine" aria-hidden="true" />
             )}
+            {/* bottom-only gradient for text — photo stays clear, no theme wash */}
             <div aria-hidden="true" className="absolute inset-0"
-                style={{ background: theme.isGradient
-                  ? `linear-gradient(180deg, rgba(23,18,20,0.18), rgba(23,18,20,0.55)), ${theme.gradient}`
-                  : "rgba(23,18,20,0.42)", opacity: theme.isGradient ? 0.82 : 1 }} />
-            <div className="relative flex min-h-[100dvh] flex-col items-center justify-end px-6 pb-14 text-center">
+                style={{ background: "linear-gradient(180deg, rgba(23,18,20,0) 42%, rgba(23,18,20,0.28) 68%, rgba(23,18,20,0.72) 100%)" }} />
+            <div className="relative flex min-h-[100dvh] flex-col items-center justify-end px-6 pb-14 text-center" style={{ textShadow: "0 1px 14px rgba(23,18,20,0.45)" }}>
               <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[rgba(250,247,242,0.9)]">
                 Private Gallery
               </p>
@@ -777,7 +776,7 @@ export default function CoupleGallery() {
                   className="absolute inset-0 h-full w-full object-cover object-[center_12%] lg:object-[center_18%]"
                 />
               )}
-              <div aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.35)]" />
+              <div aria-hidden="true" className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(23,18,20,0) 45%, rgba(23,18,20,0.55) 100%)" }} />
               <div className="relative hidden px-10 pb-14 lg:block">
                 <h2 style={serif} className="max-w-md text-[42px] leading-[1.15] text-ivory">
                   {HERO_LINES[heroLine]}
