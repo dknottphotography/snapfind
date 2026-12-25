@@ -120,6 +120,39 @@ function relativeAge(value) {
   return `${years} year${years === 1 ? "" : "s"} ago`;
 }
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+// Gallery card cover: container aspect follows the DP/cover image
+// itself — whole image, full width, no blurred side spaces/bars and
+// no crop (portrait DP = tall card, landscape DP = wide card).
+// Initials box only when there is no cover or it fails to load.
+function GalleryCardCover({ gallery, variant = "grid", children = null }) {
+  const primary = galleryCoverUrl(gallery.slug, gallery.cover_version || gallery.cover_media_id) || gallery.cover_url;
+  const [src, setSrc] = useState(primary);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setSrc(primary); setFailed(false); }, [primary]);
+  const onError = () => {
+    if (gallery.cover_url && src !== gallery.cover_url) setSrc(gallery.cover_url);
+    else setFailed(true);
+  };
+  if (!src || failed) {
+    return (
+      <span className={variant === "grid"
+        ? "relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-[linear-gradient(135deg,#521324,#8A4B5E)]"
+        : "relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:h-16 sm:w-24 sm:rounded-[16px]"}>
+        <span style={serif} className={variant === "grid" ? "text-2xl text-ivory" : "text-lg text-ivory"}>{galleryInitials(gallery.name)}</span>
+        {children}
+      </span>
+    );
+  }
+  return (
+    <span className={variant === "grid"
+      ? "relative block overflow-hidden bg-[linear-gradient(135deg,#521324,#8A4B5E)]"
+      : "relative block shrink-0 overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:rounded-[16px]"}>
+      <img src={src} alt="" loading="lazy" onError={onError}
+        className={variant === "grid" ? "block h-auto w-full" : "block h-auto w-auto max-h-14 max-w-[72px] sm:max-h-16 sm:max-w-24"} />
+      {children}
+    </span>
+  );
+}
 const MEDIA_SORTS = [
   ["default", "Sort: Default order"],
   ["name-asc", "Name A-Z"],
@@ -1806,7 +1839,7 @@ label,
               </form>
 
               {galleriesView === "grid" ? (
-              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+              <div className="mt-3 grid grid-cols-2 items-start gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
                 {galleries.length === 0 && (
                   <div className="col-span-full rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
                     <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
@@ -1831,12 +1864,10 @@ label,
                         setTimeout(() => document.getElementById("gallery-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }}
                       className={`group overflow-hidden rounded-[18px] border bg-white text-left transition hover:shadow-soft ${
                         selected ? "border-[rgba(82,19,36,0.45)] ring-2 ring-[rgba(82,19,36,0.25)]" : "border-hairline hover:border-[#CFC2B2]"}`}>
-                      <span className="relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-[linear-gradient(135deg,#521324,#8A4B5E)]">
-                        <span style={serif} className="text-2xl text-ivory">{galleryInitials(g.name)}</span>
-                        <CoverImage src={galleryCoverUrl(g.slug, g.cover_version || g.cover_media_id) || g.cover_url} fallbackSrc={g.cover_url || null} />
+                      <GalleryCardCover gallery={g} variant="grid">
                         <span className="absolute right-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[10.5px] font-bold text-white">{status}</span>
                         {selected && <span className="absolute left-2 top-2 rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ivory">Open</span>}
-                      </span>
+                      </GalleryCardCover>
                       <span className="block px-3.5 py-3">
                         <span style={serif} className="block truncate text-[17px] leading-tight" title={g.name}>{g.name}</span>
                         <span className="mt-1 block text-[12px]" style={{ color: MUTED }}>
@@ -1916,10 +1947,7 @@ label,
                       {selected && (
                         <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1.5 bg-wine" />
                       )}
-                      <span className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:h-16 sm:w-24 sm:rounded-[16px]">
-                        <span style={serif} className="text-lg text-ivory">{galleryInitials(g.name)}</span>
-                        <CoverImage src={galleryCoverUrl(g.slug, g.cover_version || g.cover_media_id) || g.cover_url} fallbackSrc={g.cover_url || null} />
-                      </span>
+                      <GalleryCardCover gallery={g} variant="list" />
 
                       <span className="min-w-0 flex-1">
                         <span className="flex min-w-0 items-center gap-2.5">
