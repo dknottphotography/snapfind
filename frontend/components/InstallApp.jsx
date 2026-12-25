@@ -182,14 +182,15 @@ export default function InstallApp({ variant = "header" }) {
   const handleClick = useCallback(async () => {
     // Safari never fires beforeinstallprompt — always show the steps.
     if (platform !== "safari-mac" && platform !== "ios" && deferredPrompt) {
-      deferredPrompt.prompt();
-      try {
-        const choice = await deferredPrompt.userChoice;
-        if (choice?.outcome === "accepted") setInstalled(true);
-      } catch {
-        /* prompt dismissed — keep the button for another try */
-      }
+      const prompt = deferredPrompt;
       setDeferredPrompt(null);
+      try {
+        await prompt.prompt();
+        const choice = await prompt.userChoice;
+        if (choice?.outcome === "accepted") { setInstalled(true); return; }
+      } catch { /* fall through to manual steps */ }
+      // Prompt dismissed/blocked/consumed: never leave a dead button.
+      setShowHelp(true);
       return;
     }
     setShowHelp(true);

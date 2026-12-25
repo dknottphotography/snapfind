@@ -243,6 +243,8 @@ export default function AdminPage() {
   // Control room lives in a right side panel (full-screen sheet on
   // mobile), not in the main scroll — photos/albums stay clean.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpenCount, setSettingsOpenCount] = useState(0);
+  const [addAlbumMenuOpen, setAddAlbumMenuOpen] = useState(false);
   const settingsTriggerRef = useRef(null);
   const settingsPanelRef = useRef(null);
   const settingsCloseRef = useRef(null);
@@ -302,16 +304,16 @@ export default function AdminPage() {
       return;
     }
     if (trigger) settingsTriggerRef.current = trigger;
-    setError(""); setTab("gallery"); setSettingsOpen(true);
+    setError(""); setTab("gallery"); setSettingsOpenCount((n) => n + 1); setSettingsOpen(true);
   };
-  const closeGallerySettings = () => setSettingsOpen(false);
+  const closeGallerySettings = () => { setSettingsOpen(false); document.body.style.overflow = ""; };
   // Drawer behaviour: lock page scroll, focus the close button,
   // Escape closes, Tab stays inside, focus returns to the trigger.
   useEffect(() => {
     if (!settingsOpen) return undefined;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    settingsCloseRef.current?.focus();
+    requestAnimationFrame(() => settingsCloseRef.current?.focus({ preventScroll: true }));
     const onKey = (e) => {
       if (e.key === "Escape") { e.preventDefault(); closeGallerySettings(); return; }
       if (e.key !== "Tab" || !settingsPanelRef.current) return;
@@ -328,7 +330,8 @@ export default function AdminPage() {
     return () => {
       document.body.style.overflow = prevOverflow;
       document.removeEventListener("keydown", onKey);
-      settingsTriggerRef.current?.focus?.();
+      document.body.style.overflow = "";
+      settingsTriggerRef.current?.focus?.({ preventScroll: true });
     };
   }, [settingsOpen]);
   const [logoOverride, setLogoOverride] = useState("");
@@ -456,6 +459,7 @@ export default function AdminPage() {
       : activeFolderFilter;
   const uploadAlbumLabel =
     activeFolderFilter === "All" ? "General (unfiled)" : activeFolderFilter;
+  const gallerySearchActive = gallerySearch.trim().length > 0;
   const filteredGalleries = galleries.filter((g) =>
     matchesQuery(gallerySearch, g.name, g.slug, g.pin_display,
       g.guest_pin_display));
@@ -1442,11 +1446,11 @@ export default function AdminPage() {
       <div className="min-h-screen bg-ivory text-ink">
         <StudioHeader studioName="Dknott Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
 
-        <div className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-16 pt-[88px] sm:px-8 sm:pt-24 lg:grid-cols-[72px_minmax(0,1fr)] lg:gap-6 ">
+        <div className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-16 pt-[88px] sm:px-8 sm:pt-24 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-6 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="group/sidebar relative z-30 min-w-0 lg:sticky lg:top-24 lg:self-start">
+          <aside className="group/sidebar relative z-30 min-w-0 lg:sticky lg:top-24 lg:w-[64px] lg:self-start lg:transition-[width] lg:duration-300 lg:ease-out lg:hover:w-[224px] lg:focus-within:w-[224px]">
             <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-10 items-center justify-end bg-[linear-gradient(90deg,transparent,#FAF7F2)] pr-0.5 text-warmgrey lg:hidden">›</span>
-            <nav aria-label="Studio" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:absolute lg:left-0 lg:top-0 lg:mx-0 lg:w-[64px] lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory/95 lg:p-2 lg:shadow-soft lg:backdrop-blur lg:transition-[width] lg:duration-300 lg:ease-out lg:hover:w-[224px] lg:hover:shadow-float lg:focus-within:w-[224px] lg:focus-within:shadow-float">
+            <nav aria-label="Studio" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:w-full lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory/95 lg:p-2 lg:shadow-soft lg:backdrop-blur lg:hover:shadow-float lg:focus-within:shadow-float">
               {[
                 {
                   head: "Workspace",
@@ -1867,6 +1871,11 @@ label,
             </section>
 
             {/* ------- SELECTED GALLERY: ticket card + media + danger ------- */}
+            {gallerySearchActive && filteredGalleries.length === 0 ? (
+              <p className="mt-7 rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center text-sm text-warmgrey">
+                No gallery matches “{gallerySearch}” — the previously open gallery is hidden until you clear the search.
+              </p>
+            ) : (
             <div id="gallery-detail" className="mt-7 min-w-0 scroll-mt-24">
               {!selectedGallery && (
                 <div className="rounded-[20px] p-8 text-center" style={panelStyle}>
@@ -2382,9 +2391,9 @@ label,
                       const closeWm = requestCloseEditor;
                       return (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-3 sm:p-6" onClick={closeWm} role="dialog" aria-modal="true" aria-label="Photo editor">
-                          <div className="relative flex h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-[24px] bg-ivory shadow-float md:h-[92vh]" onClick={(e) => e.stopPropagation()}>
+                          <div className="relative flex h-[min(94dvh,100%)] max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[24px] bg-ivory shadow-float md:h-[92dvh]" onClick={(e) => e.stopPropagation()}>
                             <button type="button" onClick={closeWm} aria-label="Close photo editor" className="absolute right-4 top-4 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-white text-2xl leading-none text-ink shadow-float">×</button>
-                            <div className="grid min-h-0 flex-1 grid-rows-[minmax(220px,36vh)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] md:grid-rows-1">
+                            <div className="grid min-h-0 flex-1 grid-rows-[minmax(170px,30dvh)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] md:grid-rows-1">
                               {/* LEFT/TOP: preview — always visible, never scrolls away */}
                               <div className="relative flex min-h-0 items-center justify-center overflow-hidden bg-[#F1E9DE] p-4">
                                 {previewSrc && previewStatus !== "error" ? (
@@ -2428,7 +2437,7 @@ label,
                               </div>
                               {/* RIGHT/BOTTOM: controls scroll, action bar is a fixed footer */}
                               <div className="flex min-h-0 flex-col">
-                                <div className="min-h-0 flex-1 overflow-y-auto p-6 pb-8 sm:p-8 sm:pb-8">
+                                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 pb-6 sm:p-8">
                                   <p className="eyebrow">Photo editor</p>
                                 <h2 className="mt-2 break-all font-serif text-[26px] leading-tight">{editing?.filename || "Photo"}</h2>
                                 <p className="mt-2 text-sm leading-relaxed text-warmgrey">Crop, filter and logo — everything previews live. Original stays untouched.</p>
@@ -2511,7 +2520,7 @@ label,
                                   {previewNote && <p className="mt-5 rounded-[14px] bg-wine-soft px-4 py-3 text-[12.5px] font-medium leading-relaxed text-wine">{previewNote}</p>}
                                   <p className="mt-4 text-xs leading-relaxed text-warmgrey">Everything previews live and updates as you change it. Applying re-renders the delivered photo; the original file stays untouched.</p>
                                 </div>
-                                <div className="shrink-0 border-t border-hairline bg-[rgba(250,247,242,0.97)] px-6 py-4 sm:px-8">
+                                <div className="relative z-10 shrink-0 border-t border-hairline bg-[rgba(250,247,242,0.97)] px-6 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-8">
                                   {wmNote && <p className="mb-3 text-[13px] font-semibold" style={{ color: "#1F9D63" }} role="status">{wmNote}</p>}
                                   <div className="flex flex-col gap-2.5">
                                     <button onClick={() => handleApplyWatermark("one")} disabled={wmSaving} className={`${btnTealCls} w-full px-4 py-3`} style={{ backgroundColor: TEAL, color: "#ffffff" }}>{wmSaving ? "Saving…" : "Apply to this photo"}</button>
@@ -2758,14 +2767,39 @@ label,
                         {canEditGallery && (
                         <button type="button"
                           aria-label={`Add photos or videos into ${uploadAlbumLabel}. Tap to browse, or drag and drop files here.`}
-                          onClick={() => uploadInputRef.current?.click()}
+                          onClick={() => {
+                            if (activeFolderFilter === "All" && galleryFoldersPresent.length > 0) {
+                              setAddAlbumMenuOpen((v) => !v); return;
+                            }
+                            uploadInputRef.current?.click();
+                          }}
                           className={`flex aspect-[4/5] w-full break-inside-avoid flex-col items-center justify-center gap-1.5 rounded-[10px] border border-dashed p-2 text-center transition sm:gap-2 sm:p-3 ${addDragOver ? "border-[var(--ws-accent)] bg-[var(--ws-soft)]" : "border-[var(--ws-line)] bg-[var(--ws-soft2)] hover:bg-[var(--ws-soft)]"}`}>
                           <IconPlus size={26}/>
                           <span className="text-[12px] font-bold sm:text-sm">{addDragOver ? "Drop to add" : "Add Photos"}</span>
                           <span className="whitespace-pre-line text-[10px] leading-snug text-[var(--ws-muted)] sm:text-[12px]">
-                            {addDragOver ? `into ${uploadAlbumLabel}` : `Tap or drop photos & videos\ninto ${uploadAlbumLabel}`}
+                            {addDragOver ? `into ${uploadAlbumLabel}` : activeFolderFilter === "All" ? "Tap to choose an album first\n(drop goes to General)" : `Tap or drop photos & videos\ninto ${uploadAlbumLabel}`}
                           </span>
                         </button>
+                        )}
+                        {addAlbumMenuOpen && activeFolderFilter === "All" && (
+                          <div role="menu" aria-label="Choose album to add photos into"
+                            className="break-inside-avoid rounded-[14px] border border-[var(--ws-line)] bg-[var(--ws-card)] p-2 shadow-float">
+                            <p className="px-2 py-1.5 text-[12px] font-bold">Add photos into…</p>
+                            {["General", ...galleryFoldersPresent.filter((f) => f !== "General")].map((f) => (
+                              <button key={f} type="button" role="menuitem"
+                                className="flex min-h-[44px] w-full items-center rounded-[10px] px-2 text-left text-sm font-semibold hover:bg-[var(--ws-soft)]"
+                                onClick={() => {
+                                  setAddAlbumMenuOpen(false);
+                                  setGalleryFolderFilter(f);
+                                  showAdminToast(`Adding into ${f === "General" ? "General (unfiled)" : f} — pick your files.`);
+                                  setTimeout(() => uploadInputRef.current?.click(), 80);
+                                }}>
+                                {f === "General" ? "General (unfiled)" : f}
+                              </button>
+                            ))}
+                            <button type="button" className="flex min-h-[44px] w-full items-center px-2 text-sm text-[var(--ws-muted)]"
+                              onClick={() => setAddAlbumMenuOpen(false)}>Cancel</button>
+                          </div>
                         )}
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
@@ -3351,9 +3385,13 @@ label,
                               {(editDialog === "cover" ? galleryMedia : albumItems(activeFolderFilter))
                                 .filter((m) => m.media_type !== "video" && (m.display_url || m.url))
                                 .map((m) => {
-                                  const isCurrent = editDialog === "cover"
-                                    ? m.id === selectedGallery.cover_media_id
-                                    : m.id === albumMetaFor(activeFolderFilter).cover_media_id;
+                                  const coverList = (editDialog === "cover" ? galleryMedia : albumItems(activeFolderFilter))
+                                    .filter((x) => x.media_type !== "video" && (x.display_url || x.url));
+                                  const chosenCoverId = editDialog === "cover"
+                                    ? selectedGallery.cover_media_id
+                                    : albumMetaFor(activeFolderFilter).cover_media_id;
+                                  const isCurrent = m.id === (chosenCoverId || coverList[0]?.id);
+                                  const isAutoCover = isCurrent && !chosenCoverId;
                                   return (
                                     <button key={m.id} type="button" disabled={dialogBusy}
                                       aria-label={`Use ${m.filename} as cover`} aria-pressed={isCurrent}
@@ -3368,7 +3406,7 @@ label,
                                       }}
                                       className={`relative aspect-square overflow-hidden rounded-[14px] ${isCurrent ? "ring-[3px] ring-wine" : "ring-1 ring-hairline"}`}>
                                       <CoverImage src={m.display_url || m.url} fallbackSrc={m.clean_url || null} />
-                                      {isCurrent && <span className="absolute bottom-1.5 left-1.5 rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold text-ivory">Cover</span>}
+                                      {isCurrent && <span className="absolute bottom-1.5 left-1.5 z-10 rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold text-ivory">{isAutoCover ? "Current cover (auto)" : "Current cover ✓"}</span>}
                                     </button>
                                   );
                                 })}
@@ -3488,6 +3526,7 @@ label,
                 </>
               )}
             </div>
+            )}
           </div>
           )}
 
@@ -3714,7 +3753,7 @@ label,
                 </button>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4 sm:px-5">
-                <GallerySettings
+                <GallerySettings key={`${selectedGallery.id}-${settingsOpenCount}`}
                   inPanel
                   gallery={selectedGallery}
                   defaultContactNumber={me?.default_contact_number || DEFAULT_CONTACT_NUMBER}
