@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
-// WhatsApp-DP square crop, like WhatsApp's own DP adjust screen:
-// drag to pan inside a square frame, zoom slider, circle preview
-// (WhatsApp shows DPs round; the link preview uses the square).
+// WhatsApp-DP square crop: drag to pan inside a square frame,
+// zoom slider, square preview only (no round/circle preview).
 // Crop model shared with backend gallery_s3.apply_square_crop:
 // { zoom: 1-3, pan_x: -1..1, pan_y: -1..1 } — zoom 1 = largest
 // centred square, pan moves that square in the leftover space.
@@ -59,13 +58,13 @@ function CropImg({ src, crop, aspect, onAspect, alt }) {
   );
 }
 
-// Small square / circle preview of the saved (or draft) crop.
-export function DpCropPreview({ src, crop, size = 72, round = false, label }) {
+// Small square preview of the saved (or draft) crop.
+export function DpCropPreview({ src, crop, size = 72, label }) {
   const [aspect, setAspect] = useState(1.5);
   return (
     <figure className="flex flex-col items-center gap-1.5">
       <span
-        className={`relative block shrink-0 overflow-hidden bg-[#171214] ring-1 ring-hairline ${round ? "rounded-full" : "rounded-[14px]"}`}
+        className="relative block shrink-0 overflow-hidden rounded-[14px] bg-[#171214] ring-1 ring-hairline"
         style={{ width: size, height: size }}
       >
         {src ? (
@@ -124,21 +123,19 @@ export default function DpCropEditor({ src, initialCrop, saving, onSave, onCance
             className="relative aspect-square w-full cursor-grab touch-none overflow-hidden rounded-[18px] bg-[#171214] ring-1 ring-hairline active:cursor-grabbing"
           >
             <CropImg src={src} crop={crop} aspect={aspect} onAspect={setAspect} alt="Adjust display picture" />
-            {/* WhatsApp circle guide + thirds grid */}
-            <span className="pointer-events-none absolute inset-0 rounded-full border-2 border-white/80 shadow-[0_0_0_999px_rgba(23,18,20,0.45)]" />
+            {/* Thirds grid (square only — no circle guide) */}
             <span className="pointer-events-none absolute inset-y-0 left-1/3 w-px bg-white/35" />
             <span className="pointer-events-none absolute inset-y-0 left-2/3 w-px bg-white/35" />
             <span className="pointer-events-none absolute inset-x-0 top-1/3 h-px bg-white/35" />
             <span className="pointer-events-none absolute inset-x-0 top-2/3 h-px bg-white/35" />
           </div>
           <p className="mt-2 text-center text-[12px] text-warmgrey">
-            Drag the photo to position it. The circle is how WhatsApp shows it.
+            Drag the photo to position it inside the square.
           </p>
         </div>
 
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-4">
-            <DpCropPreview src={src} crop={crop} size={72} round label="WhatsApp DP" />
             <DpCropPreview src={src} crop={crop} size={72} label="Link preview" />
           </div>
 
