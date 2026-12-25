@@ -1449,9 +1449,9 @@ export default function AdminPage() {
 
         <div className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-16 pt-[88px] sm:px-8 sm:pt-24 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-6 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="group/sidebar relative z-30 min-w-0 lg:sticky lg:top-24 lg:w-[64px] lg:self-start lg:transition-[width] lg:duration-300 lg:ease-out lg:hover:w-[224px] lg:focus-within:w-[224px]">
+          <aside className="group/sidebar relative z-30 min-w-0 lg:sticky lg:top-24 lg:w-[64px] lg:self-start lg:transition-[width] lg:duration-[380ms] lg:[transition-timing-function:cubic-bezier(0.22,0.61,0.21,1)] lg:hover:w-[224px] lg:focus-within:w-[224px]">
             <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-10 items-center justify-end bg-[linear-gradient(90deg,transparent,#FAF7F2)] pr-0.5 text-warmgrey lg:hidden">›</span>
-            <nav aria-label="Studio" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:w-full lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory/95 lg:p-2 lg:shadow-soft lg:backdrop-blur lg:hover:shadow-float lg:focus-within:shadow-float">
+            <nav aria-label="Studio" className="-mx-4 flex snap-x snap-proximity gap-2 overflow-x-auto scroll-smooth overscroll-x-contain px-4 pb-1 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:w-full lg:snap-none lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory/95 lg:p-2 lg:shadow-soft lg:backdrop-blur lg:transition-shadow lg:duration-[380ms] lg:hover:shadow-float lg:focus-within:shadow-float">
               {[
                 {
                   head: "Workspace",
@@ -1505,7 +1505,7 @@ export default function AdminPage() {
                 },
               ].map((group) => (
                 <div key={group.head} className="contents lg:block lg:pb-3">
-                  <p className="hidden whitespace-nowrap px-3 pb-1.5 pt-2 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey opacity-0 transition-opacity duration-200 lg:block group-hover/sidebar:opacity-100 group-focus-within/sidebar:opacity-100">
+                  <p className="hidden whitespace-nowrap px-3 pb-1.5 pt-2 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey opacity-0 transition-[opacity,transform] duration-300 lg:block lg:-translate-x-1 group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100 group-hover/sidebar:delay-75 group-focus-within/sidebar:translate-x-0 group-focus-within/sidebar:opacity-100 group-focus-within/sidebar:delay-75">
                     {group.head}
                   </p>
                   {group.items.map((item) => (
@@ -1518,27 +1518,27 @@ export default function AdminPage() {
                       aria-current={item.active && !item.dialog ? "page" : undefined}
                       aria-haspopup={item.dialog ? "dialog" : undefined}
                       aria-expanded={item.dialog ? settingsOpen : undefined}
-                      className={`flex min-h-[48px] shrink-0 items-center gap-3 whitespace-nowrap rounded-full border px-4 py-2 text-sm transition lg:w-full lg:shrink lg:rounded-[16px] lg:border-0 lg:px-3 ${
+                      className={`flex min-h-[48px] shrink-0 snap-start items-center gap-3 whitespace-nowrap rounded-full border px-4 py-2 text-sm transition duration-200 active:scale-[0.97] lg:w-full lg:snap-align-none lg:shrink lg:rounded-[16px] lg:border-0 lg:px-3 ${
                         item.active
                           ? "border-wine bg-wine font-semibold text-ivory lg:bg-white lg:text-wine lg:shadow-[inset_0_0_0_1px_#E7DFD6]"
                           : "border-hairline bg-white font-medium text-ink hover:border-[#CFC2B2] lg:bg-transparent lg:hover:bg-white"
                       }`}
                     >
                       <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center">{item.icon}</span>
-                      <span className="transition-opacity duration-200 lg:opacity-0 group-hover/sidebar:lg:opacity-100 group-focus-within/sidebar:lg:opacity-100">{item.label}</span>
+                      <span className="transition-[opacity,transform] duration-300 lg:-translate-x-1.5 lg:opacity-0 group-hover/sidebar:lg:translate-x-0 group-hover/sidebar:lg:opacity-100 group-hover/sidebar:lg:delay-100 group-focus-within/sidebar:lg:translate-x-0 group-focus-within/sidebar:lg:opacity-100 group-focus-within/sidebar:lg:delay-100">{item.label}</span>
                     </button>
                   ))}
                 </div>
               ))}
               <div className="contents lg:block lg:border-t lg:border-hairline lg:pt-3">
-                <p className="hidden whitespace-nowrap px-3 pb-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey opacity-0 transition-opacity duration-200 lg:block group-hover/sidebar:opacity-100 group-focus-within/sidebar:opacity-100">
+                <p className="hidden whitespace-nowrap px-3 pb-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey opacity-0 transition-[opacity,transform] duration-300 lg:block lg:-translate-x-1 group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100 group-hover/sidebar:delay-75 group-focus-within/sidebar:translate-x-0 group-focus-within/sidebar:opacity-100 group-focus-within/sidebar:delay-75">
                   Account
                 </p>
                 <div className="flex shrink-0 items-center gap-2 px-1 lg:gap-3 lg:px-2 lg:pb-2" title={me?.email || me?.name || "Account"}>
                   <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-wine text-sm font-bold text-ivory">
                     {(me?.name || "D").trim().charAt(0).toUpperCase()}
                   </span>
-                  <span className="min-w-0 whitespace-nowrap text-sm text-warmgrey transition-opacity duration-200 lg:opacity-0 group-hover/sidebar:lg:opacity-100 group-focus-within/sidebar:lg:opacity-100">
+                  <span className="min-w-0 whitespace-nowrap text-sm text-warmgrey transition-[opacity,transform] duration-300 lg:-translate-x-1.5 lg:opacity-0 group-hover/sidebar:lg:translate-x-0 group-hover/sidebar:lg:opacity-100 group-hover/sidebar:lg:delay-100 group-focus-within/sidebar:lg:translate-x-0 group-focus-within/sidebar:lg:opacity-100 group-focus-within/sidebar:lg:delay-100">
                     <span className="block truncate font-semibold text-ink">{me?.name}</span>
                     {me?.email ? <span className="block max-w-[150px] truncate text-[13px]">{me.email}</span> : null}
                   </span>
