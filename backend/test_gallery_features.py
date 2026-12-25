@@ -382,6 +382,42 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.assertIn(f"/api/gallery/{slug}/share.jpg", og)
         self.assertNotIn(".svg", og)
 
+    def test_dp_crop_saved_and_applied_to_share_image(self):
+        import io as _io
+        from PIL import Image
+        # Left half red, right half blue: pan right must pick blue.
+        img = Image.new("RGB", (1600, 800), (255, 0, 0))
+        img.paste(Image.new("RGB", (800, 800), (0, 0, 255)), (800, 0))
+        buf = _io.BytesIO(); img.save(buf, format="JPEG", quality=95)
+        self.s3.objects[self.media[0].s3_preview_key] = (buf.getvalue(), "image/jpeg")
+        crop = {"zoom": 1, "pan_x": 1, "pan_y": 0}
+        r = self.client.put(f"/api/admin/galleries/{self.g['id']}/cover",
+                            json={"media_id": self.media[0].id, "crop": crop},
+                            headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["cover_crop"], crop)
+        self.assertIn("cover_version", r.get_json())
+        # Persisted + in admin payload.
+        self.assertEqual(self.mod._gallery_cover_crop(
+            self.store.get_gallery(self.g["id"])), crop)
+        listed = self.client.get("/api/admin/galleries", headers=self.h).get_json()
+        self.assertEqual(listed["galleries"][0]["cover_crop"], crop)
+        # share.jpg is the square crop (blue side), <300KB.
+        r = self.client.get(f"/api/gallery/{self.g['slug']}/share.jpg")
+        self.assertEqual(r.status_code, 200)
+        out = Image.open(_io.BytesIO(r.data))
+        self.assertEqual(out.width, out.height)
+        px = out.convert("RGB").getpixel((out.width // 2, out.height // 2))
+        self.assertGreater(px[2], 150); self.assertLess(px[0], 100)
+        # Invalid crop rejected; new DP without crop resets to centred.
+        bad = self.client.put(f"/api/admin/galleries/{self.g['id']}/cover",
+                              json={"media_id": self.media[0].id,
+                                    "crop": {"zoom": 9}}, headers=self.h)
+        self.assertEqual(bad.status_code, 400)
+        r = self.client.put(f"/api/admin/galleries/{self.g['id']}/cover",
+                            json={"media_id": self.media[1].id}, headers=self.h)
+        self.assertIsNone(r.get_json()["cover_crop"])
+
     def test_account_default_contact_number(self):
         r = self.client.patch("/api/auth/me", headers=self.h, json={
             "default_contact_number": "98765 43210"})

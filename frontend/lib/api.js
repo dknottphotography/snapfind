@@ -460,10 +460,10 @@ export function countGalleryDownload(slug, token) {
   }).catch(() => {});
 }
 
-export const setGalleryCover = (galleryId, mediaId) =>
+export const setGalleryCover = (galleryId, mediaId, crop) =>
   api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/cover`, {
     method: "PUT",
-    body: { media_id: mediaId },
+    body: crop === undefined ? { media_id: mediaId } : { media_id: mediaId, crop },
   });
 
 export const renameGallery = (galleryId, name) =>

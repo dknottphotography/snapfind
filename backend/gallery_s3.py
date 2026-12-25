@@ -871,7 +871,28 @@ def get_object_bytes(key):
         return None
 
 
-def share_image_jpeg(image_bytes=None) -> bytes:
+def apply_square_crop(img, crop):
+    """Square WhatsApp-DP crop: zoom 1-3, pan_x/pan_y -1..1.
+    zoom=1 crops the largest centred square; pan moves the square
+    within the leftover space (same maths as the admin crop frame)."""
+    if not isinstance(crop, dict):
+        return img
+    try:
+        zoom = min(3.0, max(1.0, float(crop.get("zoom", 1))))
+        pan_x = min(1.0, max(-1.0, float(crop.get("pan_x", 0))))
+        pan_y = min(1.0, max(-1.0, float(crop.get("pan_y", 0))))
+    except (TypeError, ValueError):
+        return img
+    w, h = img.size
+    side = max(1, int(min(w, h) / zoom))
+    cx = w / 2 + pan_x * max(0, (w - side) / 2)
+    cy = h / 2 + pan_y * max(0, (h - side) / 2)
+    left = min(max(0, int(round(cx - side / 2))), w - side)
+    top = min(max(0, int(round(cy - side / 2))), h - side)
+    return img.crop((left, top, left + side, top + side))
+
+
+def share_image_jpeg(image_bytes=None, crop=None) -> bytes:
     """Stable WhatsApp/OG preview JPEG, always <300KB.
 
     Cover preview (already watermarked) resized to max 1200px; quality
@@ -885,7 +906,7 @@ def share_image_jpeg(image_bytes=None) -> bytes:
     if image_bytes:
         try:
             img = ImageOps.exif_transpose(open_image_checked(image_bytes))
-            img = _to_rgb(img)
+            img = apply_square_crop(_to_rgb(img), crop)
         except Exception:
             img = None
     if img is None:

@@ -18,6 +18,7 @@ export default function CoverImage({
   src,
   alt = "",
   fit = "contain",
+  naturalClassName = "max-h-[72vh] max-w-[calc(100vw-40px)] sm:max-h-[78vh] sm:max-w-[min(1036px,calc(100vw-64px))]",
   fallbackSrc = null,
   className = "",
   onError = null,
@@ -47,7 +48,7 @@ export default function CoverImage({
         alt={alt}
         loading="lazy"
         onError={handleError}
-        className={`block h-auto w-auto max-h-[72vh] max-w-[calc(100vw-40px)] sm:max-h-[78vh] sm:max-w-[min(1036px,calc(100vw-64px))] ${className}`}
+        className={`block h-auto w-auto ${naturalClassName} ${className}`}
       />
     );
   }

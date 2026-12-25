@@ -342,6 +342,8 @@ class CoupleGallery:
     incorrect_pin_attempts: int = 0  # wrong client/guest PIN tries
     downloads: int = 0
     cover_media_id: str = None
+    # WhatsApp DP square crop {zoom,pan_x,pan_y} JSON; "{}" = centred.
+    cover_crop_json: str = "{}"
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
     # Last admin mutation (settings/rename/cover/album ops/bulk/

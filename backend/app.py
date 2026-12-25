@@ -696,9 +696,36 @@ def _share_page(title, desc, share_url, image_url, target_url):
                        "Cache-Control": "public, max-age=300"}
 
 
-def _share_image_response(preview_key):
+def _parse_cover_crop(raw):
+    """Validated DP crop dict or None. zoom 1-3, pan -1..1."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw or "{}")
+        except Exception:
+            return None
+    if not isinstance(raw, dict) or not raw:
+        return None
+    try:
+        zoom = float(raw.get("zoom", 1))
+        pan_x = float(raw.get("pan_x", 0))
+        pan_y = float(raw.get("pan_y", 0))
+    except (TypeError, ValueError):
+        return None
+    if not (1 <= zoom <= 3 and -1 <= pan_x <= 1 and -1 <= pan_y <= 1):
+        return None
+    return {"zoom": round(zoom, 4), "pan_x": round(pan_x, 4),
+            "pan_y": round(pan_y, 4)}
+
+
+def _gallery_cover_crop(gallery):
+    return _parse_cover_crop(getattr(gallery, "cover_crop_json", "{}"))
+
+
+def _share_image_response(preview_key, crop=None):
     data = gallery_s3.share_image_jpeg(
-        gallery_s3.get_object_bytes(preview_key))
+        gallery_s3.get_object_bytes(preview_key), crop=crop)
     return data, 200, {"Content-Type": "image/jpeg",
                        "Content-Length": str(len(data)),
                        "Cache-Control": "public, max-age=3600"}
@@ -963,6 +990,10 @@ def gallery_payload(gallery, access="owner") -> dict:
         "album_meta": _album_meta_for_folders(gallery, folders),
         "albums_count": len(folders),
         "cover_media_id": gallery.cover_media_id,
+        "cover_crop": _gallery_cover_crop(gallery),
+        "cover_version": (
+            f"{gallery.cover_media_id or 'first'}-"
+            f"{getattr(gallery, 'cover_crop_json', '{}') or '{}'}"),
         # DP preview (watermarked, presigned ~1h; refreshed on load).
         # Frontend rows prefer stable share.jpg and use this fallback.
         "cover_url": _gallery_cover_url(gallery),
@@ -1299,7 +1330,8 @@ def gallery_share_image(slug):
     cover = _gallery_cover_media(gallery)
     # Watermarked preview only, never the clean original.
     return _share_image_response(
-        cover.s3_preview_key if cover else None)
+        cover.s3_preview_key if cover else None,
+        crop=_gallery_cover_crop(gallery) if cover else None)
 
 
 @app.get("/api/gallery/<slug>/media")
@@ -1755,17 +1787,32 @@ def set_gallery_cover(gallery_id):
         return jsonify({"error": "That photo is not in this gallery."}), 400
     if media_id is None:
         gallery.cover_media_id = None
+        gallery.cover_crop_json = "{}"
         _touch_gallery(gallery)
-        _save_fields("galleries", gallery, "cover_media_id", "updated_at")
-        return jsonify({"cover_media_id": None,
+        _save_fields("galleries", gallery, "cover_media_id",
+                     "cover_crop_json", "updated_at")
+        return jsonify({"cover_media_id": None, "cover_crop": None,
                         "cover_url": _gallery_cover_url(gallery)})
     item = store().get_media(str(media_id))
     if item is None or item.gallery_id != gallery.id:
         return jsonify({"error": "That photo is not in this gallery."}), 400
+    if item.media_type != "photo":
+        return jsonify({"error": "Display picture must be a photo."}), 400
+    if "crop" in data:
+        crop = _parse_cover_crop(data.get("crop"))
+        if data.get("crop") is not None and crop is None:
+            return jsonify({"error": "Invalid crop. Zoom 1-3, pan -1 to 1."}), 400
+        gallery.cover_crop_json = json.dumps(crop) if crop else "{}"
+    elif gallery.cover_media_id != item.id:
+        gallery.cover_crop_json = "{}"  # new DP starts centred
     gallery.cover_media_id = item.id
     _touch_gallery(gallery)
-    _save_fields("galleries", gallery, "cover_media_id", "updated_at")
+    _save_fields("galleries", gallery, "cover_media_id",
+                 "cover_crop_json", "updated_at")
     return jsonify({"cover_media_id": item.id,
+                    "cover_crop": _gallery_cover_crop(gallery),
+                    "cover_version": (
+                        f"{item.id}-{gallery.cover_crop_json}"),
                     "cover_url": _gallery_cover_url(gallery)})
 
 
@@ -2527,6 +2574,7 @@ def list_gallery_media(gallery_id):
             if access == "owner" else None),
         "gallery": gallery_payload(gallery, access),
         "cover_media_id": gallery.cover_media_id,
+        "cover_crop": _gallery_cover_crop(gallery),
     })
 
 
