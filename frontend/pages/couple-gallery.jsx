@@ -920,11 +920,11 @@ export default function CoupleGallery() {
               title={eventInfo.name}
               url={galleryShareUrl(slug)}
               text={`${eventInfo.name} — private gallery by Dknott Photography: ${galleryShareUrl(slug)}`} />
-            {/* hero cover — kept in frame, no black block */}
+            {/* hero cover — container adjusts to the DP's natural aspect:
+                whole photo, no crop, no background space/bars */}
             {cover && (
-              <span className="relative block h-[44vh] w-full overflow-hidden rounded-[24px] sm:h-[56vh]"
-                style={{ backgroundColor: theme.card }}>
-                <CoverImage src={cover} alt={eventInfo.name} />
+              <span className="relative mx-auto block w-fit max-w-full overflow-hidden rounded-[24px]">
+                <CoverImage src={cover} alt={eventInfo.name} fit="natural" />
               </span>
             )}
             <p
@@ -1013,12 +1013,13 @@ export default function CoupleGallery() {
             )}
 
             {media.length > 0 && (
-              <SearchBar className="mx-auto mt-8 w-full max-w-[520px]"
+              <SearchBar className="mx-auto mt-8 box-border w-full min-w-0 max-w-[520px]"
                 id="guest-gallery-search" value={guestSearch}
                 onChange={setGuestSearch} placeholder="Search album name, or type video…"
                 resultCount={searchedMedia.length} totalCount={media.length}
-                inputStyle={{ backgroundColor: theme.card, color: theme.text,
-                  borderColor: theme.line }} />
+                style={{ "--ws-text": theme.text, "--ws-line": theme.line,
+                  "--ws-accent": theme.accent, "--ws-soft2": theme.card,
+                  "--ws-soft": theme.dark ? "rgba(255,255,255,0.14)" : "rgba(23,18,20,0.07)" }} />
             )}
             {searching && searchedFolders.length > 0 && (
               <FolderMatchChips align="center"
@@ -1076,8 +1077,7 @@ export default function CoupleGallery() {
                     Nothing matches “{guestSearch}”.
                   </p>
                 ) : (
-                  <Masonry items={searchedMedia} theme={theme} favs={favs} animateKey="search"
-                    onToggleFav={toggleFav}
+                  <Masonry items={searchedMedia} theme={theme} animateKey="search"
                     onOpen={(item, list) => openViewer(item, list)} />
                 )}
               </main>
@@ -1101,8 +1101,6 @@ export default function CoupleGallery() {
                   <Masonry
                     items={media}
                     theme={theme}
-                    favs={favs}
-                    onToggleFav={toggleFav}
                     onOpen={(item, list) => openViewer(item, list)}
                   />
                 )}
@@ -1128,8 +1126,6 @@ export default function CoupleGallery() {
                 title={openFolder}
                 items={folders.find(([n]) => n === openFolder)?.[1] || []}
                 theme={theme}
-                favs={favs}
-                onToggleFav={toggleFav}
                 onOpen={(item, list) => openViewer(item, list)}
               />
             )}
@@ -1139,8 +1135,6 @@ export default function CoupleGallery() {
                 title="Videos"
                 items={videos}
                 theme={theme}
-                favs={favs}
-                onToggleFav={toggleFav}
                 onOpen={(item, list) => openViewer(item, list)}
                 emptyText="No videos in this gallery yet."
               />
@@ -1151,10 +1145,8 @@ export default function CoupleGallery() {
                 title="Favourites"
                 items={favItems}
                 theme={theme}
-                favs={favs}
-                onToggleFav={toggleFav}
                 onOpen={(item, list) => openViewer(item, list)}
-                emptyText="Tap the heart on any photo in the gallery to keep it here."
+                emptyText="Open any photo and tap the heart to keep it here."
               />
             )}
 
@@ -1433,7 +1425,7 @@ export default function CoupleGallery() {
 
 const MASONRY_PAGE = 60;
 
-function Masonry({ items, theme, onOpen, favs = [], onToggleFav, animateKey = "" }) {
+function Masonry({ items, theme, onOpen, animateKey = "" }) {
   // Large galleries render in pages instead of thousands of tiles.
   const [shown, setShown] = useState(MASONRY_PAGE);
   useEffect(() => { setShown(MASONRY_PAGE); }, [items]);
@@ -1442,7 +1434,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav, animateKey = ""
     <>
       <MasonryGrid
         animateKey={animateKey}
-        breakpoints={[[1024, 5], [640, 4], [0, 3]]}
+        breakpoints={[[1024, 5], [640, 4], [0, 2]]}
         heights={visible.map((item) => item.media_type === "video" ? 0.75 : 1)}>
         {visible.map((item) => (
           <div
@@ -1486,17 +1478,6 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav, animateKey = ""
                 />
               )}
             </button>
-            {onToggleFav && (
-              <button
-                type="button"
-                onClick={() => onToggleFav(item.id)}
-                aria-label={favs.includes(item.id) ? "Remove from favourites" : "Add to favourites"}
-                aria-pressed={favs.includes(item.id)}
-                className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full bg-[rgba(23,18,20,0.55)] text-lg text-ivory transition hover:bg-wine"
-              >
-                {favs.includes(item.id) ? "♥" : "♡"}
-              </button>
-            )}
           </div>
         ))}
       </MasonryGrid>
@@ -1515,7 +1496,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav, animateKey = ""
   );
 }
 
-function FolderGrid({ title, items, theme, onOpen, emptyText, favs, onToggleFav, animateKey = "" }) {
+function FolderGrid({ title, items, theme, onOpen, emptyText, animateKey = "" }) {
   return (
     <main className="mt-8">
       <div className="flex items-baseline gap-3 pb-5">
@@ -1535,7 +1516,7 @@ function FolderGrid({ title, items, theme, onOpen, emptyText, favs, onToggleFav,
         </p>
       ) : (
         <Masonry items={items} theme={theme} onOpen={onOpen}
-          favs={favs} onToggleFav={onToggleFav} animateKey={animateKey || title} />
+          animateKey={animateKey || title} />
       )}
     </main>
   );

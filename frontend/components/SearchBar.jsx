@@ -26,9 +26,9 @@ export default function SearchBar({
   }, [shortcut]);
 
   return (
-    <div className={className} style={style}>
+    <div className={`box-border min-w-0 ${className}`} style={style}>
       <div
-        className="search-pill flex h-[52px] w-full items-center gap-2.5 rounded-full border pl-4 pr-1.5 shadow-soft transition focus-within:ring-4 focus-within:ring-[rgba(82,19,36,0.14)]"
+        className="search-pill box-border flex overflow-hidden h-[52px] w-full min-w-0 max-w-full items-center gap-2.5 rounded-full border pl-4 pr-1.5 shadow-soft transition focus-within:ring-4 focus-within:ring-[rgba(82,19,36,0.14)]"
         style={{
           background: "var(--ws-soft2, #FFFFFF)",
           borderColor: "var(--ws-line, #E7DFD6)",
