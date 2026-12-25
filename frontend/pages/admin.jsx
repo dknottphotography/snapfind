@@ -1687,20 +1687,20 @@ label,
                   <span className="mt-0.5 block text-[13px] leading-snug" style={{ color: MUTED }}>
                     Create a new gallery and organize your images and videos.
                   </span>
-                  <span className="mt-2 flex gap-2">
+                  <span className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
                     <label htmlFor="new-gallery-name" className="sr-only">Couple&apos;s name</label>
                     <input id="new-gallery-name" value={newGalleryName}
                       onChange={(e) => setNewGalleryName(e.target.value)}
                       placeholder="Couple's name" maxLength={120}
-                      className={`${fieldCls} min-w-0 flex-1 sm:max-w-sm`} style={{ color: PAPER }} />
+                      className={`${fieldCls} min-w-0 w-full sm:w-80 sm:flex-none`} style={{ color: PAPER }} />
+                    <button type="submit" aria-label="Create gallery"
+                      disabled={galleryCreating || !newGalleryName.trim()}
+                      className="flex min-h-[48px] w-full shrink-0 items-center justify-center gap-1 rounded-full px-5 text-sm font-bold text-ivory transition disabled:opacity-40 sm:w-auto"
+                      style={{ backgroundColor: TEAL }}>
+                      {galleryCreating ? "Creating…" : "+ Create"}
+                    </button>
                   </span>
                 </span>
-                <button type="submit" aria-label="Create gallery"
-                  disabled={galleryCreating || !newGalleryName.trim()}
-                  className="flex min-h-[48px] shrink-0 items-center justify-center gap-1 rounded-full px-4 text-sm font-bold text-ivory transition disabled:opacity-40 sm:px-5"
-                  style={{ backgroundColor: TEAL }}>
-                  {galleryCreating ? "Creating…" : "+ Create"}
-                </button>
               </form>
 
               {galleriesView === "grid" ? (
