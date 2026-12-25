@@ -10,6 +10,7 @@ import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchB
 import ShareSheet from "../components/ShareSheet";
 import CoverImage from "../components/CoverImage";
 import MasonryGrid from "../components/MasonryGrid";
+import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
 import { IconShare } from "../components/icons";
 import {
   getGalleryPublic,
@@ -528,6 +529,7 @@ export default function CoupleGallery() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewer]);
 
+  useEffect(() => { if (viewer) preloadViewerNeighbours(viewer.list, viewerIndex); }, [viewer, viewerIndex]);
   const stepViewer = (dir) => {
     if (!viewer || viewer.list.length < 2) return;
     const next =
@@ -1350,17 +1352,8 @@ export default function CoupleGallery() {
                   </div>
                 )
               ) : (
-                <img
-                  key={viewer.item.id}
-                  src={viewer.item.url || viewer.item.display_url}
-                  alt={viewer.item.filename}
-                  onDoubleClick={() => setViewerZoom((z) => !z)}
-                  onError={(e) => {
-                    const fb = viewer.item.display_url;
-                    if (fb && e.currentTarget.src !== fb) e.currentTarget.src = fb;
-                  }}
-                  className={`rounded-[12px] bg-[rgba(250,247,242,0.08)] object-contain ${viewerZoom ? "max-h-none max-w-none w-[200%] cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in"}`}
-                />
+                <ViewerImage key={viewer.item.id} item={viewer.item} zoom={viewerZoom}
+                  onDoubleClick={() => setViewerZoom((z) => !z)} />
               )}
             </div>
 

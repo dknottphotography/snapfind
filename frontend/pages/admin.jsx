@@ -11,6 +11,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import { qrPngDataUrl } from "../lib/qrcode";
 import CoverImage from "../components/CoverImage";
 import MasonryGrid from "../components/MasonryGrid";
+import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
 import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX, IconImage, IconQr, IconUsers } from "../components/icons";
 import {
@@ -521,6 +522,7 @@ export default function AdminPage() {
     matchesQuery(mediaSearch, f));
   const viewerItem =
     viewerIndex != null ? visibleGalleryMedia[viewerIndex] : null;
+  useEffect(() => { if (viewerIndex != null) preloadViewerNeighbours(visibleGalleryMedia, viewerIndex); }, [viewerIndex, visibleGalleryMedia]);
   useEffect(() => {
     if (viewerIndex == null) return;
     const onKey = (e) => {
@@ -3282,12 +3284,9 @@ label,
                                 className="max-h-full w-auto max-w-full rounded-lg bg-black object-contain"
                               />
                             ) : (
-                              <img
-                                src={brokenPreviewIds.has(viewerItem.id) && viewerItem.clean_url ? viewerItem.clean_url : (viewerItem.url || viewerItem.display_url || viewerItem.clean_url)}
-                                alt={viewerItem.filename}
-                                onError={() => handlePreviewError(viewerItem)}
-                                className="max-h-full w-auto max-w-full rounded-lg object-contain"
-                              />
+                              <ViewerImage key={viewerItem.id} item={viewerItem}
+                                fallbackSrc={brokenPreviewIds.has(viewerItem.id) ? viewerItem.clean_url : ""}
+                                onError={() => handlePreviewError(viewerItem)} />
                             )}
                             <button
                               type="button"
