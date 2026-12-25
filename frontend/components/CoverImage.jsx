@@ -37,6 +37,21 @@ export default function CoverImage({
     else if (img.parentElement) img.parentElement.style.display = "none";
   };
 
+  if (fit === "natural") {
+    // Container shrink-wraps the photo: natural aspect, whole image,
+    // no crop and no background bars. Height capped so a tall portrait
+    // DP does not fill the whole screen; width follows the aspect.
+    return (
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        onError={handleError}
+        className={`block h-auto w-auto max-h-[72vh] max-w-[calc(100vw-40px)] sm:max-h-[78vh] sm:max-w-[min(1036px,calc(100vw-64px))] ${className}`}
+      />
+    );
+  }
+
   if (fit === "cover-top") {
     return (
       <img
