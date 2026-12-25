@@ -38,8 +38,8 @@ function columnsForWidth(breakpoints, width) {
   return breakpoints[breakpoints.length - 1][1];
 }
 
-const STAGGER_MS = 42;
-const STAGGER_CAP = 20; // last tiles start by ~0.84s, never a long wait
+const STAGGER_MS = 55;
+const STAGGER_CAP = 24; // last tiles start by ~1.32s, never a long wait
 const BATCH_GAP_MS = 900; // arrivals after this gap start a new batch
 
 // breakpoints: [[minWidth, columnCount], ...] widest first, ending [0, n].
@@ -95,6 +95,11 @@ export default function MasonryGrid({
     }
     if (diffuse.done.has(item.key)) return item;
     return cloneElement(item, {
+      // Remount on animateKey change: onAnimationEnd strips the class
+      // from the DOM node, and React will not reapply an unchanged
+      // className — without a fresh key, switching albums in admin
+      // (same tile ids, grid stays mounted) never replays the reveal.
+      key: `${animateKey}::${item.key}`,
       className: `${item.props.className || ""} animate-diffuse`.trim(),
       style: { ...item.props.style, animationDelay: `${delay}ms` },
       "data-diffuse-key": item.key,

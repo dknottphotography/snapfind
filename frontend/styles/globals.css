@@ -218,12 +218,12 @@ body {
 @keyframes moments-diffuse {
   0% {
     opacity: 0;
-    filter: blur(18px) saturate(1.45);
-    transform: scale(1.07) translateY(10px);
+    filter: blur(26px) saturate(1.55);
+    transform: scale(1.09) translateY(14px);
   }
   55% {
     opacity: 1;
-    filter: blur(6px) saturate(1.18);
+    filter: blur(9px) saturate(1.25);
   }
   100% {
     opacity: 1;
@@ -232,7 +232,7 @@ body {
   }
 }
 .animate-diffuse {
-  animation: moments-diffuse 0.72s cubic-bezier(0.22, 0.61, 0.21, 1) both;
+  animation: moments-diffuse 1.05s cubic-bezier(0.22, 0.61, 0.21, 1) both;
   transform-origin: center;
 }
 
