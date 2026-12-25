@@ -36,7 +36,7 @@ export default function ConfirmDialog({ dialog, onClose }) {
   if (!dialog) return null;
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
+      className="fixed inset-0 z-[10000] flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
       role="alertdialog"
       aria-modal="true"
       aria-label={dialog.title}

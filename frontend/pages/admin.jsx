@@ -1391,10 +1391,11 @@ export default function AdminPage() {
 
   const handleDeleteGalleryItem = (item) => {
     if (!canEditGallery) return;
+    const noun = item.media_type === "video" ? "video" : "photo";
     setConfirmDialog({
-      title: "Delete this photo?",
+      title: `Delete this ${noun}?`,
       body: `"${item.filename}" will be permanently removed from the couple's gallery.`,
-      confirmLabel: "Delete photo",
+      confirmLabel: `Delete ${noun}`,
       onConfirm: async () => {
         setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
         try { await deleteGalleryItemNow(item); setConfirmDialog(null); }
@@ -1746,27 +1747,36 @@ label,
               </div>
 
               <form onSubmit={handleCreateGallery}
-                className="mt-3 flex items-center gap-3.5 rounded-[20px] border border-hairline bg-white px-3.5 py-3.5 shadow-soft sm:gap-5 sm:px-5 sm:py-4">
-                <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-wine-soft text-wine">
-                  <IconPlus size={19} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-bold" style={{ color: PAPER }}>Create Gallery</span>
-                  <span className="mt-0.5 block text-[13px] leading-snug" style={{ color: MUTED }}>
-                    Create a new gallery and organize your images and videos.
+                className="relative mt-3 overflow-hidden rounded-[24px] px-5 py-5 shadow-soft sm:px-7 sm:py-6"
+                style={{ background: "linear-gradient(115deg,#3D0D1B 0%,#521324 52%,#7A1E38 100%)" }}>
+                <span aria-hidden="true" className="pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full border border-white/15" />
+                <span aria-hidden="true" className="pointer-events-none absolute -right-2 -top-8 h-32 w-32 rounded-full border border-white/10" />
+                <span aria-hidden="true" className="pointer-events-none absolute bottom-0 right-24 hidden h-24 w-24 translate-y-1/2 rounded-full sm:block"
+                  style={{ background: "radial-gradient(circle,rgba(244,194,154,.45),transparent 70%)" }} />
+                <span className="relative flex items-start gap-4">
+                  <span aria-hidden="true" className="mt-1 hidden h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/25 bg-white/10 text-ivory sm:flex">
+                    <IconPlus size={20} />
                   </span>
-                  <span className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
-                    <label htmlFor="new-gallery-name" className="sr-only">Couple&apos;s name</label>
-                    <input id="new-gallery-name" value={newGalleryName}
-                      onChange={(e) => setNewGalleryName(e.target.value)}
-                      placeholder="Couple's name" maxLength={120}
-                      className={`${fieldCls} min-w-0 w-full sm:w-80 sm:flex-none`} style={{ color: PAPER }} />
-                    <button type="submit" aria-label="Create gallery"
-                      disabled={galleryCreating || !newGalleryName.trim()}
-                      className="flex min-h-[48px] w-full shrink-0 items-center justify-center gap-1 rounded-full px-5 text-sm font-bold text-ivory transition disabled:opacity-40 sm:w-auto"
-                      style={{ backgroundColor: TEAL }}>
-                      {galleryCreating ? "Creating…" : "+ Create"}
-                    </button>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[10.5px] font-bold uppercase tracking-[0.22em]" style={{ color: "#F4C29A" }}>New story</span>
+                    <span className="mt-1 block font-serif text-[26px] leading-none text-ivory sm:text-[30px]">Create Gallery</span>
+                    <span className="mt-1.5 block text-[13px] leading-snug text-ivory/70">
+                      One name is all it takes — albums, PIN and sharing come next.
+                    </span>
+                    <span className="relative mt-4 block max-w-xl">
+                      <label htmlFor="new-gallery-name" className="sr-only">Couple&apos;s name</label>
+                      <input id="new-gallery-name" value={newGalleryName}
+                        onChange={(e) => setNewGalleryName(e.target.value)}
+                        placeholder="Couple's name" maxLength={120}
+                        className="h-14 w-full rounded-full border border-white/20 bg-ivory pl-5 pr-[128px] text-[15px] font-medium shadow-inner outline-none transition placeholder:text-warmgrey focus:ring-4 focus:ring-white/25 sm:pr-[140px]"
+                        style={{ color: PAPER }} />
+                      <button type="submit" aria-label="Create gallery"
+                        disabled={galleryCreating || !newGalleryName.trim()}
+                        className="absolute right-1.5 top-1/2 flex h-11 -translate-y-1/2 items-center justify-center gap-1 rounded-full px-4 text-sm font-bold text-ivory transition disabled:opacity-40 sm:px-5"
+                        style={{ backgroundColor: TEAL }}>
+                        {galleryCreating ? "Creating…" : "+ Create"}
+                      </button>
+                    </span>
                   </span>
                 </span>
               </form>
@@ -3235,9 +3245,9 @@ label,
                             <span className="relative shrink-0">
                               <button type="button" aria-label="Photo options" aria-haspopup="menu" aria-expanded={viewerMenuOpen}
                                 onClick={() => setViewerMenuOpen(!viewerMenuOpen)}
-                                className="flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white"
+                                className="flex h-11 w-11 items-center justify-center rounded-full text-white"
                                 style={{ backgroundColor: "rgba(255,255,255,0.18)" }}>
-                                ⋯
+                                <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2.4"/><circle cx="12" cy="12" r="2.4"/><circle cx="19" cy="12" r="2.4"/></svg>
                               </button>
                               {viewerMenuOpen && (
                                 <span role="menu" aria-label="Photo options" className="absolute right-0 top-full z-50 mt-2 block w-56 overflow-hidden rounded-[16px] bg-white py-1.5 text-ink shadow-float">
@@ -3264,6 +3274,15 @@ label,
                                       {viewerItem.id === selectedGallery.cover_media_id ? "Current DP ✓" : "Set as DP"}
                                     </button>
                                   )}
+                                  {canEditGallery && (<>
+                                    <span className="mx-3 my-1 block border-t border-hairline" />
+                                    <button type="button" role="menuitem"
+                                      onClick={() => { const it = viewerItem; setViewerMenuOpen(false); handleDeleteGalleryItem(it); }}
+                                      className="flex min-h-[48px] w-full items-center px-4 text-left text-sm font-semibold hover:bg-[rgba(179,38,38,0.07)]"
+                                      style={{ color: "#B32626" }}>
+                                      Delete
+                                    </button>
+                                  </>)}
                                 </span>
                               )}
                             </span>
