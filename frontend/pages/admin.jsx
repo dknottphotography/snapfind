@@ -10,6 +10,7 @@ import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { qrPngDataUrl } from "../lib/qrcode";
 import CoverImage from "../components/CoverImage";
+import DpCropEditor, { DpCropPreview } from "../components/DpCrop";
 import MasonryGrid from "../components/MasonryGrid";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
@@ -198,6 +199,7 @@ export default function AdminPage() {
   // preview (NULL = first photo uploaded).
   const [coverSaving, setCoverSaving] = useState(false);
   const [coverNote, setCoverNote] = useState("");
+  const [dpCropOpen, setDpCropOpen] = useState(false);
   // Rename: inline editor for the couple's name on the ticket card.
   const [renameEditing, setRenameEditing] = useState(false);
   const [renameInput, setRenameInput] = useState("");
@@ -385,7 +387,7 @@ export default function AdminPage() {
       const demoCover = (id) => `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,h_460,c_fill,g_auto,q_auto,f_auto/${id}`;
       setGalleries([
         { id: "demo-gallery-3", name: "Ashruth & Ramya", slug: "ashruth-ramya", media_count: 40, albums_count: 1, images_count: 39, videos_count: 1, has_passcode: true, pin_display: "1234", gallery_date: "2026-12-22", created_at: "2026-12-15T10:00:00Z", updated_at: "2026-12-15T10:00:00Z", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ashruth-ramya", folders: ["Wedding"], cover_url: demoCover("v1788939889/DKN_6119.jpg") },
-        { id: "demo-gallery", theme: (typeof router.query.theme === "string" ? router.query.theme : "wine-rose"), name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, albums_count: 4, images_count: 16, videos_count: 0, has_passcode: true, pin_display: "4021", guest_pin_display: "2468", gallery_date: "2026-12-20", created_at: "2026-11-24T10:00:00Z", updated_at: "2026-12-23T10:00:00Z", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", insights: { views: 128, pin_opens: 46, downloads: 32, visitors: 18 }, cover_media_id: "demo-media-1", folders: ["Pre-Wedding","Haldi","Wedding","Reception"], album_meta: { Haldi: { locked: true, cover_media_id: null } }, cover_url: demoCover("v1788939947/DSC_5088.jpg") },
+        { id: "demo-gallery", theme: (typeof router.query.theme === "string" ? router.query.theme : "wine-rose"), name: "Ananya & Rohan", slug: "ananya-rohan", media_count: 16, albums_count: 4, images_count: 16, videos_count: 0, has_passcode: true, pin_display: "4021", guest_pin_display: "2468", gallery_date: "2026-12-20", created_at: "2026-11-24T10:00:00Z", updated_at: "2026-12-23T10:00:00Z", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=ananya-rohan", insights: { views: 128, pin_opens: 46, downloads: 32, visitors: 18 }, cover_media_id: "demo-media-1", cover_crop: { zoom: 1.35, pan_x: -0.25, pan_y: 0 }, folders: ["Pre-Wedding","Haldi","Wedding","Reception"], album_meta: { Haldi: { locked: true, cover_media_id: null } }, cover_url: demoCover("v1788939947/DSC_5088.jpg") },
         { id: "demo-gallery-2", name: "Kavya & Goutham", slug: "kavya-goutham", media_count: 42, albums_count: 2, images_count: 40, videos_count: 2, has_passcode: true, pin_display: "1357", gallery_date: "2026-12-14", created_at: "2026-08-24T10:00:00Z", updated_at: "2026-08-24T10:00:00Z", is_online: false, is_live: false, gallery_url: "/couple-gallery?gallery=kavya-goutham", folders: ["Wedding","Reception"], cover_url: demoCover("v1788939963/DKN_2843.jpg") },
         { id: "demo-gallery-4", name: "Sravya & Shankar With A Very Long Gallery Name For Wrapping", slug: "sravya-shankar", media_count: 0, albums_count: 0, images_count: 0, videos_count: 0, has_passcode: false, gallery_date: "2026-12-01", created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=sravya-shankar", folders: [], cover_url: null },
         { id: "demo-gallery-5", name: "Priya & Sanjeev", slug: "priya-sanjeev", media_count: 512, albums_count: 8, images_count: 500, videos_count: 12, has_passcode: true, pin_display: "9876", gallery_date: "2025-12-24", created_at: "2025-12-24T10:00:00Z", updated_at: "2025-12-24T10:00:00Z", is_online: true, is_live: false, expiry_date: "2026-01-01", gallery_url: "/couple-gallery?gallery=priya-sanjeev", folders: ["Wedding"], cover_url: demoCover("v1788940079/DKN_6907.jpg") },
@@ -692,7 +694,7 @@ export default function AdminPage() {
     setPasscodeNote("");
     setPasscodeInput("");
     setPinVisible(false);
-    setCoverNote("");
+    setCoverNote(""); setDpCropOpen(false);
     setRenameEditing(false);
     setRenameNote("");
     setWmEditingId(null);
@@ -888,21 +890,33 @@ export default function AdminPage() {
     return lines.join("\n");
   };
 
-  const handleSetCover = async (mediaId) => {
-    if (demoBlocked("changing the display picture")) return;
+  const handleSetCover = async (mediaId, crop) => {
+    if (demoAdmin) {
+      patchGalleryLocal(selectedGalleryId, {
+        cover_media_id: mediaId,
+        cover_crop: crop ?? null,
+        cover_version: `${mediaId || "first"}-${JSON.stringify(crop || {})}`,
+      });
+      setDpCropOpen(false);
+      setCoverNote("Display picture updated — this photo will show in the WhatsApp preview.");
+      return;
+    }
     if (!selectedGalleryId || coverSaving || !canEditGallery) return;
     setCoverSaving(true);
     setCoverNote("");
     setError("");
     try {
-      const data = await setGalleryCover(selectedGalleryId, mediaId);
+      const data = await setGalleryCover(selectedGalleryId, mediaId, crop);
       setGalleries((prev) =>
         prev.map((g) =>
           g.id === selectedGalleryId
-            ? { ...g, cover_media_id: data.cover_media_id }
+            ? { ...g, cover_media_id: data.cover_media_id,
+                cover_crop: data.cover_crop ?? null,
+                cover_version: data.cover_version || g.cover_version }
             : g
         )
       );
+      setDpCropOpen(false);
       setCoverNote(
         data.cover_media_id
           ? "Display picture updated — this photo will show in the WhatsApp preview."
@@ -1819,7 +1833,7 @@ label,
                         selected ? "border-[rgba(82,19,36,0.45)] ring-2 ring-[rgba(82,19,36,0.25)]" : "border-hairline hover:border-[#CFC2B2]"}`}>
                       <span className="relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-[linear-gradient(135deg,#521324,#8A4B5E)]">
                         <span style={serif} className="text-2xl text-ivory">{galleryInitials(g.name)}</span>
-                        <CoverImage src={galleryCoverUrl(g.slug, g.cover_media_id) || g.cover_url} fallbackSrc={g.cover_url || null} />
+                        <CoverImage src={galleryCoverUrl(g.slug, g.cover_version || g.cover_media_id) || g.cover_url} fallbackSrc={g.cover_url || null} />
                         <span className="absolute right-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[10.5px] font-bold text-white">{status}</span>
                         {selected && <span className="absolute left-2 top-2 rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ivory">Open</span>}
                       </span>
@@ -1904,7 +1918,7 @@ label,
                       )}
                       <span className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:h-16 sm:w-24 sm:rounded-[16px]">
                         <span style={serif} className="text-lg text-ivory">{galleryInitials(g.name)}</span>
-                        <CoverImage src={galleryCoverUrl(g.slug, g.cover_media_id) || g.cover_url} fallbackSrc={g.cover_url || null} />
+                        <CoverImage src={galleryCoverUrl(g.slug, g.cover_version || g.cover_media_id) || g.cover_url} fallbackSrc={g.cover_url || null} />
                       </span>
 
                       <span className="min-w-0 flex-1">
@@ -2199,51 +2213,59 @@ label,
                           WhatsApp display picture
                         </p>
                         {dpMedia ? (
-                          <div className="mt-2.5 flex items-center gap-3">
-                            {dpMedia.media_type === "video" && dpMedia.url ? (
-                              <video
-                                src={videoThumbSrc(dpMedia)}
-                                poster={videoPoster(dpMedia)}
-                                preload="metadata"
-                                muted
-                                playsInline
-                                className="h-16 w-24 shrink-0 rounded-[14px] object-cover object-[center_18%] ring-1 ring-hairline"
-                              />
-                            ) : dpMedia.media_type !== "video" &&
-                              (dpMedia.display_url || dpMedia.url) ? (
-                              <span className="relative block h-16 w-24 shrink-0 overflow-hidden rounded-[14px] ring-1 ring-hairline">
-                                <CoverImage src={dpMedia.display_url || dpMedia.url}
-                                  alt="Display picture for the WhatsApp preview" />
-                              </span>
-                            ) : (
-                              <div
-                                className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[14px] text-center text-[11px] ring-1 ring-hairline"
-                                style={{ color: MUTED }}
-                              >
-                                Processing…
-                              </div>
-                            )}
-                            <div className="min-w-0">
-                              <p className="text-sm" style={{ color: PAPER }}>
-                                {selectedGallery.cover_media_id
-                                  ? "This photo shows in the WhatsApp link preview."
-                                  : "First photo uploaded — it shows in the WhatsApp link preview."}
-                              </p>
-                              <p className="mt-0.5 truncate text-[13px]" style={{ color: MUTED }}>
-                                {dpMedia.filename}
-                              </p>
-                              {canEditGallery && selectedGallery.cover_media_id && (
-                                <button
-                                  onClick={() => handleSetCover(null)}
-                                  disabled={coverSaving}
-                                  className="mt-1 inline-flex min-h-[44px] items-center text-[13px] font-medium underline-offset-2 hover:underline disabled:opacity-50"
-                                  style={{ color: TEAL_BRIGHT }}
-                                >
-                                  Reset to first photo
-                                </button>
+                          <>
+                            <div className="mt-3 flex flex-wrap items-start gap-4">
+                              {dpMedia.media_type !== "video" && (dpMedia.display_url || dpMedia.url) ? (
+                                <>
+                                  <DpCropPreview src={dpMedia.display_url || dpMedia.url}
+                                    crop={selectedGallery.cover_crop} size={76} round label="WhatsApp DP" />
+                                  <DpCropPreview src={dpMedia.display_url || dpMedia.url}
+                                    crop={selectedGallery.cover_crop} size={76} label="Link preview" />
+                                </>
+                              ) : dpMedia.media_type === "video" && dpMedia.url ? (
+                                <video src={videoThumbSrc(dpMedia)} poster={videoPoster(dpMedia)}
+                                  preload="metadata" muted playsInline
+                                  className="block h-auto max-h-24 w-auto max-w-[160px] shrink-0 rounded-[14px] object-contain ring-1 ring-hairline" />
+                              ) : (
+                                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[14px] text-center text-[11px] ring-1 ring-hairline" style={{ color: MUTED }}>
+                                  Processing…
+                                </div>
                               )}
+                              <div className="min-w-[180px] flex-1">
+                                <p className="text-sm" style={{ color: PAPER }}>
+                                  {selectedGallery.cover_media_id
+                                    ? "This photo shows in the WhatsApp link preview."
+                                    : "First photo uploaded — it shows in the WhatsApp link preview."}
+                                </p>
+                                <p className="mt-0.5 truncate text-[13px]" style={{ color: MUTED }}>
+                                  {dpMedia.filename}
+                                </p>
+                                {canEditGallery && dpMedia.media_type !== "video" && (dpMedia.display_url || dpMedia.url) && (
+                                  <button type="button" onClick={() => setDpCropOpen((v) => !v)}
+                                    disabled={coverSaving} aria-expanded={dpCropOpen}
+                                    className="mt-2 inline-flex min-h-[44px] items-center justify-center rounded-full border border-hairline bg-white px-4 py-2 text-[13px] font-semibold transition hover:border-[#CFC2B2] disabled:opacity-50">
+                                    {dpCropOpen ? "Close adjust" : "Adjust crop"}
+                                  </button>
+                                )}
+                                {canEditGallery && selectedGallery.cover_media_id && (
+                                  <button onClick={() => handleSetCover(null)} disabled={coverSaving}
+                                    className="ml-2 inline-flex min-h-[44px] items-center text-[13px] font-medium underline-offset-2 hover:underline disabled:opacity-50"
+                                    style={{ color: TEAL_BRIGHT }}>
+                                    Reset to first photo
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          </div>
+                            {dpCropOpen && dpMedia.media_type !== "video" && (dpMedia.display_url || dpMedia.url) && (
+                              <DpCropEditor
+                                src={dpMedia.display_url || dpMedia.url}
+                                initialCrop={selectedGallery.cover_crop}
+                                saving={coverSaving}
+                                onCancel={() => setDpCropOpen(false)}
+                                onSave={(crop) => handleSetCover(dpMedia.id, crop)}
+                              />
+                            )}
+                          </>
                         ) : (
                           <p className="mt-2 text-[13px]" style={{ color: MUTED }}>
                             Upload a photo first — the first one becomes the preview picture.
@@ -2299,7 +2321,7 @@ label,
                         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl font-bold transition hover:bg-[var(--ws-soft)]">‹</button>
                       <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ws-soft)] font-serif text-lg">
                         {galleryInitials(selectedGallery.name)}
-                        <CoverImage fit="cover-top" src={galleryCoverUrl(selectedGallery.slug, selectedGallery.cover_media_id) || selectedGallery.cover_url} fallbackSrc={selectedGallery.cover_url || null} />
+                        <CoverImage fit="cover-top" src={galleryCoverUrl(selectedGallery.slug, selectedGallery.cover_version || selectedGallery.cover_media_id) || selectedGallery.cover_url} fallbackSrc={selectedGallery.cover_url || null} />
                       </span>
                       <div className="min-w-[170px] flex-1">
                         <h2 style={serif} className="truncate text-[24px] font-normal leading-tight sm:text-[28px]">{selectedGallery.name}</h2>
@@ -2421,7 +2443,7 @@ label,
                           // (admin-picked cover), album photo as fallback.
                           const dpCover = selectedGallery.cover_url
                             || (dpMedia && dpMedia.media_type !== "video" ? (dpMedia.display_url || dpMedia.url || dpMedia.clean_url) : null)
-                            || galleryCoverUrl(selectedGallery.slug, selectedGallery.cover_media_id);
+                            || galleryCoverUrl(selectedGallery.slug, selectedGallery.cover_version || selectedGallery.cover_media_id);
                           return {
                             name: f,
                             count: items.length,
