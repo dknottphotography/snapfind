@@ -875,7 +875,8 @@ def apply_square_crop(img, crop):
     """Square WhatsApp-DP crop: zoom 1-3, pan_x/pan_y -1..1.
     zoom=1 crops the largest centred square; pan moves the square
     within the leftover space (same maths as the admin crop frame)."""
-    if not isinstance(crop, dict):
+    if not isinstance(crop, dict) or crop.get("mode") == "full":
+        # Full size image: whole photo, natural aspect, no crop.
         return img
     try:
         zoom = min(3.0, max(1.0, float(crop.get("zoom", 1))))
