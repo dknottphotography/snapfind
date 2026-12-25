@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { IconShare, IconLink, IconQr, IconX, IconCheck } from "./icons";
 
 // Share sheet: WhatsApp, copy link, QR download, native share API.
@@ -7,48 +7,78 @@ import { IconShare, IconLink, IconQr, IconX, IconCheck } from "./icons";
 export default function ShareSheet({ open, onClose, title, url, text, qrUrl, qrCaption = "Scan to open the gallery" }) {
   const [copied, setCopied] = useState(false);
   const [note, setNote] = useState("");
+  const [moreOpen, setMoreOpen] = useState(false);
   const [qrFailed, setQrFailed] = useState(false);
+  const moreRef = useRef(null);
+  // Callers pass an inline onClose, so its identity changes on every parent
+  // render. Keep it in a ref: depending on it here would re-run the reset
+  // below and wipe the More-options panel/note moments after the click.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return;
-    setCopied(false); setNote(""); setQrFailed(false);
-    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    setCopied(false); setNote(""); setMoreOpen(false); setQrFailed(false);
+    const onKey = (e) => { if (e.key === "Escape") onCloseRef.current(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open]);
+  useEffect(() => {
+    if (moreOpen) moreRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [moreOpen]);
   if (!open) return null;
 
   const message = text || `${title}: ${url}`;
   const hasPin = /\bPIN:\s*\d{4}\b/.test(message);
   const hasContact = /\bContact:/.test(message);
   const extras = [hasPin && "PIN", hasContact && "contact"].filter(Boolean).join(" + ");
-  const copy = async () => {
+  const copy = async (successNote) => {
+    const done = () => {
+      setCopied(true);
+      if (typeof successNote === "string") setNote(successNote);
+      return true;
+    };
     try {
       await navigator.clipboard.writeText(message);
-      setCopied(true); return true;
+      return done();
     } catch {
       try {
         const ta = document.createElement("textarea");
         ta.value = message; ta.style.position = "fixed"; ta.style.opacity = "0";
         document.body.appendChild(ta); ta.select();
         const ok = document.execCommand("copy"); ta.remove();
-        if (ok) { setCopied(true); return true; }
+        if (ok) return done();
       } catch {}
       setNote("Copy failed — use Email or SMS below, or long-press the link.");
       return false;
     }
   };
   const nativeShare = async () => {
+    // Always reveal the fallback panel first, so the click has a visible
+    // result whether the native share sheet succeeds, is cancelled, fails,
+    // or is not supported in this browser at all.
+    setMoreOpen(true);
+    setNote("More options are ready below — choose Email, SMS, or Copy.");
     const payload = message.includes(url)
       ? { title, text: message }
       : { title, text: message, url };
     if (navigator.share && (!navigator.canShare || navigator.canShare(payload))) {
-      try { await navigator.share(payload); return; }
-      catch (e) {
-        if (e?.name === "AbortError") return; // user cancelled
+      try {
+        await navigator.share(payload);
+        setNote("Shared. You can also use Email, SMS, or Copy below.");
+        return;
+      } catch (e) {
+        if (e?.name === "AbortError") {
+          setNote("Share cancelled — use Email, SMS, or Copy below.");
+          return;
+        }
         // fall through to copy fallback
       }
     }
-    if (await copy()) setNote("More options isn't available in this browser — message copied. Paste it in any app, or use Email / SMS below.");
+    if (await copy()) {
+      setNote("More options isn't available in this browser — message copied. Paste it in any app, or use Email / SMS below.");
+    } else {
+      setNote("More options isn't available in this browser — choose Email or SMS below.");
+    }
   };
   const row =
     "flex min-h-[56px] w-full items-center gap-3.5 rounded-[18px] border border-hairline bg-white px-4 py-3 text-left transition hover:border-[#CFC2B2] hover:shadow-soft";
@@ -104,23 +134,34 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl, qrC
               </a>
             </>
           )}
-          <a className={row} href={`mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(message)}`}>
-            <span className={iconBubble}><IconShare size={18} /></span>
-            <span><span className="block text-sm font-bold text-ink">Email</span>
-            <span className="block text-[12.5px] text-warmgrey">Open your mail app with the message ready</span></span>
-          </a>
-          <a className={row} href={`sms:?&body=${encodeURIComponent(message)}`}>
-            <span className={iconBubble}><IconShare size={18} /></span>
-            <span><span className="block text-sm font-bold text-ink">SMS</span>
-            <span className="block text-[12.5px] text-warmgrey">Open messages with the link ready</span></span>
-          </a>
-          <button type="button" className={row} onClick={nativeShare}>
+          <button type="button" className={row} onClick={nativeShare}
+            aria-expanded={moreOpen} aria-controls="share-more-options">
             <span className={iconBubble}><IconShare size={18} /></span>
             <span><span className="block text-sm font-bold text-ink">More options…</span>
-            <span className="block text-[12.5px] text-warmgrey">Email, SMS and other apps</span></span>
+            <span className="block text-[12.5px] text-warmgrey">Email, SMS, Copy and other apps</span></span>
           </button>
+          {moreOpen && (
+            <div ref={moreRef} id="share-more-options" role="status" aria-live="polite"
+              className="rounded-[20px] border border-[#E5CBD2] bg-wine-soft p-4">
+              <p className="text-sm font-bold text-ink">More options</p>
+              <p className="mt-1 text-[13px] leading-relaxed text-warmgrey">
+                {note || "Choose Email, SMS, or Copy."}
+              </p>
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                <a className="flex min-h-[48px] items-center justify-center rounded-full bg-white px-3 text-sm font-bold text-wine shadow-soft"
+                  href={`mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(message)}`}>Email</a>
+                <a className="flex min-h-[48px] items-center justify-center rounded-full bg-white px-3 text-sm font-bold text-wine shadow-soft"
+                  href={`sms:?&body=${encodeURIComponent(message)}`}>SMS</a>
+                <button type="button"
+                  className="flex min-h-[48px] items-center justify-center rounded-full bg-wine px-3 text-sm font-bold text-white shadow-soft"
+                  onClick={() => copy("Message copied — paste it in any app.")}>
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
-        {note && <p className="mt-3 text-[13px] text-wine">{note}</p>}
+        {!moreOpen && note && <p className="mt-3 text-[13px] text-wine" role="status" aria-live="polite">{note}</p>}
       </div>
     </div>
   );
