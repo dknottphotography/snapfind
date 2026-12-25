@@ -364,12 +364,18 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.assertIn(f'property="og:url" content="https://'
                       f'dknott.dknottphotography.in/g/{slug}"', html)
         self.assertNotIn("originals/", html)
+        # OG variant must never be CDN-cached for humans (same URL,
+        # UA-based response) — cached OG page showed blank "Open".
+        self.assertIn("no-store", r.headers.get("Cache-Control", ""))
+        self.assertEqual(r.headers.get("Vary"), "User-Agent")
         # Human browser is redirected to the gallery page.
         r = self.client.get(f"/api/gallery/{slug}/share", headers={
             "User-Agent": "Mozilla/5.0"})
         self.assertEqual(r.status_code, 302)
         self.assertIn(f"/couple-gallery?gallery={slug}",
                       r.headers["Location"])
+        self.assertIn("no-store", r.headers.get("Cache-Control", ""))
+        self.assertEqual(r.headers.get("Vary"), "User-Agent")
         # share.jpg: 200 JPEG under WhatsApp's 300KB limit.
         r = self.client.get(f"/api/gallery/{slug}/share.jpg")
         self.assertEqual(r.status_code, 200)

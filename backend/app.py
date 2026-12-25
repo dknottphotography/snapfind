@@ -673,7 +673,14 @@ def _share_page(title, desc, share_url, image_url, target_url):
     import html as _html
     from flask import redirect as _redirect
     if not _CRAWLER_RE.search(request.headers.get("User-Agent", "")):
-        return _redirect(target_url, code=302)
+        resp = _redirect(target_url, code=302)
+        # Same URL serves crawler OG HTML and human redirect based on
+        # User-Agent. Never let a CDN cache either variant for the
+        # other (Vercel served the cached WhatsApp OG page, blank
+        # "Open" link, to human browsers).
+        resp.headers["Cache-Control"] = "private, no-store"
+        resp.headers["Vary"] = "User-Agent"
+        return resp
     t = _html.escape(title, quote=True)
     d = _html.escape(desc, quote=True)
     u = _html.escape(share_url, quote=True)
@@ -691,9 +698,12 @@ def _share_page(title, desc, share_url, image_url, target_url):
 <meta name="twitter:title" content="{t}" />
 <meta name="twitter:description" content="{d}" />
 <meta name="twitter:image" content="{i}" />
-</head><body><a href="{target}">Open</a></body></html>"""
+</head><body style="font-family:system-ui,sans-serif;text-align:center;padding:48px 20px">
+<p>{t}</p><p><a href="{target}" style="display:inline-block;padding:14px 28px;border-radius:999px;background:#521324;color:#fff;text-decoration:none;font-weight:600">Open gallery</a></p>
+</body></html>"""
     return page, 200, {"Content-Type": "text/html; charset=utf-8",
-                       "Cache-Control": "public, max-age=300"}
+                       "Cache-Control": "private, no-store",
+                       "Vary": "User-Agent"}
 
 
 def _parse_cover_crop(raw):
