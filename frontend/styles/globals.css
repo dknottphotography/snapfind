@@ -213,6 +213,29 @@ body {
   animation: moments-fade 0.25s ease both;
 }
 
+/* Diffusion reveal: album/gallery tiles materialise from a soft blur,
+   slightly scaled up, staggered by MasonryGrid via animation-delay */
+@keyframes moments-diffuse {
+  0% {
+    opacity: 0;
+    filter: blur(18px) saturate(1.45);
+    transform: scale(1.07) translateY(10px);
+  }
+  55% {
+    opacity: 1;
+    filter: blur(6px) saturate(1.18);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0) saturate(1);
+    transform: scale(1) translateY(0);
+  }
+}
+.animate-diffuse {
+  animation: moments-diffuse 0.72s cubic-bezier(0.22, 0.61, 0.21, 1) both;
+  transform-origin: center;
+}
+
 /* Studio form field (admin + guest pages) */
 .field {
   background: #ffffff;
@@ -280,6 +303,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; backgr
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;

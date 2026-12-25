@@ -2762,6 +2762,7 @@ label,
                           </div>
                         )}
                       <MasonryGrid
+                        animateKey={`${selectedGalleryId || ""}|${activeFolderFilter}|${detailTab}`}
                         heights={[...(canEditGallery ? [1.25] : []), ...visibleGalleryMedia.map((m) => m.media_type === "video" ? 0.75 : (m.status === "failed" || m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? 1.25 : 1)]}
                         className={`mt-4 rounded-[18px] transition ${addDragOver ? "outline-dashed outline-2 outline-offset-4 outline-[var(--ws-accent)]" : ""}`}
                         onDragEnter={(e) => {

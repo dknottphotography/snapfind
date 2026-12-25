@@ -1077,7 +1077,7 @@ export default function CoupleGallery() {
                     Nothing matches “{guestSearch}”.
                   </p>
                 ) : (
-                  <Masonry items={searchedMedia} theme={theme} favs={favs}
+                  <Masonry items={searchedMedia} theme={theme} favs={favs} animateKey="search"
                     onToggleFav={toggleFav}
                     onOpen={(item, list) => openViewer(item, list)} />
                 )}
@@ -1434,7 +1434,7 @@ export default function CoupleGallery() {
 
 const MASONRY_PAGE = 60;
 
-function Masonry({ items, theme, onOpen, favs = [], onToggleFav }) {
+function Masonry({ items, theme, onOpen, favs = [], onToggleFav, animateKey = "" }) {
   // Large galleries render in pages instead of thousands of tiles.
   const [shown, setShown] = useState(MASONRY_PAGE);
   useEffect(() => { setShown(MASONRY_PAGE); }, [items]);
@@ -1442,6 +1442,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav }) {
   return (
     <>
       <MasonryGrid
+        animateKey={animateKey}
         breakpoints={[[1024, 5], [640, 4], [0, 3]]}
         heights={visible.map((item) => item.media_type === "video" ? 0.75 : 1)}>
         {visible.map((item) => (
@@ -1515,7 +1516,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav }) {
   );
 }
 
-function FolderGrid({ title, items, theme, onOpen, emptyText, favs, onToggleFav }) {
+function FolderGrid({ title, items, theme, onOpen, emptyText, favs, onToggleFav, animateKey = "" }) {
   return (
     <main className="mt-8">
       <div className="flex items-baseline gap-3 pb-5">
@@ -1535,7 +1536,7 @@ function FolderGrid({ title, items, theme, onOpen, emptyText, favs, onToggleFav 
         </p>
       ) : (
         <Masonry items={items} theme={theme} onOpen={onOpen}
-          favs={favs} onToggleFav={onToggleFav} />
+          favs={favs} onToggleFav={onToggleFav} animateKey={animateKey || title} />
       )}
     </main>
   );
