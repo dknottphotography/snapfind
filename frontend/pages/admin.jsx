@@ -2831,6 +2831,7 @@ label,
                           </div>
                         )}
                       <MasonryGrid
+                        breakpoints={[[1536, 7], [1280, 6], [1024, 5], [640, 4], [0, 2]]}
                         key={`grid-${diffuseNonce}`}
                         animateKey={`${selectedGalleryId || ""}|${activeFolderFilter}|${detailTab}|${mediaSort}|${diffuseNonce}`}
                         heights={[...(canEditGallery ? [1.25] : []), ...visibleGalleryMedia.map((m) => m.media_type === "video" ? 0.75 : (m.status === "failed" || m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? 1.25 : 1)]}
