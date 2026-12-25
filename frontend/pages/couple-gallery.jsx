@@ -9,6 +9,7 @@ import {
 import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
 import CoverImage from "../components/CoverImage";
+import MasonryGrid from "../components/MasonryGrid";
 import { IconShare } from "../components/icons";
 import {
   getGalleryPublic,
@@ -1440,11 +1441,13 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav }) {
   const visible = items.slice(0, shown);
   return (
     <>
-      <div className="columns-3 gap-2 sm:columns-4 sm:gap-2.5 lg:columns-5">
+      <MasonryGrid
+        breakpoints={[[1024, 5], [640, 4], [0, 3]]}
+        heights={visible.map((item) => item.media_type === "video" ? 0.75 : 1)}>
         {visible.map((item) => (
           <div
             key={item.id}
-            className="group relative mb-2 block w-full break-inside-avoid overflow-hidden rounded-[10px] bg-white p-1 shadow-soft sm:mb-2.5"
+            className="group relative block w-full overflow-hidden rounded-[10px] bg-white p-1 shadow-soft"
           >
             <button
               onClick={() => onOpen(item, items)}
@@ -1478,7 +1481,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav }) {
                 <img
                   src={item.display_url || item.url}
                   alt={item.filename}
-                  className="w-full rounded-[7px] object-cover transition duration-500 group-hover:scale-[1.02]"
+                  className="block w-full rounded-[7px] object-cover transition duration-500 group-hover:scale-[1.02]"
                   loading="lazy"
                 />
               )}
@@ -1496,7 +1499,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav }) {
             )}
           </div>
         ))}
-      </div>
+      </MasonryGrid>
       {shown < items.length && (
         <div className="mt-4 text-center">
           <button

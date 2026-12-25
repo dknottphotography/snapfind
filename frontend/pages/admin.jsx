@@ -10,6 +10,7 @@ import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { qrPngDataUrl } from "../lib/qrcode";
 import CoverImage from "../components/CoverImage";
+import MasonryGrid from "../components/MasonryGrid";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
 import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX, IconImage, IconQr, IconUsers } from "../components/icons";
 import {
@@ -2739,8 +2740,30 @@ label,
                     {detailTab === "insights" ? null : galleryLoading ? (
                       <p className="py-10 text-center text-sm text-[var(--ws-muted)]">Loading…</p>
                     ) : (
-                      <div
-                        className={`mt-4 columns-3 gap-2 rounded-[18px] transition sm:columns-4 sm:gap-2.5 lg:columns-5 xl:columns-6 2xl:columns-7 [&>*]:mb-2 sm:[&>*]:mb-2.5 ${addDragOver ? "outline-dashed outline-2 outline-offset-4 outline-[var(--ws-accent)]" : ""}`}
+                      <>
+                        {addAlbumMenuOpen && activeFolderFilter === "All" && (
+                          <div role="menu" aria-label="Choose album to add photos into"
+                            className="mt-4 max-w-sm rounded-[14px] border border-[var(--ws-line)] bg-[var(--ws-card)] p-2 shadow-float">
+                            <p className="px-2 py-1.5 text-[12px] font-bold">Add photos into…</p>
+                            {["General", ...galleryFoldersPresent.filter((f) => f !== "General")].map((f) => (
+                              <button key={f} type="button" role="menuitem"
+                                className="flex min-h-[44px] w-full items-center rounded-[10px] px-2 text-left text-sm font-semibold hover:bg-[var(--ws-soft)]"
+                                onClick={() => {
+                                  setAddAlbumMenuOpen(false);
+                                  setGalleryFolderFilter(f);
+                                  showAdminToast(`Adding into ${f === "General" ? "General (unfiled)" : f} — pick your files.`);
+                                  setTimeout(() => uploadInputRef.current?.click(), 80);
+                                }}>
+                                {f === "General" ? "General (unfiled)" : f}
+                              </button>
+                            ))}
+                            <button type="button" className="flex min-h-[44px] w-full items-center px-2 text-sm text-[var(--ws-muted)]"
+                              onClick={() => setAddAlbumMenuOpen(false)}>Cancel</button>
+                          </div>
+                        )}
+                      <MasonryGrid
+                        heights={[...(canEditGallery ? [1.25] : []), ...visibleGalleryMedia.map((m) => m.media_type === "video" ? 0.75 : (m.status === "failed" || m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? 1.25 : 1)]}
+                        className={`mt-4 rounded-[18px] transition ${addDragOver ? "outline-dashed outline-2 outline-offset-4 outline-[var(--ws-accent)]" : ""}`}
                         onDragEnter={(e) => {
                           if (!canEditGallery || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
                           e.preventDefault();
@@ -2773,33 +2796,13 @@ label,
                             }
                             uploadInputRef.current?.click();
                           }}
-                          className={`flex aspect-[4/5] w-full break-inside-avoid flex-col items-center justify-center gap-1.5 rounded-[10px] border border-dashed p-2 text-center transition sm:gap-2 sm:p-3 ${addDragOver ? "border-[var(--ws-accent)] bg-[var(--ws-soft)]" : "border-[var(--ws-line)] bg-[var(--ws-soft2)] hover:bg-[var(--ws-soft)]"}`}>
+                          className={`flex aspect-[4/5] w-full flex-col items-center justify-center gap-1.5 rounded-[10px] border border-dashed p-2 text-center transition sm:gap-2 sm:p-3 ${addDragOver ? "border-[var(--ws-accent)] bg-[var(--ws-soft)]" : "border-[var(--ws-line)] bg-[var(--ws-soft2)] hover:bg-[var(--ws-soft)]"}`}>
                           <IconPlus size={26}/>
                           <span className="text-[12px] font-bold sm:text-sm">{addDragOver ? "Drop to add" : "Add Photos"}</span>
                           <span className="whitespace-pre-line text-[10px] leading-snug text-[var(--ws-muted)] sm:text-[12px]">
                             {addDragOver ? `into ${uploadAlbumLabel}` : activeFolderFilter === "All" ? "Tap to choose an album first\n(drop goes to General)" : `Tap or drop photos & videos\ninto ${uploadAlbumLabel}`}
                           </span>
                         </button>
-                        )}
-                        {addAlbumMenuOpen && activeFolderFilter === "All" && (
-                          <div role="menu" aria-label="Choose album to add photos into"
-                            className="break-inside-avoid rounded-[14px] border border-[var(--ws-line)] bg-[var(--ws-card)] p-2 shadow-float">
-                            <p className="px-2 py-1.5 text-[12px] font-bold">Add photos into…</p>
-                            {["General", ...galleryFoldersPresent.filter((f) => f !== "General")].map((f) => (
-                              <button key={f} type="button" role="menuitem"
-                                className="flex min-h-[44px] w-full items-center rounded-[10px] px-2 text-left text-sm font-semibold hover:bg-[var(--ws-soft)]"
-                                onClick={() => {
-                                  setAddAlbumMenuOpen(false);
-                                  setGalleryFolderFilter(f);
-                                  showAdminToast(`Adding into ${f === "General" ? "General (unfiled)" : f} — pick your files.`);
-                                  setTimeout(() => uploadInputRef.current?.click(), 80);
-                                }}>
-                                {f === "General" ? "General (unfiled)" : f}
-                              </button>
-                            ))}
-                            <button type="button" className="flex min-h-[44px] w-full items-center px-2 text-sm text-[var(--ws-muted)]"
-                              onClick={() => setAddAlbumMenuOpen(false)}>Cancel</button>
-                          </div>
                         )}
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
@@ -2818,7 +2821,7 @@ label,
                               try { const d = await reorderGalleryMedia(selectedGalleryId, ids); if (d.media) setGalleryMedia(d.media); }
                               catch (err) { setError(err.message); }
                             }}
-                            className="group relative break-inside-avoid overflow-hidden rounded-[10px] bg-white p-1 shadow-soft"
+                            className="group relative overflow-hidden rounded-[10px] bg-white p-1 shadow-soft"
                           >
                             {m.media_type !== "video" && (m.status === "failed" || (!(m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
                               <div className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-2 rounded-[10px] bg-[#FDF0F0] px-3 text-center">
@@ -2863,7 +2866,7 @@ label,
                                 preload="metadata"
                                 muted
                                 playsInline
-                                className="aspect-[4/3] h-auto min-h-[80px] w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)]"
+                                className="block aspect-[4/3] h-auto min-h-[80px] w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)]"
                               />
                             ) : (
                               <img
@@ -2883,7 +2886,7 @@ label,
                                 src={brokenPreviewIds.has(m.id) && m.clean_url ? m.clean_url : (m.display_url || m.url)}
                                 alt={m.filename}
                                 onError={() => setBrokenPreviewIds((s) => new Set(s).add(m.id))}
-                                className={`w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
+                                className={`block w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
                                 loading="lazy"
                               />
                             )}
@@ -2970,7 +2973,8 @@ label,
                             </button>
                           </div>
                         ))}
-                      </div>
+                      </MasonryGrid>
+                      </>
                     )}
                     {detailTab !== "insights" && !galleryLoading && visibleGalleryMedia.length === 0 && (
                       <div className="py-6 text-center">
