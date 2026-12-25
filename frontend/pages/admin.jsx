@@ -229,6 +229,7 @@ export default function AdminPage() {
   const uploadProcessingRef = useRef(false);
   const addDragDepthRef = useRef(0);
   const [viewerIndex, setViewerIndex] = useState(null);
+  const [viewerMenuOpen, setViewerMenuOpen] = useState(false);
   const [brokenPreviewIds, setBrokenPreviewIds] = useState(() => new Set());
   const [reprocessingId, setReprocessingId] = useState(null);
   const [selectMode, setSelectMode] = useState(false);
@@ -523,6 +524,7 @@ export default function AdminPage() {
   const viewerItem =
     viewerIndex != null ? visibleGalleryMedia[viewerIndex] : null;
   useEffect(() => { if (viewerIndex != null) preloadViewerNeighbours(visibleGalleryMedia, viewerIndex); }, [viewerIndex, visibleGalleryMedia]);
+  useEffect(() => { setViewerMenuOpen(false); }, [viewerIndex]);
   useEffect(() => {
     if (viewerIndex == null) return;
     const onKey = (e) => {
@@ -3006,7 +3008,7 @@ label,
                               onClick={() => setMenuItem(m)}
                               aria-label={`Settings for ${m.filename}`}
                               title="Photo settings"
-                              className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:opacity-90 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                              className="absolute right-3 top-3 hidden h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:opacity-90 focus-visible:opacity-100 sm:flex sm:opacity-0 sm:group-hover:opacity-100"
                               style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
                             >
                               ⋯
@@ -3230,22 +3232,41 @@ label,
                               {viewerItem.filename} · {viewerIndex + 1} of{" "}
                               {visibleGalleryMedia.length}
                             </p>
-                            {(viewerItem.url || viewerItem.display_url) && (
-                              <a href={viewerItem.url || viewerItem.display_url}
-                                download={viewerItem.filename || ""}
-                                className="inline-flex min-h-[44px] shrink-0 items-center rounded-full px-4 text-sm font-semibold text-white"
+                            <span className="relative shrink-0">
+                              <button type="button" aria-label="Photo options" aria-haspopup="menu" aria-expanded={viewerMenuOpen}
+                                onClick={() => setViewerMenuOpen(!viewerMenuOpen)}
+                                className="flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white"
                                 style={{ backgroundColor: "rgba(255,255,255,0.18)" }}>
-                                Download
-                              </a>
-                            )}
-                            {canEditGallery && viewerItem.media_type !== "video" && (
-                              <button type="button"
-                                onClick={() => { const it = viewerItem; setViewerIndex(null); openWatermarkEditor(it); }}
-                                className="inline-flex min-h-[44px] shrink-0 items-center rounded-full px-4 text-sm font-semibold text-white"
-                                style={{ backgroundColor: "rgba(255,255,255,0.18)" }}>
-                                Edit
+                                ⋯
                               </button>
-                            )}
+                              {viewerMenuOpen && (
+                                <span role="menu" aria-label="Photo options" className="absolute right-0 top-full z-50 mt-2 block w-56 overflow-hidden rounded-[16px] bg-white py-1.5 text-ink shadow-float">
+                                  {(viewerItem.url || viewerItem.display_url) && (
+                                    <a role="menuitem" href={viewerItem.url || viewerItem.display_url}
+                                      download={viewerItem.filename || ""}
+                                      onClick={() => setViewerMenuOpen(false)}
+                                      className="flex min-h-[48px] items-center px-4 text-sm font-semibold hover:bg-[rgba(82,19,36,0.06)]">
+                                      Download
+                                    </a>
+                                  )}
+                                  {canEditGallery && viewerItem.media_type !== "video" && (
+                                    <button type="button" role="menuitem"
+                                      onClick={() => { const it = viewerItem; setViewerMenuOpen(false); setViewerIndex(null); openWatermarkEditor(it); }}
+                                      className="flex min-h-[48px] w-full items-center px-4 text-left text-sm font-semibold hover:bg-[rgba(82,19,36,0.06)]">
+                                      Edit
+                                    </button>
+                                  )}
+                                  {canEditGallery && viewerItem.media_type !== "video" && (
+                                    <button type="button" role="menuitem"
+                                      disabled={coverSaving || viewerItem.id === selectedGallery.cover_media_id}
+                                      onClick={() => { setViewerMenuOpen(false); handleSetCover(viewerItem.id); }}
+                                      className="flex min-h-[48px] w-full items-center px-4 text-left text-sm font-semibold hover:bg-[rgba(82,19,36,0.06)] disabled:opacity-50">
+                                      {viewerItem.id === selectedGallery.cover_media_id ? "Current DP ✓" : "Set as DP"}
+                                    </button>
+                                  )}
+                                </span>
+                              )}
+                            </span>
                             <button
                               type="button"
                               aria-label="Close viewer"
