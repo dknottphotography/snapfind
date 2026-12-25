@@ -415,6 +415,27 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.assertEqual(out.width, out.height)
         px = out.convert("RGB").getpixel((out.width // 2, out.height // 2))
         self.assertGreater(px[2], 150); self.assertLess(px[0], 100)
+        # Full size image: whole photo, natural aspect, no crop.
+        full = {"mode": "full", "zoom": 1, "pan_x": 1, "pan_y": 0}
+        r = self.client.put(f"/api/admin/galleries/{self.g['id']}/cover",
+                            json={"media_id": self.media[0].id,
+                                  "crop": full}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["cover_crop"], full)
+        listed = self.client.get("/api/admin/galleries", headers=self.h).get_json()
+        self.assertEqual(listed["galleries"][0]["cover_crop"], full)
+        r = self.client.get(f"/api/gallery/{self.g['slug']}/share.jpg")
+        out = Image.open(_io.BytesIO(r.data))
+        self.assertEqual((out.width, out.height), (1200, 600))
+        left = out.convert("RGB").getpixel((100, 300))
+        right = out.convert("RGB").getpixel((1100, 300))
+        self.assertGreater(left[0], 150); self.assertLess(left[2], 100)
+        self.assertGreater(right[2], 150); self.assertLess(right[0], 100)
+        bad_mode = self.client.put(
+            f"/api/admin/galleries/{self.g['id']}/cover",
+            json={"media_id": self.media[0].id,
+                  "crop": {"mode": "round"}}, headers=self.h)
+        self.assertEqual(bad_mode.status_code, 400)
         # Invalid crop rejected; new DP without crop resets to centred.
         bad = self.client.put(f"/api/admin/galleries/{self.g['id']}/cover",
                               json={"media_id": self.media[0].id,

@@ -707,7 +707,9 @@ def _share_page(title, desc, share_url, image_url, target_url):
 
 
 def _parse_cover_crop(raw):
-    """Validated DP crop dict or None. zoom 1-3, pan -1..1."""
+    """Validated DP crop dict or None. mode square (default, legacy
+    crops have no mode) or full (whole photo, no crop in share.jpg).
+    zoom 1-3, pan -1..1."""
     if raw is None:
         return None
     if isinstance(raw, str):
@@ -725,8 +727,14 @@ def _parse_cover_crop(raw):
         return None
     if not (1 <= zoom <= 3 and -1 <= pan_x <= 1 and -1 <= pan_y <= 1):
         return None
-    return {"zoom": round(zoom, 4), "pan_x": round(pan_x, 4),
+    mode = raw.get("mode", "square")
+    if mode not in ("square", "full"):
+        return None
+    crop = {"zoom": round(zoom, 4), "pan_x": round(pan_x, 4),
             "pan_y": round(pan_y, 4)}
+    if "mode" in raw:
+        crop["mode"] = mode
+    return crop
 
 
 def _gallery_cover_crop(gallery):
@@ -1811,7 +1819,7 @@ def set_gallery_cover(gallery_id):
     if "crop" in data:
         crop = _parse_cover_crop(data.get("crop"))
         if data.get("crop") is not None and crop is None:
-            return jsonify({"error": "Invalid crop. Zoom 1-3, pan -1 to 1."}), 400
+            return jsonify({"error": "Invalid crop. Mode square/full, zoom 1-3, pan -1 to 1."}), 400
         gallery.cover_crop_json = json.dumps(crop) if crop else "{}"
     elif gallery.cover_media_id != item.id:
         gallery.cover_crop_json = "{}"  # new DP starts centred

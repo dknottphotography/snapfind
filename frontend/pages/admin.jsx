@@ -2242,7 +2242,7 @@ label,
                                   <button type="button" onClick={() => setDpCropOpen((v) => !v)}
                                     disabled={coverSaving} aria-expanded={dpCropOpen}
                                     className="mt-2 inline-flex min-h-[44px] items-center justify-center rounded-full border border-hairline bg-white px-4 py-2 text-[13px] font-semibold transition hover:border-[#CFC2B2] disabled:opacity-50">
-                                    {dpCropOpen ? "Close adjust" : "Adjust crop"}
+                                    {dpCropOpen ? "Close adjust" : "Adjust DP"}
                                   </button>
                                 )}
                                 {canEditGallery && selectedGallery.cover_media_id && (
