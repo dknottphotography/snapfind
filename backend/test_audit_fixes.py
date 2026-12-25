@@ -252,6 +252,9 @@ class AppFixesTest(unittest.TestCase):
         self.assertIn("p-prev", media["p.jpg"]["url"])
         self.assertNotIn("p-full", media["p.jpg"]["url"])
         self.assertEqual(media["p.jpg"]["download_url"], "")
+        self.assertIn("size_bytes", media["p.jpg"])
+        self.assertIn("created_at", media["p.jpg"])
+        self.assertEqual(media["v.mp4"]["media_type"], "video")
         self.assertEqual(media["v.mp4"]["url"], "")
         self.assertIn("v-poster", media["v.mp4"]["display_url"])
         # View collaborator payload: no original video URL.

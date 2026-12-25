@@ -37,7 +37,6 @@ import {
   listUsers,
   updateUser,
   bulkGalleryMedia,
-  reorderGalleryMedia,
   setMediaEdit,
   deleteGalleryFolder,
   createGalleryFolder,
@@ -119,6 +118,17 @@ function relativeAge(value) {
   return `${years} year${years === 1 ? "" : "s"} ago`;
 }
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const MEDIA_SORTS = [
+  ["default", "Sort: Default order"],
+  ["name-asc", "Name A-Z"],
+  ["name-desc", "Name Z-A"],
+  ["size-asc", "Size: Small to large"],
+  ["size-desc", "Size: Large to small"],
+  ["date-desc", "Uploaded: Newest first"],
+  ["date-asc", "Uploaded: Oldest first"],
+  ["type-photo", "Type: Photos first"],
+  ["type-video", "Type: Videos first"],
+];
 const GALLERY_SORTS = [
   ["updated", "Recently Updated"],
   ["created", "Recently Created"],
@@ -160,7 +170,7 @@ export default function AdminPage() {
   const [defaultContactNote, setDefaultContactNote] = useState("");
   const [defaultContactSaving, setDefaultContactSaving] = useState(false);
   const [pinVisible, setPinVisible] = useState(false);
-  const [rearrangeMode, setRearrangeMode] = useState(false);
+  const [mediaSort, setMediaSort] = useState("default");
   const [downloadState, setDownloadState] = useState(null); // {album,done,total}
   const downloadCancelRef = useRef(false);
   const editorSnapshotRef = useRef(null);
@@ -222,7 +232,6 @@ export default function AdminPage() {
   const [deleteGalleryConfirm, setDeleteGalleryConfirm] = useState(null);
   const [newFolderName, setNewFolderName] = useState("");
   const [folderCreating, setFolderCreating] = useState(false);
-  const [dragMediaId, setDragMediaId] = useState(null);
   const [previewSrc, setPreviewSrc] = useState("");
   const [previewStatus, setPreviewStatus] = useState("idle"); // loading|ready|error
   const [previewNote, setPreviewNote] = useState("");
@@ -358,7 +367,9 @@ export default function AdminPage() {
       const demoMedia = Array.from({ length: 16 }, (_, i) => ({
         id: `demo-media-${i + 1}`,
         filename: `demo-photo-${i + 1}.jpg`,
-        media_type: "photo",
+        media_type: i % 5 === 4 ? "video" : "photo",
+        size_bytes: (i + 1) * 734003,
+        created_at: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(),
         folder: ["Pre-Wedding","Haldi","Wedding","Reception"][i % 4],
         status: "ready",
         display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,${["h_900","h_520","h_700","h_460"][i % 4]},c_fill,g_auto,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
@@ -484,7 +495,24 @@ export default function AdminPage() {
   // Media search matches photo filename or its folder name.
   const visibleGalleryMedia = folderFilteredMedia.filter((m) =>
     (detailTab !== "videos" || m.media_type === "video") &&
-    matchesQuery(mediaSearch, m.filename, m.folder || "General"));
+    matchesQuery(mediaSearch, m.filename, m.folder || "General"))
+    .slice().sort((a, b) => {
+      const name = String(a.filename || "").localeCompare(String(b.filename || ""), undefined, { numeric: true, sensitivity: "base" });
+      const size = (Number(a.size_bytes) || 0) - (Number(b.size_bytes) || 0);
+      const date = String(a.created_at || "").localeCompare(String(b.created_at || ""));
+      const typeRank = (m, first) => (m.media_type || "photo") === first ? 0 : 1;
+      switch (mediaSort) {
+        case "name-asc": return name;
+        case "name-desc": return -name;
+        case "size-asc": return size || name;
+        case "size-desc": return -size || name;
+        case "date-desc": return -date || name;
+        case "date-asc": return date || name;
+        case "type-photo": return typeRank(a, "photo") - typeRank(b, "photo") || name;
+        case "type-video": return typeRank(a, "video") - typeRank(b, "video") || name;
+        default: return 0;
+      }
+    });
   const searchedFolders = galleryFoldersPresent.filter((f) =>
     matchesQuery(mediaSearch, f));
   const viewerItem =
@@ -629,7 +657,6 @@ export default function AdminPage() {
     setWmNote("");
     setSelectedMedia([]);
     setSelectMode(false);
-    setRearrangeMode(false);
     setViewerIndex(null);
     setMenuItem(null);
     setInsightsVisitors([]);
@@ -646,7 +673,6 @@ export default function AdminPage() {
     setMediaSearch("");
     setNewFolderName("");
     setBrokenPreviewIds(new Set());
-    setDragMediaId(null);
     setGalleryNote("");
     setGalleryCopied(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2267,7 +2293,7 @@ label,
                           onClick={() => {
                             setDetailTab(key);
                             if (key === "insights") {
-                              setSelectMode(false); setRearrangeMode(false);
+                              setSelectMode(false);
                               setSelectedMedia([]); setMenuItem(null); setViewerIndex(null);
                             }
                             if (key === "insights" && !demoAdmin) {
@@ -2611,23 +2637,21 @@ label,
                       </div>
                     )}
                     {(galleryMedia.length > 0 || activeFolderFilter !== "All") && detailTab !== "insights" && (
-                      <div className={`mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 ${(selectMode || rearrangeMode) ? "sticky top-3 z-30 rounded-[20px] bg-[var(--ws-card)] p-3 shadow-float backdrop-blur-xl" : ""}`}>
+                      <div className={`mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 ${selectMode ? "sticky top-3 z-30 rounded-[20px] bg-[var(--ws-card)] p-3 shadow-float backdrop-blur-xl" : ""}`}>
                         {(() => { const tb = "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]";
                           const tbOn = `${tb} bg-[var(--ws-soft)] ring-1 ring-[var(--ws-line)]`;
-                          const toggleSelect = () => { const next = !selectMode; setSelectMode(next); setRearrangeMode(false); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); };
-                          const toggleRearrange = () => { const next = !rearrangeMode; setRearrangeMode(next); setSelectMode(false); setSelectedMedia([]); };
+                          const toggleSelect = () => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); };
                           return (<>
-                        {canEditGallery && (visibleGalleryMedia.length > 0 || selectMode || rearrangeMode) && (<>
+                        {canEditGallery && (visibleGalleryMedia.length > 0 || selectMode) && (<>
                         <button type="button" className={selectMode ? tbOn : tb} aria-pressed={selectMode} onClick={toggleSelect}>
                           <IconCheck size={15}/> {selectMode ? "Done selecting" : "Select mode"}
                         </button>
-                        <button type="button" className={rearrangeMode ? tbOn : tb} aria-pressed={rearrangeMode} onClick={toggleRearrange}>
-                          <IconSliders size={15}/> {rearrangeMode ? "Done rearranging" : "Rearrange"}
-                        </button>
-                        {rearrangeMode && (
-                          <span className="text-[12.5px] text-[var(--ws-muted)]">Drag photos, or use the ← → buttons on each photo.</span>
-                        )}
                         </>)}
+                        {visibleGalleryMedia.length > 0 && (
+                        <Dropdown value={mediaSort} ariaLabel="Sort images in this album"
+                          options={MEDIA_SORTS.map(([value, label]) => ({ value, label }))}
+                          onChange={setMediaSort} buttonClassName="rounded-full" className="shrink-0" />
+                        )}
                         <span className="relative ml-auto">
                           <button type="button" className={tb} aria-haspopup="menu" aria-expanded={albumMenuOpen}
                             disabled={activeFolderFilter === "All"}
@@ -2701,7 +2725,7 @@ label,
                           <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12.5px] font-bold text-[var(--ws-on-accent)] [background:var(--ws-btn)]">
                             <IconCheck size={13} /> {selectedMedia.length} selected
                           </span>
-                          <span className="hidden text-[12.5px] text-[var(--ws-muted)] lg:inline">Tap photos to select · drag or use ← → to rearrange</span>
+                          <span className="hidden text-[12.5px] text-[var(--ws-muted)] lg:inline">Tap photos to select</span>
                           </div>
                           <Dropdown value={bulkFolder} ariaLabel="Move to folder"
                             placeholder="Move to… choose folder" className="w-full sm:max-w-[20rem]"
@@ -2767,7 +2791,7 @@ label,
                           </div>
                         )}
                       <MasonryGrid
-                        animateKey={`${selectedGalleryId || ""}|${activeFolderFilter}|${detailTab}`}
+                        animateKey={`${selectedGalleryId || ""}|${activeFolderFilter}|${detailTab}|${mediaSort}`}
                         heights={[...(canEditGallery ? [1.25] : []), ...visibleGalleryMedia.map((m) => m.media_type === "video" ? 0.75 : (m.status === "failed" || m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? 1.25 : 1)]}
                         className={`mt-4 rounded-[18px] transition ${addDragOver ? "outline-dashed outline-2 outline-offset-4 outline-[var(--ws-accent)]" : ""}`}
                         onDragEnter={(e) => {
@@ -2813,20 +2837,6 @@ label,
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
-                            draggable={rearrangeMode}
-                            onDragStart={() => setDragMediaId(m.id)}
-                            onDragOver={(e) => { if (rearrangeMode) e.preventDefault(); }}
-                            onDrop={async (e) => {
-                              e.preventDefault();
-                              if (!dragMediaId || dragMediaId === m.id) return;
-                              const ids = visibleGalleryMedia.map((x) => x.id);
-                              const from = ids.indexOf(dragMediaId), to = ids.indexOf(m.id);
-                              ids.splice(to, 0, ids.splice(from, 1)[0]);
-                              setDragMediaId(null);
-                              if (demoBlocked("rearranging photos")) return;
-                              try { const d = await reorderGalleryMedia(selectedGalleryId, ids); if (d.media) setGalleryMedia(d.media); }
-                              catch (err) { setError(err.message); }
-                            }}
                             className="group relative overflow-hidden rounded-[10px] bg-white p-1 shadow-soft"
                           >
                             {m.media_type !== "video" && (m.status === "failed" || (!(m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
@@ -2903,24 +2913,6 @@ label,
                                 style={{ backgroundColor: selectedMedia.includes(m.id) ? "var(--ws-accent)" : "rgba(23,18,20,0.55)" }}>
                                 {selectedMedia.includes(m.id) ? "✓" : ""}
                               </button>
-                            )}
-                            {rearrangeMode && (
-                              <span className="absolute bottom-2 left-1/2 z-20 flex -translate-x-1/2 gap-1.5 rounded-full bg-[rgba(23,18,20,0.72)] p-1">
-                                {[["←", -1], ["→", 1]].map(([arrow, dir]) => (
-                                  <button key={arrow} type="button" aria-label={`Move ${m.filename} ${dir < 0 ? "earlier" : "later"}`}
-                                    className="flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold text-white shadow-float"
-                                    style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}
-                                    onClick={async () => {
-                                      const ids = visibleGalleryMedia.map((x) => x.id);
-                                      const i = ids.indexOf(m.id); const j = i + dir;
-                                      if (j < 0 || j >= ids.length) return;
-                                      [ids[i], ids[j]] = [ids[j], ids[i]];
-                                      if (demoBlocked("rearranging photos")) return;
-                                      try { const d = await reorderGalleryMedia(selectedGalleryId, ids); if (d.media) setGalleryMedia(d.media); }
-                                      catch (e) { setError(e.message); }
-                                    }}>{arrow}</button>
-                                ))}
-                              </span>
                             )}
                             {m.status === "processing" && (
                               <span
