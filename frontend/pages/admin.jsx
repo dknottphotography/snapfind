@@ -2731,7 +2731,7 @@ label,
                       <p className="py-10 text-center text-sm text-[var(--ws-muted)]">Loading…</p>
                     ) : (
                       <div
-                        className={`mt-4 columns-2 gap-2.5 rounded-[18px] transition sm:columns-3 sm:gap-3 lg:columns-4 2xl:columns-5 [&>*]:mb-2.5 sm:[&>*]:mb-3 ${addDragOver ? "outline-dashed outline-2 outline-offset-4 outline-[var(--ws-accent)]" : ""}`}
+                        className={`mt-4 columns-3 gap-2 rounded-[18px] transition sm:columns-4 sm:gap-2.5 lg:columns-5 xl:columns-6 2xl:columns-7 [&>*]:mb-2 sm:[&>*]:mb-2.5 ${addDragOver ? "outline-dashed outline-2 outline-offset-4 outline-[var(--ws-accent)]" : ""}`}
                         onDragEnter={(e) => {
                           if (!canEditGallery || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
                           e.preventDefault();
@@ -2759,10 +2759,10 @@ label,
                         <button type="button"
                           aria-label={`Add photos or videos into ${uploadAlbumLabel}. Tap to browse, or drag and drop files here.`}
                           onClick={() => uploadInputRef.current?.click()}
-                          className={`flex aspect-[4/5] w-full break-inside-avoid flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed p-4 text-center transition ${addDragOver ? "border-[var(--ws-accent)] bg-[var(--ws-soft)]" : "border-[var(--ws-line)] bg-[var(--ws-soft2)] hover:bg-[var(--ws-soft)]"}`}>
+                          className={`flex aspect-[4/5] w-full break-inside-avoid flex-col items-center justify-center gap-1.5 rounded-[10px] border border-dashed p-2 text-center transition sm:gap-2 sm:p-3 ${addDragOver ? "border-[var(--ws-accent)] bg-[var(--ws-soft)]" : "border-[var(--ws-line)] bg-[var(--ws-soft2)] hover:bg-[var(--ws-soft)]"}`}>
                           <IconPlus size={26}/>
-                          <span className="text-sm font-bold">{addDragOver ? "Drop to add" : "Add Photos"}</span>
-                          <span className="whitespace-pre-line text-[12px] leading-snug text-[var(--ws-muted)]">
+                          <span className="text-[12px] font-bold sm:text-sm">{addDragOver ? "Drop to add" : "Add Photos"}</span>
+                          <span className="whitespace-pre-line text-[10px] leading-snug text-[var(--ws-muted)] sm:text-[12px]">
                             {addDragOver ? `into ${uploadAlbumLabel}` : `Tap or drop photos & videos\ninto ${uploadAlbumLabel}`}
                           </span>
                         </button>
@@ -2784,7 +2784,7 @@ label,
                               try { const d = await reorderGalleryMedia(selectedGalleryId, ids); if (d.media) setGalleryMedia(d.media); }
                               catch (err) { setError(err.message); }
                             }}
-                            className="group relative break-inside-avoid overflow-hidden rounded-[14px] bg-white p-1.5 shadow-soft"
+                            className="group relative break-inside-avoid overflow-hidden rounded-[10px] bg-white p-1 shadow-soft"
                           >
                             {m.media_type !== "video" && (m.status === "failed" || (!(m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
                               <div className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-2 rounded-[10px] bg-[#FDF0F0] px-3 text-center">
@@ -2829,7 +2829,7 @@ label,
                                 preload="metadata"
                                 muted
                                 playsInline
-                                className="aspect-[4/3] h-auto min-h-[120px] w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)]"
+                                className="aspect-[4/3] h-auto min-h-[80px] w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)]"
                               />
                             ) : (
                               <img
@@ -2849,7 +2849,7 @@ label,
                                 src={brokenPreviewIds.has(m.id) && m.clean_url ? m.clean_url : (m.display_url || m.url)}
                                 alt={m.filename}
                                 onError={() => setBrokenPreviewIds((s) => new Set(s).add(m.id))}
-                                className={`w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[120px]" : "h-auto min-h-[120px]"}`}
+                                className={`w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
                                 loading="lazy"
                               />
                             )}

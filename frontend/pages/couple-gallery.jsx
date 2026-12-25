@@ -1440,12 +1440,11 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav }) {
   const visible = items.slice(0, shown);
   return (
     <>
-      <div className="columns-2 gap-3 sm:columns-3">
+      <div className="columns-3 gap-2 sm:columns-4 sm:gap-2.5 lg:columns-5">
         {visible.map((item) => (
           <div
             key={item.id}
-            className="group relative mb-3 block w-full break-inside-avoid overflow-hidden rounded-[16px]"
-            style={{ backgroundColor: theme.card }}
+            className="group relative mb-2 block w-full break-inside-avoid overflow-hidden rounded-[10px] bg-white p-1 shadow-soft sm:mb-2.5"
           >
             <button
               onClick={() => onOpen(item, items)}
@@ -1453,7 +1452,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav }) {
               aria-label={item.filename}
             >
               {item.media_type === "video" ? (
-                <span className="relative block aspect-[4/3] w-full">
+                <span className="relative block aspect-[4/3] w-full overflow-hidden rounded-[7px]">
                   {item.url || videoPoster(item) ? (
                     <video
                       src={videoThumbSrc(item)}
@@ -1479,7 +1478,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav }) {
                 <img
                   src={item.display_url || item.url}
                   alt={item.filename}
-                  className="w-full object-cover transition duration-500 group-hover:scale-[1.02]"
+                  className="w-full rounded-[7px] object-cover transition duration-500 group-hover:scale-[1.02]"
                   loading="lazy"
                 />
               )}
