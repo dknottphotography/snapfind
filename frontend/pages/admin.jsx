@@ -2218,8 +2218,6 @@ label,
                               {dpMedia.media_type !== "video" && (dpMedia.display_url || dpMedia.url) ? (
                                 <>
                                   <DpCropPreview src={dpMedia.display_url || dpMedia.url}
-                                    crop={selectedGallery.cover_crop} size={76} round label="WhatsApp DP" />
-                                  <DpCropPreview src={dpMedia.display_url || dpMedia.url}
                                     crop={selectedGallery.cover_crop} size={76} label="Link preview" />
                                 </>
                               ) : dpMedia.media_type === "video" && dpMedia.url ? (
