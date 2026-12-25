@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   getGallerySettings, updateGallerySettings, setGalleryPasscode,
   resetGalleryLockout,
@@ -130,8 +130,17 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
   const [noteError, setNoteError] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState(null);
   const readOnly = g.access === "view";
+  const dirtyRef = useRef(false);
+  const [ctaText, setCtaText] = useState(gallery.cta_text || "");
+  const [ctaUrl, setCtaUrl] = useState(gallery.cta_url || "");
+  const [contact, setContact] = useState(gallery.contact_number || "");
 
-  useEffect(() => { setG(gallery); }, [gallery]);
+  // Parent polls refresh the gallery prop; never overwrite edits the
+  // photographer is making (or an in-flight save) with async defaults.
+  useEffect(() => {
+    if (gallery.id !== g.id) { dirtyRef.current = false; setG(gallery); return; }
+    if (!dirtyRef.current && !busy) setG(gallery);
+  }, [gallery]); // eslint-disable-line react-hooks/exhaustive-deps
   // Switching gallery must not leak the previous gallery's visitors,
   // PIN/collaborator inputs or notes into this one.
   useEffect(() => {
@@ -140,7 +149,17 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
     if (isDemoMode()) return; // demo preview: sample data, no real API
     let live = true;
     getGallerySettings(gallery.id)
-      .then((d) => { if (live) { setG(d.gallery); setVisitors(d.visitors || []); } })
+      .then((d) => { if (live) {
+        setVisitors(d.visitors || []);
+        if (!dirtyRef.current) {
+          setG(d.gallery);
+          setCtaText(d.gallery.cta_text || ""); setCtaUrl(d.gallery.cta_url || "");
+          setContact(d.gallery.contact_number || "");
+        } else {
+          // Keep local edits; only refresh insights from the fetch.
+          setG((prev) => ({ ...prev, insights: d.gallery.insights }));
+        }
+      } })
       .catch(() => {});
     return () => { live = false; };
   }, [gallery.id]);
@@ -150,6 +169,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
   };
   const say = (msg, isError = false) => { setNote(msg); setNoteError(isError); };
   const save = async (fields, msg = "Saved.") => {
+    dirtyRef.current = true;
     if (isDemoMode()) {
       say("Demo preview — settings changes are disabled and nothing was sent.");
       return false;
@@ -342,12 +362,12 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <label className="block"><span className={label}>Button text</span>
                 <input className={`${field} mt-1.5`} placeholder="Book your date" maxLength={80}
-                  key={`${g.id}-cta-text-${g.cta_text || ""}`}
-                  defaultValue={g.cta_text || ""} disabled={readOnly || busy}
+                  value={ctaText} onChange={(e) => { dirtyRef.current = true; setCtaText(e.target.value); }}
+                  disabled={readOnly || busy}
                   onBlur={(e) => {
                     const v = e.target.value.trim();
                     if (!v) {
-                      e.target.value = g.cta_text || "";
+                      setCtaText(g.cta_text || "");
                       say("Button text can't be blank while the button is on — not saved.", true);
                       return;
                     }
@@ -355,14 +375,14 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                   }} /></label>
               <label className="block"><span className={label}>Button link</span>
                 <input className={`${field} mt-1.5`} placeholder="https://…" type="url" inputMode="url" maxLength={2048}
-                  key={`${g.id}-cta-url-${g.cta_url || ""}`}
-                  defaultValue={g.cta_url || ""} disabled={readOnly || busy}
+                  value={ctaUrl} onChange={(e) => { dirtyRef.current = true; setCtaUrl(e.target.value); }}
+                  disabled={readOnly || busy}
                   onBlur={(e) => {
                     const raw = e.target.value.trim();
                     if (!raw) { save({ cta_url: "" }); return; }
                     const safe = safeHttpsUrl(raw);
                     if (!safe) {
-                      e.target.value = g.cta_url || "";
+                      setCtaUrl(g.cta_url || "");
                       say("Button link must be a full https:// address — not saved.", true);
                       return;
                     }
@@ -375,13 +395,14 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
               Contact number for WhatsApp message
             </span>
             <input className={`${field} mt-1.5 sm:max-w-sm`} type="tel" maxLength={20}
-              placeholder="+91 98765 43210" defaultValue={g.contact_number || ""}
-              disabled={readOnly || busy} key={`${g.id}-${g.contact_number || ""}`}
+              placeholder="+91 98765 43210" value={contact}
+              onChange={(e) => { dirtyRef.current = true; setContact(e.target.value); }}
+              disabled={readOnly || busy}
               onBlur={(e) => {
                 const v = e.target.value.trim();
                 if (v === (g.contact_number || "")) return;
                 if (v && v.replace(/\D/g, "").length < 7) {
-                  e.target.value = g.contact_number || "";
+                  setContact(g.contact_number || "");
                   say("That contact number looks too short — not saved.", true);
                   return;
                 }

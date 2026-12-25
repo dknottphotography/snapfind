@@ -23,26 +23,32 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl, qrC
   const extras = [hasPin && "PIN", hasContact && "contact"].filter(Boolean).join(" + ");
   const copy = async () => {
     try {
-      // Copy the whole message so the PIN/contact travel with the link.
       await navigator.clipboard.writeText(message);
-      setCopied(true);
+      setCopied(true); return true;
     } catch {
-      setNote("Copy failed — long-press the link to copy it.");
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = message; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        const ok = document.execCommand("copy"); ta.remove();
+        if (ok) { setCopied(true); return true; }
+      } catch {}
+      setNote("Copy failed — use Email or SMS below, or long-press the link.");
+      return false;
     }
   };
   const nativeShare = async () => {
-    if (navigator.share) {
-      // Message already contains the URL; passing url too duplicates it
-      // in several share targets.
-      const payload = message.includes(url)
-        ? { title, text: message }
-        : { title, text: message, url };
-      try { await navigator.share(payload); }
-      catch { /* user cancelled */ }
-    } else {
-      copy();
-      setNote("Native share not available here — message copied instead.");
+    const payload = message.includes(url)
+      ? { title, text: message }
+      : { title, text: message, url };
+    if (navigator.share && (!navigator.canShare || navigator.canShare(payload))) {
+      try { await navigator.share(payload); return; }
+      catch (e) {
+        if (e?.name === "AbortError") return; // user cancelled
+        // fall through to copy fallback
+      }
     }
+    if (await copy()) setNote("More options isn't available in this browser — message copied. Paste it in any app, or use Email / SMS below.");
   };
   const row =
     "flex min-h-[56px] w-full items-center gap-3.5 rounded-[18px] border border-hairline bg-white px-4 py-3 text-left transition hover:border-[#CFC2B2] hover:shadow-soft";
@@ -98,6 +104,16 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl, qrC
               </a>
             </>
           )}
+          <a className={row} href={`mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(message)}`}>
+            <span className={iconBubble}><IconShare size={18} /></span>
+            <span><span className="block text-sm font-bold text-ink">Email</span>
+            <span className="block text-[12.5px] text-warmgrey">Open your mail app with the message ready</span></span>
+          </a>
+          <a className={row} href={`sms:?&body=${encodeURIComponent(message)}`}>
+            <span className={iconBubble}><IconShare size={18} /></span>
+            <span><span className="block text-sm font-bold text-ink">SMS</span>
+            <span className="block text-[12.5px] text-warmgrey">Open messages with the link ready</span></span>
+          </a>
           <button type="button" className={row} onClick={nativeShare}>
             <span className={iconBubble}><IconShare size={18} /></span>
             <span><span className="block text-sm font-bold text-ink">More options…</span>
