@@ -601,11 +601,6 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGalleryId, galleryMedia]);
 
-  useEffect(() => {
-    if (tab === "gallery" && selectedGalleryId) refreshGallery(selectedGalleryId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, selectedGalleryId]);
-
   // PINs are not persisted in the browser (audit 23 Dec 2026): the
   // in-memory savedPin above only covers the visit where the PIN was
   // set, and legacy "moments:pin:*" localStorage keys are purged by
@@ -656,6 +651,16 @@ export default function AdminPage() {
     setGalleryCopied(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGalleryId]);
+
+  // MUST stay below the cross-gallery reset effect above: effects run
+  // in declaration order, and the reset invalidates in-flight media
+  // loads. When this fetch ran first, switching galleries cancelled
+  // its own request, cleared media, and left "Loading…" at 0 images
+  // forever (25 Dec 2026). Reset first, then fetch the new gallery.
+  useEffect(() => {
+    if (tab === "gallery" && selectedGalleryId) refreshGallery(selectedGalleryId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, selectedGalleryId]);
 
   const demoBlocked = (what) => {
     if (!demoAdmin) return false;
