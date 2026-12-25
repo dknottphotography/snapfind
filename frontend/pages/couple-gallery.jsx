@@ -1447,7 +1447,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav, animateKey = ""
         {visible.map((item) => (
           <div
             key={item.id}
-            className="group relative block w-full overflow-hidden rounded-[10px] bg-white p-1 shadow-soft"
+            className="group relative block w-full overflow-hidden rounded-[10px]"
           >
             <button
               onClick={() => onOpen(item, items)}
@@ -1455,7 +1455,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav, animateKey = ""
               aria-label={item.filename}
             >
               {item.media_type === "video" ? (
-                <span className="relative block aspect-[4/3] w-full overflow-hidden rounded-[7px]">
+                <span className="relative block aspect-[4/3] w-full overflow-hidden">
                   {item.url || videoPoster(item) ? (
                     <video
                       src={videoThumbSrc(item)}
@@ -1481,7 +1481,7 @@ function Masonry({ items, theme, onOpen, favs = [], onToggleFav, animateKey = ""
                 <img
                   src={item.display_url || item.url}
                   alt={item.filename}
-                  className="block w-full rounded-[7px] object-cover transition duration-500 group-hover:scale-[1.02]"
+                  className="block w-full object-cover transition duration-500 group-hover:scale-[1.02]"
                   loading="lazy"
                 />
               )}

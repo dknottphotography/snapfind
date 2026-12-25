@@ -175,6 +175,9 @@ export default function AdminPage() {
   const downloadCancelRef = useRef(false);
   const editorSnapshotRef = useRef(null);
   const galleryRequestRef = useRef(0);
+  const mediaFetchedAtRef = useRef(0);
+  const previewErrorRefreshRef = useRef(0);
+  const clearBrokenOnRefreshRef = useRef(false);
   const prevGalleryIdRef = useRef(null);
 
   // ---- couple's gallery ----
@@ -217,6 +220,7 @@ export default function AdminPage() {
   const [editParams, setEditParams] = useState(DEFAULT_EDIT);
   const [galleryCopied, setGalleryCopied] = useState(false);
   const [galleryFolderFilter, setGalleryFolderFilter] = useState("All");
+  const [diffuseNonce, setDiffuseNonce] = useState(0);
   const [addDragOver, setAddDragOver] = useState(false);
   const [queuedUploadCount, setQueuedUploadCount] = useState(0);
   const uploadInputRef = useRef(null);
@@ -598,6 +602,8 @@ export default function AdminPage() {
     try {
       const data = await listGalleryMedia(galleryId);
       if (req !== galleryRequestRef.current) return; // a newer gallery won
+      mediaFetchedAtRef.current = Date.now();
+      if (clearBrokenOnRefreshRef.current) { clearBrokenOnRefreshRef.current = false; setBrokenPreviewIds(new Set()); }
       setGalleryMedia(data.media || []);
       setGalleries((prev) =>
         prev.map((g) =>
@@ -628,6 +634,38 @@ export default function AdminPage() {
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGalleryId, galleryMedia]);
+
+  // Presigned preview URLs expire in 1h (clean_url 15m). A long-open
+  // admin tab kept dead URLs; diffusion remounts on album switch then
+  // re-requested them -> 403 -> "Preview missing" on almost every tile
+  // (25 Dec 2026). Refresh silently every 10 min and on refocus.
+  useEffect(() => {
+    if (!selectedGalleryId || demoAdmin) return;
+    const t = setInterval(() => refreshGallery(selectedGalleryId, true), 10 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - mediaFetchedAtRef.current > 10 * 60 * 1000) {
+        refreshGallery(selectedGalleryId, true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGalleryId]);
+
+  // Image error: first try fresh presigned URLs (expiry is the usual
+  // cause); only badge "Preview missing" if a fresh URL also fails.
+  const handlePreviewError = (m) => {
+    const now = Date.now();
+    if (selectedGalleryId && !demoAdmin && now - mediaFetchedAtRef.current > 60 * 1000 && now - previewErrorRefreshRef.current > 60 * 1000) {
+      previewErrorRefreshRef.current = now;
+      clearBrokenOnRefreshRef.current = true;
+      setBrokenPreviewIds(new Set());
+      refreshGallery(selectedGalleryId, true);
+      return;
+    }
+    setBrokenPreviewIds((prev) => new Set(prev).add(m.id));
+  };
 
   // PINs are not persisted in the browser (audit 23 Dec 2026): the
   // in-memory savedPin above only covers the visit where the PIN was
@@ -2387,7 +2425,7 @@ label,
                           const active = activeFolderFilter === f;
                           return (
                             <button key={f} type="button" aria-pressed={active}
-                              onClick={() => { setGalleryFolderFilter(f); setDetailTab("albums"); }}
+                              onClick={() => { setGalleryFolderFilter(f); setDetailTab("albums"); setDiffuseNonce((n) => n + 1); }}
                               className={`relative block h-[86px] w-[132px] shrink-0 overflow-hidden rounded-[16px] text-left transition sm:w-[150px] ${active ? "ring-[3px] ring-[#7ED3A6]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
                               <span className="relative block h-full [background:var(--ws-btn)]">
                                 {cover && <CoverImage src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} fallbackSrc={cover.clean_url || null} />}
@@ -2622,7 +2660,7 @@ label,
                     {detailTab !== "insights" && (
                       <div className="mt-4 flex flex-wrap items-center gap-2">
                         <button type="button" aria-pressed={activeFolderFilter === "All"}
-                          onClick={() => { setGalleryFolderFilter("All"); }}
+                          onClick={() => { setGalleryFolderFilter("All"); setDiffuseNonce((n) => n + 1); }}
                           className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-3.5 text-sm font-semibold transition ${
                             activeFolderFilter === "All" ? "bg-[var(--ws-card)] shadow-soft ring-1 ring-[var(--ws-line)]" : "hover:bg-[var(--ws-soft)]"}`}>
                           All
@@ -2791,7 +2829,8 @@ label,
                           </div>
                         )}
                       <MasonryGrid
-                        animateKey={`${selectedGalleryId || ""}|${activeFolderFilter}|${detailTab}|${mediaSort}`}
+                        key={`grid-${diffuseNonce}`}
+                        animateKey={`${selectedGalleryId || ""}|${activeFolderFilter}|${detailTab}|${mediaSort}|${diffuseNonce}`}
                         heights={[...(canEditGallery ? [1.25] : []), ...visibleGalleryMedia.map((m) => m.media_type === "video" ? 0.75 : (m.status === "failed" || m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? 1.25 : 1)]}
                         className={`mt-4 rounded-[18px] transition ${addDragOver ? "outline-dashed outline-2 outline-offset-4 outline-[var(--ws-accent)]" : ""}`}
                         onDragEnter={(e) => {
@@ -2837,7 +2876,7 @@ label,
                         {visibleGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
-                            className="group relative overflow-hidden rounded-[10px] bg-white p-1 shadow-soft"
+                            className="group relative overflow-hidden rounded-[10px]"
                           >
                             {m.media_type !== "video" && (m.status === "failed" || (!(m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
                               <div className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-2 rounded-[10px] bg-[#FDF0F0] px-3 text-center">
@@ -2882,7 +2921,7 @@ label,
                                 preload="metadata"
                                 muted
                                 playsInline
-                                className="block aspect-[4/3] h-auto min-h-[80px] w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)]"
+                                className="block aspect-[4/3] h-auto min-h-[80px] w-full cursor-pointer bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)]"
                               />
                             ) : (
                               <img
@@ -2901,8 +2940,8 @@ label,
                                   : setViewerIndex(mediaIdx)}
                                 src={brokenPreviewIds.has(m.id) && m.clean_url ? m.clean_url : (m.display_url || m.url)}
                                 alt={m.filename}
-                                onError={() => setBrokenPreviewIds((s) => new Set(s).add(m.id))}
-                                className={`block w-full cursor-pointer rounded-[10px] bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
+                                onError={() => handlePreviewError(m)}
+                                className={`block w-full cursor-pointer bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
                                 loading="lazy"
                               />
                             )}
@@ -3246,7 +3285,7 @@ label,
                               <img
                                 src={brokenPreviewIds.has(viewerItem.id) && viewerItem.clean_url ? viewerItem.clean_url : (viewerItem.url || viewerItem.display_url || viewerItem.clean_url)}
                                 alt={viewerItem.filename}
-                                onError={() => setBrokenPreviewIds((s) => new Set(s).add(viewerItem.id))}
+                                onError={() => handlePreviewError(viewerItem)}
                                 className="max-h-full w-auto max-w-full rounded-lg object-contain"
                               />
                             )}
