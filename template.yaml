@@ -443,7 +443,7 @@ Resources:
         face indexing, and daily expired-event cleanup.
       CodeUri: backend/
       Handler: derivative_handler.derivative_handler
-      MemorySize: 4096
+      MemorySize: 3008
       EphemeralStorage:
         Size: 2048
       Timeout: 300
