@@ -31,6 +31,7 @@ import {
   listGalleryMedia,
   deleteGalleryMedia,
   reprocessGalleryMedia,
+  reprocessFailedGalleryMedia,
   galleryQrUrl,
   galleryShareUrl,
   galleryCoverUrl,
@@ -270,6 +271,7 @@ export default function AdminPage() {
   const [viewerMenuOpen, setViewerMenuOpen] = useState(false);
   const [brokenPreviewIds, setBrokenPreviewIds] = useState(() => new Set());
   const [reprocessingId, setReprocessingId] = useState(null);
+  const [retryAll, setRetryAll] = useState(null); // {done,total} while bulk retry runs
   const [selectMode, setSelectMode] = useState(false);
   const [selectedMedia, setSelectedMedia] = useState([]);
   const [bulkFolder, setBulkFolder] = useState("");
@@ -1266,6 +1268,42 @@ export default function AdminPage() {
       if (err.data?.media) setGalleryMedia((prev) => prev.map((p) => (p.id === m.id ? err.data.media : p)));
       setError(`${m.filename}: ${err.message}`);
     } finally { setReprocessingId(null); }
+  };
+
+  const handleRetryAllFailed = async () => {
+    if (demoBlocked("retrying failed photos") || retryAll || !selectedGalleryId) return;
+    const folder = activeFolderFilter;
+    const total = folderFilteredMedia.filter(
+      (m) => ["failed", "uploaded", "processing"].includes(m.status)).length;
+    if (!total) return;
+    setError("");
+    setRetryAll({ done: 0, total });
+    const exclude = [];
+    let done = 0, fixed = 0, stillFailed = 0;
+    try {
+      for (;;) {
+        const data = await reprocessFailedGalleryMedia(selectedGalleryId, folder, exclude);
+        const updated = data.media || [];
+        if (!updated.length) break;
+        setGalleryMedia((prev) => prev.map((x) => updated.find((u) => u.id === x.id) || x));
+        setBrokenPreviewIds((prev) => {
+          const n = new Set(prev);
+          updated.forEach((u) => { if (u.status === "ready") n.delete(u.id); });
+          return n;
+        });
+        (data.failures || []).forEach((f) => { exclude.push(f.id); stillFailed += 1; });
+        fixed += updated.filter((u) => u.status === "ready").length;
+        done += updated.length;
+        setRetryAll({ done, total });
+        if (!data.remaining) break;
+      }
+      showAdminToast(stillFailed
+        ? `Retry finished: ${fixed} fixed, ${stillFailed} still failed.`
+        : `Retry finished: ${fixed} photo(s) fixed.`);
+      if (stillFailed) setError(`${stillFailed} photo(s) still failed — check the reason on each tile.`);
+    } catch (err) {
+      setError(`Retry all stopped after ${done}/${total}: ${err.message}. Tap Retry all failed to continue.`);
+    } finally { setRetryAll(null); }
   };
 
   const handleApplyWatermark = async (scope) => {
@@ -2776,6 +2814,17 @@ label,
                           options={MEDIA_SORTS.map(([value, label]) => ({ value, label }))}
                           onChange={setMediaSort} buttonClassName="rounded-full" className="shrink-0" />
                         )}
+                        {canEditGallery && (() => {
+                          const failedCount = folderFilteredMedia.filter(
+                            (m) => ["failed", "uploaded", "processing"].includes(m.status)).length;
+                          if (!failedCount && !retryAll) return null;
+                          return (
+                            <button type="button" disabled={!!retryAll} onClick={handleRetryAllFailed}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#B32626] px-4 text-sm font-bold text-white shadow-soft transition hover:brightness-110 disabled:opacity-70">
+                              {retryAll ? `Retrying ${retryAll.done}/${retryAll.total}…` : `Retry all failed (${failedCount})`}
+                            </button>
+                          );
+                        })()}
                         <span className="relative ml-auto">
                           <button type="button" className={tb} aria-haspopup="menu" aria-expanded={albumMenuOpen}
                             disabled={activeFolderFilter === "All"}

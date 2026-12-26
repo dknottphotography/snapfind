@@ -2505,12 +2505,42 @@ def list_gallery_media(gallery_id):
     })
 
 
+def _reprocess_one(item, gallery):
+    """Regenerate derivatives for one item. Returns (ok, error)."""
+    if not item.s3_key or not gallery_s3.object_exists(item.s3_key):
+        item.status = "failed"
+        item.processing_error = (
+            "Original file is missing from storage — re-upload this file.")
+        _save_fields("media", item, "status", "processing_error")
+        return False, item.processing_error
+    if not item.s3_preview_key or not item.s3_full_key:
+        keys = gallery_s3.build_keys(
+            item.id, item.filename, item.media_type or "photo",
+            gallery.slug, _folder_sub(item.folder))
+        item.s3_preview_key = item.s3_preview_key or keys["s3_preview_key"]
+        item.s3_full_key = item.s3_full_key or keys["s3_full_key"]
+        _save_fields("media", item, "s3_preview_key", "s3_full_key")
+    try:
+        variant = _generate_derivatives(item)
+    except GalleryStorageError as exc:
+        item.status = "failed"
+        item.processing_error = str(exc)[:300]
+        _save_fields("media", item, "status", "processing_error")
+        return False, str(exc)
+    if variant:
+        item.wm_variant = variant
+    item.status = "ready"
+    item.processing_error = None
+    _save_fields("media", item, "status", "processing_error",
+                 "wm_variant", "poster_status", "has_logo", "logo_score")
+    return True, None
+
+
 @app.post("/api/admin/gallery-media/<media_id>/reprocess")
 @admin_required("moments")
 def reprocess_gallery_media(media_id):
     """Retry derivative generation for one photo (stuck uploaded /
-    failed / ready-but-preview-missing). Regenerates preview+full
-    from the stored original; original never modified."""
+    failed / ready-but-preview-missing)."""
     item = store().get_media(str(media_id))
     if item is None:
         return jsonify({"error": "Media not found."}), 404
@@ -2521,40 +2551,54 @@ def reprocess_gallery_media(media_id):
         "media-reprocess", request.current_user.id, 300, 3600)
     if limited:
         return limited
-    if not item.s3_key or not gallery_s3.object_exists(item.s3_key):
-        item.status = "failed"
-        item.processing_error = (
-            "Original file is missing from storage — re-upload this file.")
-        _save_fields("media", item, "status", "processing_error")
-
-        return jsonify({"error": item.processing_error,
+    ok, error = _reprocess_one(item, gallery)
+    if not ok:
+        return jsonify({"error": error,
                         "media": gallery_media_payload(item, admin=True)}), 502
-    # Keys are deterministic; rebuild if a legacy record lacks them.
-    if not item.s3_preview_key or not item.s3_full_key:
-        keys = gallery_s3.build_keys(
-            item.id, item.filename, item.media_type or "photo",
-            gallery.slug, _folder_sub(item.folder))
-        item.s3_preview_key = item.s3_preview_key or keys["s3_preview_key"]
-        item.s3_full_key = item.s3_full_key or keys["s3_full_key"]
-        _save_fields("media", item, "s3_preview_key", "s3_full_key")
-    try:
-        # Photos: preview/full. Videos: magic validation + poster
-        # retry (poster_status none -> ready when extraction works).
-        variant = _generate_derivatives(item)
-    except GalleryStorageError as exc:
-        item.status = "failed"
-        item.processing_error = str(exc)[:300]
-        _save_fields("media", item, "status", "processing_error")
-        return jsonify({"error": str(exc),
-                        "media": gallery_media_payload(item, admin=True)}), 502
-    if variant:
-        item.wm_variant = variant
-    item.status = "ready"
-    item.processing_error = None
-    _save_fields("media", item, "status", "processing_error",
-                 "wm_variant", "poster_status", "has_logo", "logo_score")
     return jsonify({"ok": True,
                     "media": gallery_media_payload(item, admin=True)})
+
+
+@app.post("/api/admin/galleries/<gallery_id>/media/reprocess-failed")
+@admin_required("moments")
+def reprocess_failed_gallery_media(gallery_id):
+    """Bulk retry failed/stuck media, one small batch per call.
+
+    Body: {folder?: str, limit?: int<=10, exclude_ids?: [str]}.
+    The admin UI loops batches (API timeout is 29s; a 258-photo
+    album cannot reprocess in one request) and passes ids that
+    already failed again in exclude_ids so it always terminates.
+    Returns updated media, per-item failures, remaining count."""
+    gallery = _accessible_gallery_or_none(gallery_id)
+    if gallery is None or _gallery_access(gallery) not in ("owner", "edit"):
+        return jsonify({"error": "Not your gallery."}), 403
+    limited = _rate_limit_hit_or_429(
+        "media-reprocess-bulk", request.current_user.id, 240, 3600)
+    if limited:
+        return limited
+    body = request.get_json(silent=True) or {}
+    folder = body.get("folder")
+    try:
+        limit = max(1, min(10, int(body.get("limit") or 5)))
+    except (TypeError, ValueError):
+        limit = 5
+    exclude = {str(x) for x in (body.get("exclude_ids") or [])[:2000]}
+    failed = [m for m in _gallery_media(gallery)
+              if m.status in ("failed", "uploaded", "processing")
+              and (folder in (None, "", "All")
+                   or (m.folder or "General") == folder)]
+    todo = [m for m in failed if m.id not in exclude]
+    updated, failures = [], []
+    for item in todo[:limit]:
+        ok, error = _reprocess_one(item, gallery)
+        updated.append(gallery_media_payload(item, admin=True))
+        if not ok:
+            failures.append({"id": item.id, "filename": item.filename,
+                             "error": error})
+    remaining = len(todo) - min(limit, len(todo))
+    return jsonify({"ok": True, "media": updated, "failures": failures,
+                    "processed": len(updated), "remaining": remaining,
+                    "failed_total": len(failed)})
 
 
 @app.delete("/api/admin/gallery-media/<media_id>")

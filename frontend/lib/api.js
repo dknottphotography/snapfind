@@ -495,6 +495,12 @@ export const listGalleryMedia = (galleryId) =>
 export const reprocessGalleryMedia = (mediaId) =>
   api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}/reprocess`, { method: "POST" });
 
+export const reprocessFailedGalleryMedia = (galleryId, folder, excludeIds) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media/reprocess-failed`, {
+    method: "POST",
+    body: { folder: folder || "All", limit: 5, exclude_ids: excludeIds || [] },
+  });
+
 export const deleteGalleryMedia = (mediaId) =>
   api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}`, { method: "DELETE" });
 
