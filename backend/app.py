@@ -959,7 +959,7 @@ def _owner_pin_display(record, field, kind):
     return plain
 
 
-def gallery_payload(gallery, access="owner") -> dict:
+def gallery_payload(gallery, access="owner", media=None) -> dict:
     """Admin payload ONLY (list/detail/settings). PIN display is
     OWNER-only (edit/view collaborators get None); view collaborators
     also get no collaborator emails or visitor count."""
@@ -972,7 +972,8 @@ def gallery_payload(gallery, access="owner") -> dict:
     # fetch now degrades this gallery's folders/count/cover instead
     # of taking down the list.
     try:
-        media = _gallery_media(gallery)
+        if media is None:
+            media = _gallery_media(gallery)
     except Exception as exc:
         print(f"[galleries] media fetch failed for {gallery.id}: {exc!r}")
         media = []
@@ -2517,7 +2518,14 @@ def list_gallery_media(gallery_id):
     gallery = _accessible_gallery_or_none(gallery_id)
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
-    items = _gallery_media(gallery)
+    try:
+        items = _gallery_media(gallery)
+    except Exception as exc:
+        # Throttled/failed media query (2-RCU GSI, Retry-all writes):
+        # clean retryable 503, never a generic 500. Store already
+        # retries throttling with backoff before reaching here.
+        print(f"[media] list fetch failed for {gallery.id}: {exc!r}")
+        return jsonify({"error": "Photos are busy loading — please retry in a few seconds."}), 503
     access = _gallery_access(gallery)
     return jsonify({
         "media": [gallery_media_payload(
@@ -2529,14 +2537,15 @@ def list_gallery_media(gallery_id):
             if access == "owner" else None),
         "guest_pin_display": (_owner_pin_display(gallery, "guest_pin_display", "galleries")
             if access == "owner" else None),
-        "gallery": gallery_payload(gallery, access),
+        "gallery": gallery_payload(gallery, access, media=items),
         "cover_media_id": gallery.cover_media_id,
         "cover_crop": _gallery_cover_crop(gallery),
     })
 
 
-def _reprocess_one(item, gallery):
-    """Regenerate derivatives for one item. Returns (ok, error)."""
+def _reprocess_one_sync(item, gallery):
+    """Regenerate derivatives inline (local/no-Lambda fallback only).
+    Returns (ok, error)."""
     if not item.s3_key or not gallery_s3.object_exists(item.s3_key):
         item.status = "failed"
         item.processing_error = (
@@ -2566,6 +2575,98 @@ def _reprocess_one(item, gallery):
     return True, None
 
 
+
+def _invoke_derivative(media_ids):
+    """Async-invoke DerivativeFunction (1536MB+/300s) to regenerate
+    derivatives. The API Lambda (29s HTTP cap) must never do this
+    inline: a large photo timed out / OOM'd -> gateway 502
+    (26 Dec 2026). Chunked 5/invoke so one execution stays well
+    inside its 300s timeout."""
+    import boto3
+    client = boto3.client(
+        "lambda", region_name=os.environ.get("AWS_REGION", "ap-southeast-2"))
+    fn = os.environ["DERIVATIVE_FUNCTION_NAME"]
+    for i in range(0, len(media_ids), 5):
+        client.invoke(
+            FunctionName=fn, InvocationType="Event",
+            Payload=json.dumps(
+                {"reprocess_media_ids": media_ids[i:i + 5]}).encode())
+
+
+def _queue_reprocess(items, gallery):
+    """Queue items for derivative regeneration.
+    Returns (queued_items, failures, async_queued_bool).
+    Missing originals fail immediately with a clear reason; the rest
+    are marked processing and handed to DerivativeFunction (202 +
+    admin polling). Without DERIVATIVE_FUNCTION_NAME (local/tests)
+    falls back to inline generation so behaviour stays testable."""
+    queued, failures = [], []
+    for item in items:
+        if not item.s3_key or not gallery_s3.object_exists(item.s3_key):
+            item.status = "failed"
+            item.processing_error = (
+                "Original file is missing from storage — re-upload this file.")
+            item.reprocess_queued_at = None
+            _save_fields("media", item, "status", "processing_error",
+                         "reprocess_queued_at")
+            failures.append({"id": item.id, "filename": item.filename,
+                             "error": item.processing_error})
+            continue
+        if not item.s3_preview_key or not item.s3_full_key:
+            keys = gallery_s3.build_keys(
+                item.id, item.filename, item.media_type or "photo",
+                gallery.slug, _folder_sub(item.folder))
+            item.s3_preview_key = item.s3_preview_key or keys["s3_preview_key"]
+            item.s3_full_key = item.s3_full_key or keys["s3_full_key"]
+            _save_fields("media", item, "s3_preview_key", "s3_full_key")
+        queued.append(item)
+    if not queued:
+        return [], failures, False
+    if not os.environ.get("DERIVATIVE_FUNCTION_NAME"):
+        done = []
+        for item in queued:
+            ok, error = _reprocess_one_sync(item, gallery)
+            done.append(item)
+            if not ok:
+                failures.append({"id": item.id, "filename": item.filename,
+                                 "error": error})
+        return done, failures, False
+    now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    for item in queued:
+        item.status = "processing"
+        item.processing_error = None
+        item.reprocess_queued_at = now
+        _save_fields("media", item, "status", "processing_error",
+                     "reprocess_queued_at")
+    try:
+        _invoke_derivative([m.id for m in queued])
+    except Exception as exc:
+        print(f"[reprocess] derivative invoke failed: {exc!r}")
+        for item in queued:
+            item.status = "failed"
+            item.processing_error = (
+                "Could not queue preview processing — please retry.")
+            item.reprocess_queued_at = None
+            _save_fields("media", item, "status", "processing_error",
+                         "reprocess_queued_at")
+            failures.append({"id": item.id, "filename": item.filename,
+                             "error": item.processing_error})
+        return queued, failures, False
+    return queued, failures, True
+
+
+def _recently_queued(item, minutes=15):
+    raw = getattr(item, "reprocess_queued_at", None)
+    if not raw:
+        return False
+    try:
+        queued = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return False
+    return (datetime.now(timezone.utc).replace(tzinfo=None) - queued
+            ) < timedelta(minutes=minutes)
+
+
 @app.post("/api/admin/gallery-media/<media_id>/reprocess")
 @admin_required("moments")
 def reprocess_gallery_media(media_id):
@@ -2581,10 +2682,13 @@ def reprocess_gallery_media(media_id):
         "media-reprocess", request.current_user.id, 300, 3600)
     if limited:
         return limited
-    ok, error = _reprocess_one(item, gallery)
-    if not ok:
-        return jsonify({"error": error,
+    _done, failures, queued = _queue_reprocess([item], gallery)
+    if failures:
+        return jsonify({"error": failures[0]["error"],
                         "media": gallery_media_payload(item, admin=True)}), 502
+    if queued:
+        return jsonify({"ok": True, "queued": True,
+                        "media": gallery_media_payload(item, admin=True)}), 202
     return jsonify({"ok": True,
                     "media": gallery_media_payload(item, admin=True)})
 
@@ -2594,11 +2698,12 @@ def reprocess_gallery_media(media_id):
 def reprocess_failed_gallery_media(gallery_id):
     """Bulk retry failed/stuck media, one small batch per call.
 
-    Body: {folder?: str, limit?: int<=10, exclude_ids?: [str]}.
-    The admin UI loops batches (API timeout is 29s; a 258-photo
-    album cannot reprocess in one request) and passes ids that
-    already failed again in exclude_ids so it always terminates.
-    Returns updated media, per-item failures, remaining count."""
+    Body: {folder?: str, limit?: int<=50, exclude_ids?: [str]}.
+    Async: items are queued to DerivativeFunction (202-style, admin
+    polls media list) — never generated inline in the 29s API
+    Lambda. Recently-queued processing items are skipped so the
+    UI loop cannot double-queue. Returns queued media, immediate
+    failures (missing original / queue error), remaining count."""
     gallery = _accessible_gallery_or_none(gallery_id)
     if gallery is None or _gallery_access(gallery) not in ("owner", "edit"):
         return jsonify({"error": "Not your gallery."}), 403
@@ -2609,26 +2714,30 @@ def reprocess_failed_gallery_media(gallery_id):
     body = request.get_json(silent=True) or {}
     folder = body.get("folder")
     try:
-        limit = max(1, min(10, int(body.get("limit") or 5)))
+        limit = max(1, min(50, int(body.get("limit") or 25)))
     except (TypeError, ValueError):
-        limit = 5
+        limit = 25
     exclude = {str(x) for x in (body.get("exclude_ids") or [])[:2000]}
-    failed = [m for m in _gallery_media(gallery)
-              if m.status in ("failed", "uploaded", "processing")
+    try:
+        all_media = _gallery_media(gallery)
+    except Exception as exc:
+        print(f"[reprocess] media fetch failed for {gallery.id}: {exc!r}")
+        return jsonify({"error": "Photos are busy — please retry in a few seconds."}), 503
+    failed = [m for m in all_media
+              if (m.status in ("failed", "uploaded")
+                  or (m.status == "processing"
+                      and not _recently_queued(m)))
               and (folder in (None, "", "All")
                    or (m.folder or "General") == folder)]
     todo = [m for m in failed if m.id not in exclude]
-    updated, failures = [], []
-    for item in todo[:limit]:
-        ok, error = _reprocess_one(item, gallery)
-        updated.append(gallery_media_payload(item, admin=True))
-        if not ok:
-            failures.append({"id": item.id, "filename": item.filename,
-                             "error": error})
-    remaining = len(todo) - min(limit, len(todo))
-    return jsonify({"ok": True, "media": updated, "failures": failures,
-                    "processed": len(updated), "remaining": remaining,
-                    "failed_total": len(failed)})
+    batch = todo[:limit]
+    done, failures, queued = _queue_reprocess(batch, gallery)
+    updated = [gallery_media_payload(m, admin=True) for m in batch]
+    remaining = len(todo) - len(batch)
+    return jsonify({"ok": True, "queued": queued, "media": updated,
+                    "failures": failures,
+                    "processed": len(batch), "remaining": remaining,
+                    "failed_total": len(failed)}), (202 if queued else 200)
 
 
 @app.delete("/api/admin/gallery-media/<media_id>")
