@@ -766,6 +766,18 @@ class MemoryStore:
         return self.increment_counter("events", eid, "search_count", -1)
 
 
+_THROTTLE_CODES = {
+    "ProvisionedThroughputExceededException", "ThrottlingException",
+    "RequestLimitExceeded", "TooManyRequestsException",
+}
+
+
+def _is_throttle(exc) -> bool:
+    code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+    return code in _THROTTLE_CODES or \
+        exc.__class__.__name__ in _THROTTLE_CODES
+
+
 class DynamoStore:
     kind = "dynamodb"
 
@@ -787,6 +799,21 @@ class DynamoStore:
             self._tables[kind] = self._resource.Table(self.table_names[kind])
         return self._tables[kind]
 
+    def _retry_throttled(self, fn):
+        """Retry DynamoDB throttling with backoff. Tables/GSIs are
+        provisioned at 2-3 RCU/WCU (always-free), so a 258-photo
+        album list or Retry-all burst can throttle; without this a
+        single throttled Query 500s the whole admin galleries list."""
+        delay = 0.25
+        for attempt in range(5):
+            try:
+                return fn()
+            except Exception as exc:
+                if not _is_throttle(exc) or attempt == 4:
+                    raise
+                time.sleep(delay)
+                delay *= 2
+
     def _put(self, kind, record):
         migrate_pin_displays(record)
         self._table(kind).put_item(Item=_to_item(record))
@@ -795,7 +822,8 @@ class DynamoStore:
     def _get(self, kind, rid):
         if not rid:
             return None
-        resp = self._table(kind).get_item(Key={"id": rid})
+        resp = self._retry_throttled(
+            lambda: self._table(kind).get_item(Key={"id": rid}))
         return _from_item(kind, resp.get("Item"))
 
     def _query(self, kind, index, attr, value):
@@ -810,7 +838,8 @@ class DynamoStore:
                       "KeyConditionExpression": Key(attr).eq(value)}
             if start_key:
                 kwargs["ExclusiveStartKey"] = start_key
-            resp = self._table(kind).query(**kwargs)
+            resp = self._retry_throttled(
+                lambda kwargs=kwargs: self._table(kind).query(**kwargs))
             items.extend(resp.get("Items", []))
             start_key = resp.get("LastEvaluatedKey")
             if not start_key:
@@ -821,7 +850,8 @@ class DynamoStore:
         items, start_key = [], None
         while True:
             kwargs = {"ExclusiveStartKey": start_key} if start_key else {}
-            resp = self._table(kind).scan(**kwargs)
+            resp = self._retry_throttled(
+                lambda kwargs=kwargs: self._table(kind).scan(**kwargs))
             items.extend(resp.get("Items", []))
             start_key = resp.get("LastEvaluatedKey")
             if not start_key:
@@ -860,11 +890,11 @@ class DynamoStore:
         if removes:
             expr += (" " if expr else "") + "REMOVE " + ", ".join(removes)
         try:
-            self._table(kind).update_item(
+            self._retry_throttled(lambda: self._table(kind).update_item(
                 Key={"id": rid}, UpdateExpression=expr,
                 ConditionExpression=condition,
                 ExpressionAttributeNames=names,
-                ExpressionAttributeValues=values or None)
+                ExpressionAttributeValues=values or None))
             return True
         except Exception as exc:
             if _is_conditional_failure(exc):

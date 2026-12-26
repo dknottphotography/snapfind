@@ -748,11 +748,25 @@ LOGO_KIND_FIELDS = {
 }
 
 
+def _safe_int(value, default=0):
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value, default=0.0):
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return default
+
+
 def _logo_url(user, kind):
     if not user or not getattr(user, LOGO_KIND_FIELDS[kind], ""):
         return ""
     return (f"/api/branding/{user.id}/{kind}.png"
-            f"?v={int(getattr(user, 'logo_version', 0) or 0)}")
+            f"?v={_safe_int(getattr(user, 'logo_version', 0))}")
 
 
 def _logo_settings_payload(user):
@@ -760,9 +774,9 @@ def _logo_settings_payload(user):
         "site_logo_url": _logo_url(user, "site"),
         "wm_white_url": _logo_url(user, "wm-white"),
         "wm_black_url": _logo_url(user, "wm-black"),
-        "wm_default_size": float(getattr(user, "wm_default_size", 9) or 9),
+        "wm_default_size": _safe_float(getattr(user, "wm_default_size", 9), 9) or 9,
         "wm_default_position": getattr(user, "wm_default_position", "left") or "left",
-        "logo_version": int(getattr(user, "logo_version", 0) or 0),
+        "logo_version": _safe_int(getattr(user, "logo_version", 0)),
     }
 
 
@@ -819,8 +833,9 @@ def _gallery_media(gallery):
     return store().list_media_by_gallery(gallery.id)
 
 
-def _gallery_media_count(gallery) -> int:
-    return len([m for m in _gallery_media(gallery) if m.status != "processing"])
+def _gallery_media_count(gallery, media=None) -> int:
+    rows = _gallery_media(gallery) if media is None else media
+    return len([m for m in rows if m.status != "processing"])
 
 
 DOWNLOAD_MODES = ("originals", "optimized", "off")
@@ -844,7 +859,10 @@ def _json_list(raw):
 
 
 def gallery_collaborators(gallery):
-    return _json_list(getattr(gallery, "collaborators_json", "[]"))
+    # Only dict entries: a corrupt/legacy entry must not 500 the
+    # admin galleries list (access check calls .get on each).
+    return [c for c in _json_list(
+        getattr(gallery, "collaborators_json", "[]")) if isinstance(c, dict)]
 
 
 def gallery_visitors(gallery):
@@ -856,13 +874,13 @@ def gallery_stored_folders(gallery):
         getattr(gallery, "folders_json", "[]")) if str(f).strip()]
 
 
-def gallery_folders(gallery):
+def gallery_folders(gallery, media=None):
     """Stored (possibly empty) folders + folders present on media."""
     out, seen = [], set()
     for name in gallery_stored_folders(gallery):
         if name.lower() not in seen:
             seen.add(name.lower()); out.append(name)
-    for m in _gallery_media(gallery):
+    for m in (_gallery_media(gallery) if media is None else media):
         name = _effective_folder(m.folder, m.media_type) or "General"
         if name.lower() not in seen:
             seen.add(name.lower()); out.append(name)
@@ -946,6 +964,18 @@ def gallery_payload(gallery, access="owner") -> dict:
     OWNER-only (edit/view collaborators get None); view collaborators
     also get no collaborator emails or visitor count."""
     is_owner_access = access == "owner"
+    # Fetch media ONCE per gallery (folders + cover + count below).
+    # This used to query the full media list three times per gallery;
+    # with a 258-photo album on a 2-RCU GSI, especially while
+    # Retry-all-failed is writing, DynamoDB throttling turned the
+    # whole admin galleries list into a 500. A throttled/failed media
+    # fetch now degrades this gallery's folders/count/cover instead
+    # of taking down the list.
+    try:
+        media = _gallery_media(gallery)
+    except Exception as exc:
+        print(f"[galleries] media fetch failed for {gallery.id}: {exc!r}")
+        media = []
     return {
         "id": gallery.id,
         "name": gallery.name,
@@ -977,15 +1007,15 @@ def gallery_payload(gallery, access="owner") -> dict:
                           if access in ("owner", "edit") else []),
         "access": access,
         "insights": {
-            "views": int(getattr(gallery, "views", 0) or 0),
-            "pin_opens": int(getattr(gallery, "pin_opens", 0) or 0),
-            "incorrect_pin_attempts": int(
-                getattr(gallery, "incorrect_pin_attempts", 0) or 0),
-            "downloads": int(getattr(gallery, "downloads", 0) or 0),
+            "views": _safe_int(getattr(gallery, "views", 0)),
+            "pin_opens": _safe_int(getattr(gallery, "pin_opens", 0)),
+            "incorrect_pin_attempts": _safe_int(
+                getattr(gallery, "incorrect_pin_attempts", 0)),
+            "downloads": _safe_int(getattr(gallery, "downloads", 0)),
             "visitors": (len(gallery_visitors(gallery))
                          if access in ("owner", "edit") else 0),
         },
-        "folders": gallery_folders(gallery),
+        "folders": gallery_folders(gallery, media),
         "cover_media_id": gallery.cover_media_id,
         "cover_crop": _gallery_cover_crop(gallery),
         "cover_version": (
@@ -993,8 +1023,8 @@ def gallery_payload(gallery, access="owner") -> dict:
             f"{getattr(gallery, 'cover_crop_json', '{}') or '{}'}"),
         # DP preview (watermarked, presigned ~1h; refreshed on load).
         # Frontend rows prefer stable share.jpg and use this fallback.
-        "cover_url": _gallery_cover_url(gallery),
-        "media_count": _gallery_media_count(gallery),
+        "cover_url": _gallery_cover_url(gallery, media),
+        "media_count": _gallery_media_count(gallery, media),
         "created_at": gallery.created_at,
     }
 
@@ -3835,7 +3865,7 @@ def update_event_user(user_id):
     return _update_user("events", user_id)
 
 
-def _gallery_cover_media(gallery):
+def _gallery_cover_media(gallery, media=None):
     """Chosen DP photo, else oldest ready photo (stable).
 
     Chosen DP must be a ready photo with a watermarked preview;
@@ -3843,20 +3873,26 @@ def _gallery_cover_media(gallery):
     an empty cover_url / branded logo share image.
     """
     if gallery.cover_media_id:
-        cover = store().get_media(str(gallery.cover_media_id))
+        cover = next((m for m in media
+                      if m.id == str(gallery.cover_media_id)), None) \
+            if media is not None else store().get_media(
+                str(gallery.cover_media_id))
         if (cover is not None and cover.gallery_id == gallery.id
                 and cover.media_type == "photo"
                 and (cover.status or "ready") == "ready"
                 and cover.s3_preview_key):
             return cover
-    items = _gallery_media(gallery)  # newest first
+    items = _gallery_media(gallery) if media is None else media
     photos = [m for m in items if m.media_type == "photo"
               and (m.status or "ready") == "ready" and m.s3_preview_key]
     return photos[-1] if photos else None
 
 
-def _gallery_cover_url(gallery):
-    cover = _gallery_cover_media(gallery)
+def _gallery_cover_url(gallery, media=None):
+    try:
+        cover = _gallery_cover_media(gallery, media)
+    except Exception:
+        return None
     if not cover:
         return None
     try:
