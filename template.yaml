@@ -194,16 +194,7 @@ Resources:
         "POST /api/events/{slug}/search":
           ThrottlingBurstLimit: 10
           ThrottlingRateLimit: 5
-      # Access logs are part of the always-on monitoring set, gated
-      # only until the deploy IAM policy grants the ops permissions
-      # listed in README (EnableOpsResources=true then turns on the
-      # DLQ, access logs, metric filters and alarms together).
-      AccessLogSettings: !If
-        - OpsEnabled
-        - DestinationArn: !GetAtt ApiAccessLogGroup.Arn
-          Format: >-
-            {"requestId":"$context.requestId","ip":"$context.identity.sourceIp","time":"$context.requestTime","method":"$context.httpMethod","path":"$context.path","route":"$context.routeKey","status":"$context.status","latency":"$context.responseLatency","integrationStatus":"$context.integrationStatus"}
-        - !Ref AWS::NoValue
+      # AccessLogSettings returns only after ops IAM grants; conditional SAM property breaks deploy.
       CorsConfiguration:
         # Single origin, from the FrontendUrl parameter only.
         AllowOrigins:
@@ -461,11 +452,7 @@ Resources:
       # NOTE: derivative_handler catches per-record errors and returns
       # success, so most per-photo failures still will NOT reach the
       # DLQ; they surface as status=failed in DynamoDB / admin Retry.
-      DeadLetterQueue: !If
-        - OpsEnabled
-        - Type: SQS
-          TargetArn: !GetAtt DerivativeDLQ.Arn
-        - !Ref AWS::NoValue
+      # DeadLetterQueue returns only after ops IAM grants; conditional SAM property breaks deploy.
       Environment:
         Variables:
           S3_BUCKET: !Ref BucketName
