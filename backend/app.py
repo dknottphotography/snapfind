@@ -2588,17 +2588,17 @@ def _invoke_derivative(media_ids):
     """Async-invoke DerivativeFunction (1536MB+/300s) to regenerate
     derivatives. The API Lambda (29s HTTP cap) must never do this
     inline: a large photo timed out / OOM'd -> gateway 502
-    (26 Dec 2026). Chunked 5/invoke so one execution stays well
-    inside its 300s timeout."""
+    (26 Dec 2026). One invoke per photo so Lambda runs them
+    in parallel (was chunked 5 sequential per execution)."""
     import boto3
     client = boto3.client(
         "lambda", region_name=os.environ.get("AWS_REGION", "ap-southeast-2"))
     fn = os.environ["DERIVATIVE_FUNCTION_NAME"]
-    for i in range(0, len(media_ids), 5):
+    for i in range(0, len(media_ids), 1):
         client.invoke(
             FunctionName=fn, InvocationType="Event",
             Payload=json.dumps(
-                {"reprocess_media_ids": media_ids[i:i + 5]}).encode())
+                {"reprocess_media_ids": media_ids[i:i + 1]}).encode())
 
 
 def _queue_reprocess(items, gallery):

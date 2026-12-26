@@ -681,7 +681,7 @@ export default function AdminPage() {
   useEffect(() => {
     if (!selectedGalleryId) return;
     if (!galleryMedia.some((m) => m.status === "processing" || m.status === "uploaded")) return;
-    const t = setInterval(() => refreshGallery(selectedGalleryId, true), 3000);
+    const t = setInterval(() => refreshGallery(selectedGalleryId, true), 1500);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGalleryId, galleryMedia]);
@@ -3099,7 +3099,7 @@ label,
                                 {selectedMedia.includes(m.id) ? "✓" : ""}
                               </button>
                             )}
-                            {m.status === "processing" && (
+                            {m.status === "processing" && !(m.display_url || m.url) && (
                               <span
                                 className="absolute left-2 top-2 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
                                 style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
@@ -3107,10 +3107,10 @@ label,
                                 Processing
                               </span>
                             )}
-                            {m.media_type !== "video" && (brokenPreviewIds.has(m.id) || m.preview_fallback === "original") && (
+                            {m.media_type !== "video" && m.status !== "processing" && m.status !== "uploaded" && (brokenPreviewIds.has(m.id) || m.preview_fallback === "original") && (
                               <span className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-1.5">
                                 <span className="max-w-full truncate rounded-full bg-[#B32626] px-2 py-0.5 text-[10px] font-bold text-white" title={m.processing_error || "Watermarked preview missing — showing original"}>
-                                  {m.status === "failed" ? "Failed · original" : (m.status === "processing" || m.status === "uploaded") ? "Processing · original" : "Preview missing · original"}
+                                  {m.status === "failed" ? "Failed · original" : "Preview missing · original"}
                                 </span>
                                 {canEditGallery && (
                                 <button type="button" disabled={reprocessingId === m.id} onClick={() => handleReprocess(m)}
