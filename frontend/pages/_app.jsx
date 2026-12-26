@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import "../styles/globals.css";
+import ErrorBoundary from "../components/ErrorBoundary";
+import { installGlobalErrorReporting } from "../lib/errorReporting";
 
 // Guest pages (couple gallery / event selfie): no service worker
 // registration and no install manifest — guests must not be offered
@@ -14,6 +16,10 @@ export default function App({ Component, pageProps }) {
   // PWA install support (Davood's Mac Dock app). The service worker
   // caches only the offline page, manifest and app icons — never API,
   // auth, gallery or photo responses (see public/sw.js).
+  useEffect(() => {
+    installGlobalErrorReporting();
+  }, []);
+
   useEffect(() => {
     if (isGuestRoute) return;
     if (!("serviceWorker" in navigator)) return;
@@ -55,7 +61,9 @@ export default function App({ Component, pageProps }) {
           rel="stylesheet"
         />
       </Head>
-      <Component {...pageProps} />
+      <ErrorBoundary key={router.pathname}>
+        <Component {...pageProps} />
+      </ErrorBoundary>
     </>
   );
 }

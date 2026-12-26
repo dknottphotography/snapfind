@@ -165,7 +165,7 @@ One-time setup:
      key for the owner-visible PIN display; set once and keep stable.
      Without it a JWT-derived key is used; existing displays keep
      decrypting either way and migrate on owner read.
-   - Variable `ALERT_EMAIL` (optional) — CloudWatch alarm email via
+   - Variable `ALERT_EMAIL` — CloudWatch alarm email via
      SNS (confirm the subscription email once).
    - Secret `JWT_SECRET` — ≥ 32 chars, e.g. `openssl rand -hex 32`.
 3. Push to `main` (or run the workflow manually). The job summary
@@ -279,20 +279,45 @@ Object Ownership and access logging are manual owner checks (the
 bucket is external to the stack); the workflow fails the deploy if
 public-access-block/versioning/encryption do not verify.
 
-**DLQ, logs, alarms:** DerivativeFunction async failures that
-exhaust Lambda retries go to the `DerivativeDLQ` SQS queue (14-day
-retention, no automatic redrive; inspect/replay manually). Note
-the handler catches per-record errors and returns success, so most
-per-photo failures surface as `status=failed` in DynamoDB, not in
-the DLQ. The workflow sets **30-day CloudWatch log retention** on
-both functions (applied via `put_retention_policy` because Lambda
-auto-created the log groups outside the stack; a template
-`AWS::Logs::LogGroup` would fail the stack update). **Alarms are created** for DLQ depth, Lambda errors (both
-functions) and API 5xx, with HTTP API access logs (30-day
-retention) and per-route throttles on login/unlock/search. They
-notify only when the optional `ALERT_EMAIL` variable is set (SNS
-email, confirm once); without it they exist without actions. No
-WAF (paid) — rate limiting is API throttles + app lockouts.
+**Always-on error handling / monitoring:** React render crashes show
+a branded reload page instead of a blank screen; browser errors,
+unhandled rejections, API 5xx/network failures and direct-S3 upload
+failures are reported (sanitised, query strings/tokens/emails
+stripped, capped + de-duplicated) to `POST /api/client-errors`.
+Backend failures are single-line JSON CloudWatch logs with a
+request ID that is also returned to the client (`X-Request-Id` +
+`request_id`/`code` in error bodies), including per-photo derivative
+and Events indexing failures that Lambda itself reports as success.
+`GET /api/health/live` is process-only; `GET /api/health/ready`
+checks DynamoDB + S3 with existing IAM permissions, cached 30 s,
+and returns 503/`degraded` without infra details.
+
+CloudWatch resources (DLQ, HTTP API access logs, structured-log
+metric filters, SNS email, alarms for DLQ depth, Lambda
+errors/throttles, API 5xx/latency, structured backend errors,
+browser-error spikes and DynamoDB throttles/system errors) are in
+`template.yaml` behind `EnableOpsResources`. They are **not live
+until activated**: first grant the `moments-github-deploy` IAM user
+the stack-scoped permissions to manage SQS queues, SNS topics/
+subscriptions, CloudWatch alarms + metric filters, CloudWatch Logs
+log groups/metric filters, and API Gateway stage access-log
+settings; set repo variables `ALERT_EMAIL` and
+`ENABLE_OPS_RESOURCES=true`; deploy; then accept the SNS
+confirmation email and send a test alarm. Turning it on before the
+IAM grants exist rolls the whole backend deploy back. The workflow
+sets **30-day CloudWatch log retention** on both Lambda log groups.
+Estimated monitoring cost at current scale is roughly
+**US$2–4/month** (alarms/custom metrics/logs/SNS/SQS), inside the
+US$25 spend limit; log volume is the variable part.
+
+AWS-internal alarms cannot see a total AWS/Vercel/DNS outage, so
+also run an external uptime checker every 5 minutes against
+`https://dknott.dknottphotography.in/` and the API
+`/api/health/ready` URL (free tier of an uptime service is enough;
+Route 53 health checks are the AWS-native alternative but their
+alarms live in us-east-1). Alert on 2 consecutive failures to avoid
+one-off network noise. No WAF for now — rate limiting is API
+throttles + app lockouts.
 
 ### 2. Verify the API
 

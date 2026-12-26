@@ -244,7 +244,7 @@ class ApiFlowTest(unittest.TestCase):
             f"/api/admin/galleries/{g['id']}/media/complete",
             json={"media_ids": [mid]}, headers=self.h)
         self.assertEqual(resp.status_code, 400)
-        self.assertIn("not found", resp.get_json()["errors"][0])
+        self.assertIn("still arriving", resp.get_json()["errors"][0])
 
     def test_multipart_upload_still_works(self):
         g = self._gallery()
