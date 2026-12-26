@@ -210,6 +210,28 @@ class ApiFlowTest(unittest.TestCase):
         self.assertIn("-full.jpg", p["url"])
         self.assertNotIn("originals/", p["url"] + p["download_url"])
 
+    def test_derivative_survives_logo_lookup_access_denied(self):
+        # Regression 26 Dec 2026: Logo settings made the derivative
+        # Lambda read galleries/users before its IAM/env covered
+        # them; AccessDenied GetItem failed every preview. A denied
+        # logo lookup must fall back to the built-in logo.
+        g = self._gallery()
+        resp = self.client.post(
+            f"/api/admin/galleries/{g['id']}/media/presign",
+            json={"files": [{"filename": "a.jpg",
+                             "content_type": "image/jpeg", "size": 10}]},
+            headers=self.h)
+        up = resp.get_json()["uploads"][0]
+        self.s3.objects[up["key"]] = (make_photo_bytes(), "image/jpeg")
+        def denied(_gid):
+            raise Exception("AccessDeniedException: dynamodb:GetItem")
+        self.store.get_gallery = denied
+        from lambda_handler import derivative_handler
+        out = derivative_handler(
+            {"Records": [{"s3": {"object": {"key": up["key"]}}}]}, None)
+        self.assertEqual(out["results"][0]["status"], "ready")
+        self.assertEqual(self.store.get_media(up["media_id"]).status, "ready")
+
     def test_complete_missing_object_errors(self):
         g = self._gallery()
         resp = self.client.post(

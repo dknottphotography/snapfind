@@ -572,6 +572,60 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.assertIn("missing from storage", r.get_json()["error"])
 
 
+    def test_bulk_reprocess_failed_batches_and_excludes(self):
+        import io as _io
+        from PIL import Image
+        buf = _io.BytesIO()
+        Image.new("RGB", (400, 300), (40, 80, 120)).save(buf, format="JPEG")
+        good = buf.getvalue()
+        ids = []
+        for i in range(3):
+            m = GalleryMedia(gallery_id=self.g["id"], filename=f"bulk{i}.jpg",
+                             status="failed", folder="Wedding",
+                             processing_error="AccessDenied GetItem",
+                             s3_key=f"originals/bulk{i}.jpg",
+                             s3_preview_key=f"previews/bulk{i}-p.jpg",
+                             s3_full_key=f"previews/bulk{i}-f.jpg")
+            self.store.put_media(m)
+            self.s3.objects[m.s3_key] = (good, "image/jpeg")
+            ids.append(m.id)
+        bad = GalleryMedia(gallery_id=self.g["id"], filename="bulkbad.jpg",
+                           status="failed", folder="Wedding",
+                           s3_key="originals/bulkbad.jpg",
+                           s3_preview_key="previews/bulkbad-p.jpg",
+                           s3_full_key="previews/bulkbad-f.jpg")
+        self.store.put_media(bad)
+        self.s3.objects[bad.s3_key] = (b"not-a-jpeg", "image/jpeg")
+        other = GalleryMedia(gallery_id=self.g["id"], filename="other.jpg",
+                             status="failed", folder="Reception",
+                             s3_key="originals/other.jpg")
+        self.store.put_media(other)
+        url = f"/api/admin/galleries/{self.g['id']}/media/reprocess-failed"
+        r = self.client.post(url, headers=self.h,
+                             json={"folder": "Wedding", "limit": 2})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        d = r.get_json()
+        self.assertEqual(d["processed"], 2)
+        self.assertEqual(d["remaining"], 2)
+        self.assertEqual(d["failed_total"], 4)
+        r = self.client.post(url, headers=self.h,
+                             json={"folder": "Wedding", "limit": 5})
+        d = r.get_json()
+        self.assertEqual(d["remaining"], 0)
+        self.assertEqual(len(d["failures"]), 1)
+        self.assertEqual(d["failures"][0]["id"], bad.id)
+        for mid in ids:
+            self.assertEqual(self.store.get_media(mid).status, "ready")
+        self.assertEqual(self.store.get_media(bad.id).status, "failed")
+        self.assertEqual(self.store.get_media(other.id).status, "failed")
+        # Excluded failures are not retried again (loop terminates).
+        r = self.client.post(url, headers=self.h, json={
+            "folder": "Wedding", "exclude_ids": [bad.id]})
+        self.assertEqual(r.get_json()["processed"], 0)
+        # Unauthenticated rejected.
+        r = self.client.post(url, json={"folder": "Wedding"})
+        self.assertIn(r.status_code, (401, 403))
+
     def test_filter_presets(self):
         import gallery_s3
         from PIL import Image

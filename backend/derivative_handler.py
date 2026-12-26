@@ -55,14 +55,26 @@ def derivative_handler(event, context):
             # generate_derivatives fail-closed validates magic bytes
             # (photo decode / video ftyp etc.) before anything is
             # marked ready; the S3 trigger bypasses /complete.
-            gallery = store.get_gallery(item.gallery_id)
-            owner = store.get_user(gallery.admin_id) if gallery else None
-            logos = {
-                "white": gallery_s3.get_object_bytes(
-                    getattr(owner, "wm_logo_white_key", "") or None),
-                "black": gallery_s3.get_object_bytes(
-                    getattr(owner, "wm_logo_black_key", "") or None),
-            } if owner else {}
+            # Custom-logo lookup must NEVER fail a photo: if the
+            # galleries/users read is denied/unavailable, fall back
+            # to the built-in logo and still make the preview.
+            # (26 Dec 2026: logo settings added this lookup before
+            # DerivativeFunction IAM/env covered those tables, so
+            # every upload failed AccessDenied GetItem.)
+            logos = {}
+            try:
+                gallery = store.get_gallery(item.gallery_id)
+                owner = store.get_user(gallery.admin_id) if gallery else None
+                if owner:
+                    logos = {
+                        "white": gallery_s3.get_object_bytes(
+                            getattr(owner, "wm_logo_white_key", "") or None),
+                        "black": gallery_s3.get_object_bytes(
+                            getattr(owner, "wm_logo_black_key", "") or None),
+                    }
+            except Exception as logo_exc:
+                print(f"[derivative] logo lookup failed, built-in logo: {logo_exc}")
+                logos = {}
             variant = gallery_s3.generate_derivatives(item, logos)
             fields = {
                 "status": "ready",
