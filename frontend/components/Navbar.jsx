@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { getUser, clearAuth } from "../lib/api";
 import ProductToggle from "./ProductToggle";
+import BrandingLogo from "./BrandingLogo";
 
 // Fixed translucent ivory nav with a hairline bottom border; page
 // content scrolls beneath it. One header, two separate products:
@@ -83,8 +84,8 @@ export default function Navbar({ product = "moments" }) {
             className="order-1 flex min-h-[44px] shrink-0 items-center gap-2.5"
             aria-label={`${cfg.brand} by Dknott Photography — home`}
           >
-            <img
-              src="/dknott-logo-round.svg"
+            <BrandingLogo
+              
               alt=""
               className="h-11 w-11 shrink-0 rounded-full border border-hairline object-cover lg:h-12 lg:w-12"
             />

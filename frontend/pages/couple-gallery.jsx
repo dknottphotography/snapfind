@@ -11,6 +11,7 @@ import ShareSheet from "../components/ShareSheet";
 import CoverImage from "../components/CoverImage";
 import MasonryGrid from "../components/MasonryGrid";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
+import BrandingLogo from "../components/BrandingLogo";
 import { IconShare } from "../components/icons";
 import {
   getGalleryPublic,
@@ -892,8 +893,10 @@ export default function CoupleGallery() {
         {slug && eventInfo && unlocked && !infoLoading && (
           <div className="mx-auto flex min-h-[100dvh] w-full max-w-[1100px] flex-col px-5 pb-16 sm:px-8">
             <header className="flex items-center justify-between gap-4 py-6">
-              <p style={serif} className="truncate text-[22px]" >
-                <span style={{ color: theme.accent }}>Dknott Photography</span>
+              <p style={serif} className="flex min-w-0 items-center gap-2.5 truncate text-[22px]" >
+                <BrandingLogo src={eventInfo?.site_logo_url || ""} alt=""
+                  className="h-10 w-10 shrink-0 rounded-full border border-hairline object-cover" />
+                <span className="truncate" style={{ color: theme.accent }}>Dknott Photography</span>
               </p>
               <div className="flex shrink-0 items-center gap-3">
                 <p

@@ -2,6 +2,7 @@ import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import Navbar from "../components/Navbar";
+import BrandingLogo from "../components/BrandingLogo";
 
 const SECTIONS = [
   {
@@ -61,7 +62,7 @@ function LegalFooter({ product }) {
     <footer className="border-t border-hairline px-5 pb-10 pt-10 sm:px-8">
       <div className="mx-auto flex max-w-[820px] flex-col gap-4">
         <p className="flex items-center gap-2.5">
-          <img src="/dknott-logo-round.svg" alt="" className="h-10 w-10 rounded-full border border-hairline object-cover" />
+          <BrandingLogo  alt="" className="h-10 w-10 rounded-full border border-hairline object-cover" />
           <span className="font-serif text-[19px] text-ink">
             {events ? "Dknott Events" : "Dknott"}{" "}
             <span className="text-[13px] font-sans font-medium text-warmgrey">by Dknott Photography</span>

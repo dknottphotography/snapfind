@@ -572,238 +572,6 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.assertIn("missing from storage", r.get_json()["error"])
 
 
-    def _add_media(self, filename, folder="", media_type="photo",
-                   status="ready"):
-        m = GalleryMedia(gallery_id=self.g["id"], filename=filename,
-                         media_type=media_type, status=status,
-                         folder=folder,
-                         s3_key=f"originals/{filename}",
-                         s3_preview_key=f"previews/{filename}",
-                         s3_full_key=f"full/{filename}")
-        self.store.put_media(m)
-        self.s3.objects[m.s3_key] = (b"x", "application/octet-stream")
-        return m
-
-    def _payload(self):
-        r = self.client.get(
-            f"/api/admin/galleries/{self.g['id']}/settings",
-            headers=self.h)
-        self.assertEqual(r.status_code, 200, r.get_json())
-        return r.get_json()["gallery"]
-
-    def test_payload_counts_album_meta_updated_at_legacy(self):
-        self._add_media("v.mp4", media_type="video")  # Wedding Videos
-        self._add_media("pending.jpg", folder="Haldi",
-                        status="processing")
-        g = self._payload()
-        self.assertEqual(g["albums_count"], 3)  # Haldi/Wedding/Videos
-        self.assertEqual(g["images_count"], 3)  # processing excluded
-        self.assertEqual(g["videos_count"], 1)
-        self.assertEqual(g["media_count"], 4)
-        self.assertEqual(set(g["album_meta"]), set(g["folders"]))
-        self.assertEqual(g["album_meta"]["Haldi"],
-                         {"locked": False, "cover_media_id": None})
-        self.assertGreaterEqual(g["updated_at"], g["created_at"])
-        # Legacy record without the new fields still payloads, and
-        # updated_at falls back to latest media / created_at.
-        stored = self.store.get_gallery(self.g["id"])
-        del stored.updated_at
-        del stored.album_meta_json
-        self.media[0].created_at = "2999-01-01T00:00:00"
-        g = self._payload()
-        self.assertEqual(g["updated_at"], "2999-01-01T00:00:00")
-        self.assertEqual(g["album_meta"]["Haldi"]["locked"], False)
-        # Legacy Dynamo item (no new attrs) deserializes with
-        # updated_at = created_at, not read-time now.
-        from store import _from_item
-        legacy = _from_item("galleries", {
-            "id": "g1", "name": "Old", "slug": "old-x",
-            "created_at": "2026-01-01T00:00:00"})
-        self.assertEqual(legacy.updated_at, "2026-01-01T00:00:00")
-        self.assertEqual(legacy.album_meta_json, "{}")
-        # Settings change touches updated_at.
-        stored.updated_at = "2020-01-01T00:00:00"
-        self.client.patch(f"/api/admin/galleries/{self.g['id']}/settings",
-                          json={"theme": "ivory"}, headers=self.h)
-        self.assertGreater(stored.updated_at, "2020-01-01T00:00:00")
-
-    def test_album_rename_moves_media_and_meta_conflicts(self):
-        base = f"/api/admin/galleries/{self.g['id']}/folder"
-        self.client.post(f"{base}/lock", headers=self.h,
-                         json={"folder": "Haldi", "locked": True})
-        self.client.put(f"{base}/cover", headers=self.h, json={
-            "folder": "Haldi", "media_id": self.media[0].id})
-        r = self.client.patch(f"{base}/rename", headers=self.h, json={
-            "folder": "haldi", "new_name": "Haldi Ceremony"})
-        self.assertEqual(r.status_code, 200, r.get_json())
-        self.assertEqual(r.get_json()["folder"], "Haldi Ceremony")
-        self.assertIn("Haldi Ceremony", r.get_json()["folders"])
-        self.assertNotIn("Haldi", r.get_json()["folders"])
-        for m in self.media[:2]:
-            self.assertEqual(self.store.get_media(m.id).folder,
-                             "Haldi Ceremony")
-        meta = r.get_json()["gallery"]["album_meta"]
-        self.assertNotIn("Haldi", meta)
-        self.assertEqual(meta["Haldi Ceremony"],
-                         {"locked": True,
-                          "cover_media_id": self.media[0].id})
-        # Conflict (case-insensitive), reserved, too long, unknown.
-        for folder, new_name, status in (
-                ("Wedding", "haldi ceremony", 400),
-                ("Wedding", "All Photos", 400),
-                ("Wedding", "Custom…", 400),
-                ("Wedding", "x" * 81, 400),
-                ("Wedding", "  ", 400),
-                ("Nope", "Reception", 404)):
-            r = self.client.patch(f"{base}/rename", headers=self.h,
-                                  json={"folder": folder,
-                                        "new_name": new_name})
-            self.assertEqual(r.status_code, status, (folder, new_name))
-        # Renaming Wedding Videos pins implied videos explicitly.
-        video = self._add_media("clip.mp4", media_type="video")
-        r = self.client.patch(f"{base}/rename", headers=self.h, json={
-            "folder": "Wedding Videos", "new_name": "Films"})
-        self.assertEqual(r.status_code, 200, r.get_json())
-        self.assertEqual(self.store.get_media(video.id).folder, "Films")
-        # Empty stored album renames via folders_json.
-        self.client.post(f"/api/admin/galleries/{self.g['id']}/folders",
-                         json={"name": "Bride Entry"}, headers=self.h)
-        r = self.client.patch(f"{base}/rename", headers=self.h, json={
-            "folder": "Bride Entry", "new_name": "Entry"})
-        self.assertIn("Entry", r.get_json()["folders"])
-        self.assertNotIn("Bride Entry", r.get_json()["folders"])
-
-    def test_lock_album_guest_enforcement_and_unlock(self):
-        self._pins()
-        base = f"/api/admin/galleries/{self.g['id']}/folder"
-        self.client.put(f"/api/admin/galleries/{self.g['id']}/cover",
-                        json={"media_id": self.media[0].id},
-                        headers=self.h)
-        r = self.client.post(f"{base}/lock", headers=self.h,
-                             json={"folder": "haldi", "locked": True})
-        self.assertEqual(r.status_code, 200, r.get_json())
-        self.assertEqual(r.get_json()["folder"], "Haldi")
-        self.assertTrue(
-            r.get_json()["gallery"]["album_meta"]["Haldi"]["locked"])
-        # Public: count excludes locked, cover falls back to the
-        # unlocked Wedding photo, never the locked cover photo.
-        public = self.client.get(
-            f"/api/gallery/{self.g['slug']}").get_json()["gallery"]
-        self.assertEqual(public["media_count"], 1)
-        self.assertIn("previews/p2.jpg", public["cover_url"])
-        self.assertNotIn("p0.jpg", public["cover_url"])
-        # Guest media: locked media/folder gone, name only listed.
-        token = self._unlock("2468").get_json()["token"]
-        guest = self.client.get(
-            f"/api/gallery/{self.g['slug']}/media",
-            headers={"Authorization": f"Bearer {token}"}).get_json()
-        self.assertEqual([m["id"] for m in guest["media"]],
-                         [self.media[2].id])
-        self.assertEqual(guest["folders"], ["Wedding"])
-        self.assertEqual(guest["locked_folders"], ["Haldi"])
-        # Admin still sees everything.
-        admin = self.client.get(
-            f"/api/admin/galleries/{self.g['id']}/media",
-            headers=self.h).get_json()
-        self.assertEqual(len(admin["media"]), 3)
-        # Everything locked: no cover, zero public count.
-        self.client.post(f"{base}/lock", headers=self.h,
-                         json={"folder": "Wedding", "locked": True})
-        public = self.client.get(
-            f"/api/gallery/{self.g['slug']}").get_json()["gallery"]
-        self.assertEqual(public["media_count"], 0)
-        self.assertIsNone(public["cover_url"])
-        # Unlock restores guest access.
-        for folder in ("Haldi", "Wedding"):
-            self.client.post(f"{base}/lock", headers=self.h,
-                             json={"folder": folder, "locked": False})
-        guest = self.client.get(
-            f"/api/gallery/{self.g['slug']}/media",
-            headers={"Authorization": f"Bearer {token}"}).get_json()
-        self.assertEqual(len(guest["media"]), 3)
-        self.assertEqual(guest["locked_folders"], [])
-        self.assertIn("Haldi", guest["folders"])
-        public = self.client.get(
-            f"/api/gallery/{self.g['slug']}").get_json()["gallery"]
-        self.assertEqual(public["media_count"], 3)
-        # Unknown album / bad locked value rejected.
-        self.assertEqual(self.client.post(
-            f"{base}/lock", headers=self.h,
-            json={"folder": "Nope", "locked": True}).status_code, 404)
-        self.assertEqual(self.client.post(
-            f"{base}/lock", headers=self.h,
-            json={"folder": "Haldi", "locked": "yes"}).status_code, 400)
-        # Deleting a locked album drops its metadata.
-        self.client.post(f"{base}/lock", headers=self.h,
-                         json={"folder": "Haldi", "locked": True})
-        self.client.delete(base, headers=self.h,
-                           json={"folder": "Haldi", "confirm": "Haldi"})
-        self.assertNotIn("Haldi", self._payload()["album_meta"])
-
-    def test_album_cover_set_clear_wrong_album(self):
-        base = f"/api/admin/galleries/{self.g['id']}/folder"
-        wrong = self.client.put(f"{base}/cover", headers=self.h, json={
-            "folder": "Haldi", "media_id": self.media[2].id})
-        self.assertEqual(wrong.status_code, 400)
-        ok = self.client.put(f"{base}/cover", headers=self.h, json={
-            "folder": "haldi", "media_id": self.media[1].id})
-        self.assertEqual(ok.status_code, 200, ok.get_json())
-        self.assertEqual(ok.get_json()["cover_media_id"], self.media[1].id)
-        self.assertEqual(
-            ok.get_json()["gallery"]["album_meta"]["Haldi"]
-            ["cover_media_id"], self.media[1].id)
-        cleared = self.client.put(f"{base}/cover", headers=self.h,
-                                  json={"folder": "Haldi",
-                                        "media_id": None})
-        self.assertIsNone(cleared.get_json()["cover_media_id"])
-        self.assertIsNone(
-            cleared.get_json()["gallery"]["album_meta"]["Haldi"]
-            ["cover_media_id"])
-        self.assertEqual(self.client.put(
-            f"{base}/cover", headers=self.h,
-            json={"folder": "Nope",
-                  "media_id": None}).status_code, 404)
-
-    def test_album_download_owner_only(self):
-        base = f"/api/admin/galleries/{self.g['id']}/folder"
-        video = self._add_media("clip.mp4", folder="Haldi",
-                                media_type="video", status="uploaded")
-        self._add_media("pending.jpg", folder="Haldi",
-                        status="processing")
-        r = self.client.get(f"{base}/download?folder=haldi",
-                            headers=self.h)
-        self.assertEqual(r.status_code, 200, r.get_json())
-        data = r.get_json()
-        self.assertEqual(data["folder"], "Haldi")
-        ids = [f["id"] for f in data["files"]]
-        self.assertEqual(set(ids), {self.media[0].id, self.media[1].id,
-                                    video.id})
-        first = [f for f in data["files"]
-                 if f["id"] == self.media[0].id][0]
-        self.assertEqual(first["filename"], "p0.jpg")
-        self.assertEqual(first["media_type"], "photo")
-        self.assertIn("originals/p0.jpg", first["download_url"])
-        self.assertEqual(self.client.get(
-            f"{base}/download?folder=Nope",
-            headers=self.h).status_code, 404)
-        # View collaborator must not get originals (or lock albums).
-        other = User(name="Viewer", email="viewer@test.local",
-                     role="admin", product="moments")
-        other.set_password("viewer-pass-123")
-        self.store.put_user(other)
-        self.client.patch(f"/api/admin/galleries/{self.g['id']}/settings",
-                          json={"collaborators": [
-                              {"email": "viewer@test.local",
-                               "role": "view"}]}, headers=self.h)
-        login = self.client.post("/api/auth/login", json={
-            "email": "viewer@test.local", "password": "viewer-pass-123"})
-        oh = {"Authorization": f"Bearer {login.get_json()['token']}"}
-        self.assertEqual(self.client.get(
-            f"{base}/download?folder=Haldi", headers=oh).status_code, 403)
-        self.assertEqual(self.client.post(
-            f"{base}/lock", headers=oh,
-            json={"folder": "Haldi", "locked": True}).status_code, 403)
-
     def test_filter_presets(self):
         import gallery_s3
         from PIL import Image
@@ -818,6 +586,77 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.assertEqual(edit["filter"], "golden")
         self.assertEqual(gallery_s3.normalize_edit({"filter": "nope"}), {})
 
+
+
+    def test_logo_settings_upload_reset_and_watermark(self):
+        import io as _io
+        from PIL import Image as _Image
+        def png(color):
+            buf = _io.BytesIO()
+            _Image.new("RGBA", (200, 80), color).save(buf, format="PNG")
+            return buf.getvalue()
+        # defaults
+        r = self.client.get("/api/admin/logo-settings", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["settings"]["site_logo_url"], "")
+        self.assertEqual(self.client.get("/api/branding").get_json()["site_logo_url"], "")
+        # upload site + light watermark logos
+        for kind, color in (("site", (82, 19, 36, 255)),
+                            ("wm-white", (255, 0, 0, 255))):
+            r = self.client.post(
+                f"/api/admin/logo-settings/{kind}",
+                data={"file": (_io.BytesIO(png(color)), "logo.png")},
+                content_type="multipart/form-data", headers=self.h)
+            self.assertEqual(r.status_code, 200, r.get_json())
+        settings = r.get_json()["settings"]
+        self.assertIn("/api/branding/", settings["site_logo_url"])
+        self.assertIn("wm-white.png", settings["wm_white_url"])
+        # public branding + served PNG
+        pub = self.client.get("/api/branding").get_json()
+        self.assertEqual(pub["site_logo_url"], settings["site_logo_url"])
+        img = self.client.get(settings["site_logo_url"])
+        self.assertEqual(img.status_code, 200)
+        self.assertEqual(img.content_type, "image/png")
+        # guest payload carries owner site logo
+        public = self.client.get(f"/api/gallery/{self.g['slug']}").get_json()
+        self.assertEqual(public["gallery"]["site_logo_url"],
+                         settings["site_logo_url"])
+        # custom watermark actually prints (red logo on dark photo)
+        dark = _io.BytesIO()
+        _Image.new("RGB", (400, 300), (10, 10, 10)).save(dark, format="JPEG")
+        _prev, full = gallery_s3.make_photo_derivatives(
+            dark.getvalue(), "white", 20, "left",
+            logo_bytes=gallery_s3.get_object_bytes(
+                [k for k in self.s3.objects if "wm-white" in k][0]))
+        px = _Image.open(_io.BytesIO(full)).convert("RGB")
+        self.assertGreater(px.getpixel((40, 270))[0], 150)  # red channel
+        # defaults validation
+        r = self.client.patch("/api/admin/logo-settings", headers=self.h,
+                              json={"wm_default_size": 12,
+                                    "wm_default_position": "right"})
+        self.assertEqual(r.get_json()["settings"]["wm_default_size"], 12)
+        bad = self.client.patch("/api/admin/logo-settings", headers=self.h,
+                                json={"wm_default_size": 99})
+        self.assertEqual(bad.status_code, 400)
+        # security: svg / fake png / oversize rejected
+        for name, data in (("logo.svg", b"<svg onload=alert(1)>"),
+                           ("logo.png", b"not an image"),
+                           ("logo.png", png((0, 0, 0, 255)) + b"x" * (2 * 1024 * 1024))):
+            r = self.client.post(
+                "/api/admin/logo-settings/site",
+                data={"file": (_io.BytesIO(data), name)},
+                content_type="multipart/form-data", headers=self.h)
+            self.assertEqual(r.status_code, 400, name)
+        # unauthenticated upload rejected
+        r = self.client.post(
+            "/api/admin/logo-settings/site",
+            data={"file": (_io.BytesIO(png((0, 0, 0, 255))), "logo.png")},
+            content_type="multipart/form-data")
+        self.assertIn(r.status_code, (401, 403))
+        # reset site logo
+        r = self.client.delete("/api/admin/logo-settings/site", headers=self.h)
+        self.assertEqual(r.get_json()["settings"]["site_logo_url"], "")
+        self.assertEqual(self.client.get("/api/branding").get_json()["site_logo_url"], "")
 
 if __name__ == "__main__":
     unittest.main()

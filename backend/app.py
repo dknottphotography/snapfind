@@ -741,9 +741,65 @@ def _gallery_cover_crop(gallery):
     return _parse_cover_crop(getattr(gallery, "cover_crop_json", "{}"))
 
 
-def _share_image_response(preview_key, crop=None):
+LOGO_KIND_FIELDS = {
+    "site": "site_logo_key",
+    "wm-white": "wm_logo_white_key",
+    "wm-black": "wm_logo_black_key",
+}
+
+
+def _logo_url(user, kind):
+    if not user or not getattr(user, LOGO_KIND_FIELDS[kind], ""):
+        return ""
+    return (f"/api/branding/{user.id}/{kind}.png"
+            f"?v={int(getattr(user, 'logo_version', 0) or 0)}")
+
+
+def _logo_settings_payload(user):
+    return {
+        "site_logo_url": _logo_url(user, "site"),
+        "wm_white_url": _logo_url(user, "wm-white"),
+        "wm_black_url": _logo_url(user, "wm-black"),
+        "wm_default_size": float(getattr(user, "wm_default_size", 9) or 9),
+        "wm_default_position": getattr(user, "wm_default_position", "left") or "left",
+        "logo_version": int(getattr(user, "logo_version", 0) or 0),
+    }
+
+
+def _owner_logo_bytes(user):
+    """{'white': bytes|None, 'black': bytes|None} custom watermark logos."""
+    if not user:
+        return {}
+    return {
+        "white": gallery_s3.get_object_bytes(
+            getattr(user, "wm_logo_white_key", "") or None),
+        "black": gallery_s3.get_object_bytes(
+            getattr(user, "wm_logo_black_key", "") or None),
+    }
+
+
+def _gallery_owner(gallery):
+    try:
+        return store().get_user(gallery.admin_id) if gallery else None
+    except Exception:
+        return None
+
+
+def _generate_derivatives(item):
+    gallery = None
+    try:
+        gallery = store().get_gallery(item.gallery_id)
+    except Exception:
+        pass
+    return gallery_s3.generate_derivatives(
+        item, _owner_logo_bytes(_gallery_owner(gallery)))
+
+
+def _share_image_response(preview_key, crop=None, owner=None):
+    logo = gallery_s3.get_object_bytes(
+        getattr(owner, "site_logo_key", "") or None) if owner else None
     data = gallery_s3.share_image_jpeg(
-        gallery_s3.get_object_bytes(preview_key), crop=crop)
+        gallery_s3.get_object_bytes(preview_key), crop=crop, logo_bytes=logo)
     return data, 200, {"Content-Type": "image/jpeg",
                        "Content-Length": str(len(data)),
                        "Cache-Control": "public, max-age=3600"}
@@ -763,11 +819,8 @@ def _gallery_media(gallery):
     return store().list_media_by_gallery(gallery.id)
 
 
-def _gallery_media_count(gallery, media=None, exclude_locked=False) -> int:
-    items = _gallery_media(gallery) if media is None else media
-    locked = locked_album_names(gallery) if exclude_locked else set()
-    return len([m for m in items if m.status != "processing"
-                and _album_name_for_media(m).lower() not in locked])
+def _gallery_media_count(gallery) -> int:
+    return len([m for m in _gallery_media(gallery) if m.status != "processing"])
 
 
 DOWNLOAD_MODES = ("originals", "optimized", "off")
@@ -803,83 +856,17 @@ def gallery_stored_folders(gallery):
         getattr(gallery, "folders_json", "[]")) if str(f).strip()]
 
 
-def gallery_album_meta(gallery) -> dict:
-    """{album_name: {"locked": bool, "cover_media_id": str|None}}
-    from album_meta_json; {} for legacy/malformed records."""
-    try:
-        raw = json.loads(getattr(gallery, "album_meta_json", "{}") or "{}")
-    except Exception:
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    out = {}
-    for name, entry in raw.items():
-        name = str(name).strip()
-        if not name or not isinstance(entry, dict):
-            continue
-        cover = entry.get("cover_media_id")
-        out[name] = {
-            "locked": bool(entry.get("locked")),
-            "cover_media_id": str(cover) if cover else None,
-        }
-    return out
-
-
-def _set_gallery_album_meta(gallery, meta) -> None:
-    gallery.album_meta_json = json.dumps(meta or {})
-
-
-def locked_album_names(gallery) -> set:
-    """Lowercased names of locked albums (match folder names
-    case-insensitively against this set)."""
-    return {name.lower() for name, entry in gallery_album_meta(gallery).items()
-            if entry.get("locked")}
-
-
-def _touch_gallery(gallery) -> None:
-    """Stamp updated_at (naive UTC iso, same format as store's
-    created_at); caller persists it field-level via _save_fields."""
-    gallery.updated_at = datetime.now(timezone.utc).replace(
-        tzinfo=None).isoformat()
-
-
-def _album_name_for_media(item) -> str:
-    return _effective_folder(item.folder, item.media_type) or "General"
-
-
-def gallery_folders(gallery, media=None):
+def gallery_folders(gallery):
     """Stored (possibly empty) folders + folders present on media."""
     out, seen = [], set()
     for name in gallery_stored_folders(gallery):
         if name.lower() not in seen:
             seen.add(name.lower()); out.append(name)
-    for m in (_gallery_media(gallery) if media is None else media):
-        name = _album_name_for_media(m)
+    for m in _gallery_media(gallery):
+        name = _effective_folder(m.folder, m.media_type) or "General"
         if name.lower() not in seen:
             seen.add(name.lower()); out.append(name)
     return out
-
-
-def _canonical_album_name(gallery, name, media=None):
-    """Existing album's canonical casing for `name`
-    (case-insensitive), or None when no such album exists."""
-    wanted = (name or "").strip().lower()
-    if not wanted:
-        return None
-    for folder in gallery_folders(gallery, media):
-        if folder.lower() == wanted:
-            return folder
-    return None
-
-
-def _album_meta_for_folders(gallery, folders) -> dict:
-    """album_meta for the payload: every existing album, defaults
-    merged in; stale entries for deleted albums are dropped."""
-    meta = gallery_album_meta(gallery)
-    by_lower = {name.lower(): entry for name, entry in meta.items()}
-    return {folder: dict(by_lower.get(folder.lower())
-                         or {"locked": False, "cover_media_id": None})
-            for folder in folders}
 
 
 def _remember_gallery_folder(gallery, name):
@@ -959,12 +946,6 @@ def gallery_payload(gallery, access="owner") -> dict:
     OWNER-only (edit/view collaborators get None); view collaborators
     also get no collaborator emails or visitor count."""
     is_owner_access = access == "owner"
-    media = _gallery_media(gallery)
-    folders = gallery_folders(gallery, media)
-    counted = [m for m in media if m.status != "processing"]
-    updated_candidates = [str(v) for v in (
-        getattr(gallery, "updated_at", None), gallery.created_at)
-        if v] + [str(m.created_at) for m in media if m.created_at]
     return {
         "id": gallery.id,
         "name": gallery.name,
@@ -1004,9 +985,7 @@ def gallery_payload(gallery, access="owner") -> dict:
             "visitors": (len(gallery_visitors(gallery))
                          if access in ("owner", "edit") else 0),
         },
-        "folders": folders,
-        "album_meta": _album_meta_for_folders(gallery, folders),
-        "albums_count": len(folders),
+        "folders": gallery_folders(gallery),
         "cover_media_id": gallery.cover_media_id,
         "cover_crop": _gallery_cover_crop(gallery),
         "cover_version": (
@@ -1015,13 +994,8 @@ def gallery_payload(gallery, access="owner") -> dict:
         # DP preview (watermarked, presigned ~1h; refreshed on load).
         # Frontend rows prefer stable share.jpg and use this fallback.
         "cover_url": _gallery_cover_url(gallery),
-        "media_count": len(counted),
-        "images_count": len([m for m in counted
-                              if (m.media_type or "photo") == "photo"]),
-        "videos_count": len([m for m in counted
-                              if m.media_type == "video"]),
+        "media_count": _gallery_media_count(gallery),
         "created_at": gallery.created_at,
-        "updated_at": max(updated_candidates) if updated_candidates else None,
     }
 
 
@@ -1226,11 +1200,11 @@ def gallery_public(slug):
             getattr(gallery, "gallery_date", None), gallery.created_at),
         "theme": getattr(gallery, "theme", "") or "",
         "visitor_form_enabled": bool(getattr(gallery, "visitor_form_enabled", False)),
-        # Locked albums are hidden from guests, count included.
-        "media_count": _gallery_media_count(gallery, exclude_locked=True),
+        "media_count": _gallery_media_count(gallery),
         # Client request: cover/DP photo displays on PIN page and
         # WhatsApp preview (watermarked preview only, never original).
         "cover_url": _gallery_cover_url(gallery),
+        "site_logo_url": _logo_url(_gallery_owner(gallery), "site"),
         **lock,
     }, **lock})
 
@@ -1341,7 +1315,7 @@ def gallery_share_image(slug):
         return limited
     if not gallery_is_live(gallery):
         # Offline/expired only: branded card, no couple photo leak.
-        return _share_image_response(None)
+        return _share_image_response(None, owner=_gallery_owner(gallery))
     # Live gallery: WhatsApp/DP preview is the chosen DP photo
     # (watermarked preview only) even when a PIN protects entry —
     # client explicitly wants the DP on the share link, not logo.
@@ -1349,7 +1323,8 @@ def gallery_share_image(slug):
     # Watermarked preview only, never the clean original.
     return _share_image_response(
         cover.s3_preview_key if cover else None,
-        crop=_gallery_cover_crop(gallery) if cover else None)
+        crop=_gallery_cover_crop(gallery) if cover else None,
+        owner=_gallery_owner(gallery))
 
 
 @app.get("/api/gallery/<slug>/media")
@@ -1365,22 +1340,14 @@ def gallery_media(slug):
     if limited:
         return limited
     role = get_gallery_role()
-    all_media = _gallery_media(gallery)
-    locked = locked_album_names(gallery)
-    all_folders = gallery_folders(gallery, all_media)
-    # Locked albums: no media, no folder entry for guests — only the
-    # album names in locked_folders (no counts/photos leak).
-    items = [m for m in all_media
-             if (m.status == "ready"
-                 or (m.media_type == "video" and m.status == "uploaded"))
-             and _album_name_for_media(m).lower() not in locked]
+    items = [m for m in _gallery_media(gallery)
+             if m.status == "ready"
+             or (m.media_type == "video" and m.status == "uploaded")]
     return jsonify({
         "media": [gallery_media_payload(p, gallery=gallery, role=role)
                   for p in items],
         "gallery": gallery.name, "role": role,
-        "folders": [f for f in all_folders if f.lower() not in locked],
-        "locked_folders": [f for f in all_folders
-                           if f.lower() in locked],
+        "folders": gallery_folders(gallery),
         "download_mode": (getattr(gallery, "client_download", None)
                           if role == "client" else
                           getattr(gallery, "guest_download", None)) or "optimized",
@@ -1637,6 +1604,121 @@ def update_me():
     return jsonify({"user": u})
 
 
+# ------------------------------------------------- branding / logo settings
+@app.get("/api/branding")
+def branding_public():
+    """Site logo of the main (seeded) Moments admin, for header/auth/
+    guest pages before any gallery context exists. Empty = default."""
+    ensure_admin()
+    owner = store().get_user_by_email(
+        (app.config.get("ADMIN_EMAIL") or "").strip().lower(), "moments")
+    return jsonify({"site_logo_url": _logo_url(owner, "site") if owner else ""})
+
+
+@app.get("/api/branding/<user_id>/<kind>.png")
+def branding_logo(user_id, kind):
+    if kind not in LOGO_KIND_FIELDS or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", user_id or ""):
+        return jsonify({"error": "Logo not found"}), 404
+    user = store().get_user(user_id)
+    if not user or user_product(user) != "moments":
+        return jsonify({"error": "Logo not found"}), 404
+    key = getattr(user, LOGO_KIND_FIELDS[kind], "") or ""
+    # Only ever serve this account's own branding key.
+    if not key.startswith(f"branding/{user.id}/"):
+        return jsonify({"error": "Logo not found"}), 404
+    data = gallery_s3.get_object_bytes(key)
+    if not data:
+        return jsonify({"error": "Logo not found"}), 404
+    return data, 200, {"Content-Type": "image/png",
+                       "Content-Length": str(len(data)),
+                       "Cache-Control": "public, max-age=3600",
+                       "Content-Disposition": "inline"}
+
+
+@app.get("/api/admin/logo-settings")
+@admin_required("moments")
+def logo_settings():
+    return jsonify({"settings": _logo_settings_payload(request.current_user)})
+
+
+@app.post("/api/admin/logo-settings/<kind>")
+@admin_required("moments")
+def upload_logo(kind):
+    if kind not in LOGO_KIND_FIELDS:
+        return jsonify({"error": "Unknown logo type."}), 400
+    limited = _rate_limit_hit_or_429(
+        "logo-upload", request.current_user.id, 20, 3600)
+    if limited:
+        return limited
+    f = request.files.get("file")
+    if f is None or not f.filename:
+        return jsonify({"error": "Choose a logo image first."}), 400
+    data = f.read(gallery_s3.MAX_LOGO_BYTES + 1)
+    try:
+        png = gallery_s3.normalize_logo_png(data, f.filename)
+    except GalleryStorageError as exc:
+        return jsonify({"error": str(exc)}), 400
+    user = request.current_user
+    field = LOGO_KIND_FIELDS[kind]
+    old_key = getattr(user, field, "") or ""
+    version = int(getattr(user, "logo_version", 0) or 0) + 1
+    try:
+        key = gallery_s3.put_branding_logo(user.id, kind, png, version)
+    except Exception:
+        return jsonify({"error": "Logo upload failed. Please try again."}), 502
+    setattr(user, field, key)
+    user.logo_version = version
+    store().update_fields("users", user.id,
+                          {field: key, "logo_version": version})
+    if old_key and old_key != key:
+        gallery_s3.delete_branding_logo(old_key)
+    return jsonify({"settings": _logo_settings_payload(user)})
+
+
+@app.delete("/api/admin/logo-settings/<kind>")
+@admin_required("moments")
+def reset_logo(kind):
+    if kind not in LOGO_KIND_FIELDS:
+        return jsonify({"error": "Unknown logo type."}), 400
+    user = request.current_user
+    field = LOGO_KIND_FIELDS[kind]
+    old_key = getattr(user, field, "") or ""
+    version = int(getattr(user, "logo_version", 0) or 0) + 1
+    setattr(user, field, "")
+    user.logo_version = version
+    store().update_fields("users", user.id,
+                          {field: "", "logo_version": version})
+    if old_key:
+        gallery_s3.delete_branding_logo(old_key)
+    return jsonify({"settings": _logo_settings_payload(user)})
+
+
+@app.patch("/api/admin/logo-settings")
+@admin_required("moments")
+def update_logo_defaults():
+    data = _json_body()
+    user = request.current_user
+    fields = {}
+    if "wm_default_size" in data:
+        try:
+            size = float(data["wm_default_size"])
+        except (TypeError, ValueError):
+            return jsonify({"error": "Logo size must be 5 to 25."}), 400
+        if isinstance(data["wm_default_size"], bool) or not 5 <= size <= 25:
+            return jsonify({"error": "Logo size must be 5 to 25."}), 400
+        fields["wm_default_size"] = size
+    if "wm_default_position" in data:
+        if data["wm_default_position"] not in ("left", "right"):
+            return jsonify({"error": "Logo position must be left or right."}), 400
+        fields["wm_default_position"] = data["wm_default_position"]
+    if not fields:
+        return jsonify({"error": "Nothing to update."}), 400
+    for k, v in fields.items():
+        setattr(user, k, v)
+    store().update_fields("users", user.id, fields)
+    return jsonify({"settings": _logo_settings_payload(user)})
+
+
 # ------------------------------------------------- admin: couple's galleries
 def _gallery_access(gallery):
     """owner|edit|view|None for current admin user."""
@@ -1806,9 +1888,8 @@ def set_gallery_cover(gallery_id):
     if media_id is None:
         gallery.cover_media_id = None
         gallery.cover_crop_json = "{}"
-        _touch_gallery(gallery)
         _save_fields("galleries", gallery, "cover_media_id",
-                     "cover_crop_json", "updated_at")
+                     "cover_crop_json")
         return jsonify({"cover_media_id": None, "cover_crop": None,
                         "cover_url": _gallery_cover_url(gallery)})
     item = store().get_media(str(media_id))
@@ -1824,9 +1905,8 @@ def set_gallery_cover(gallery_id):
     elif gallery.cover_media_id != item.id:
         gallery.cover_crop_json = "{}"  # new DP starts centred
     gallery.cover_media_id = item.id
-    _touch_gallery(gallery)
     _save_fields("galleries", gallery, "cover_media_id",
-                 "cover_crop_json", "updated_at")
+                 "cover_crop_json")
     return jsonify({"cover_media_id": item.id,
                     "cover_crop": _gallery_cover_crop(gallery),
                     "cover_version": (
@@ -1847,8 +1927,7 @@ def rename_gallery(gallery_id):
     if len(name) > 120:
         return jsonify({"error": "That name is too long."}), 400
     gallery.name = name
-    _touch_gallery(gallery)
-    _save_fields("galleries", gallery, "name", "updated_at")
+    _save_fields("galleries", gallery, "name")
     return jsonify({"gallery": gallery_payload(
         gallery, _gallery_access(gallery))})
 
@@ -1954,8 +2033,7 @@ def update_gallery_settings(gallery_id):
     _changed = [f for f, old in _before.items()
                 if getattr(gallery, f, None) != old]
     if _changed:
-        _touch_gallery(gallery)
-        _save_fields("galleries", gallery, *_changed, "updated_at")
+        _save_fields("galleries", gallery, *_changed)
     return jsonify({"gallery": gallery_payload(gallery, _gallery_access(gallery))})
 
 
@@ -1975,8 +2053,7 @@ def create_gallery_folder(gallery_id):
                         "folders": gallery_folders(gallery),
                         "gallery": gallery_payload(gallery, _gallery_access(gallery))})
     if _remember_gallery_folder(gallery, name):
-        _touch_gallery(gallery)
-        _save_fields("galleries", gallery, "folders_json", "updated_at")
+        _save_fields("galleries", gallery, "folders_json")
     return jsonify({"ok": True, "folder": name,
                     "folders": gallery_folders(gallery),
                     "gallery": gallery_payload(gallery, _gallery_access(gallery))}), 201
@@ -2005,184 +2082,13 @@ def delete_gallery_folder(gallery_id):
             store().delete_media(item.id)
         else:
             failed += 1
-    if not failed:
-        # Album gone: drop its lock/cover metadata too. (On partial
-        # failure the album still exists via remaining media, so its
-        # lock must stay.)
-        meta = gallery_album_meta(gallery)
-        _set_gallery_album_meta(gallery, {
-            k: v for k, v in meta.items() if k.lower() != folder.lower()})
-    _touch_gallery(gallery)
-    _save_fields("galleries", gallery, "folders_json", "cover_media_id",
-                 "album_meta_json", "updated_at")
+    _save_fields("galleries", gallery, "folders_json", "cover_media_id")
     if failed:
         return jsonify({"ok": False, "error": "Some files could not "
                         "be deleted from storage yet; please retry.",
                         "failed": failed, "folder": folder}), 502
     return jsonify({"ok": True, "deleted": len(items), "folder": folder,
                     "folders": gallery_folders(gallery)})
-
-
-_RESERVED_ALBUM_NAMES = ("all", "all photos", "custom…", "custom...")
-
-
-@app.patch("/api/admin/galleries/<gallery_id>/folder/rename")
-@admin_required("moments")
-def rename_gallery_folder(gallery_id):
-    gallery = _own_gallery_or_none(gallery_id)
-    if gallery is None:
-        return jsonify({"error": "Not your gallery."}), 403
-    data = _json_body()
-    folder = _str_value(data, "folder", 200)
-    new_name = _str_value(data, "new_name", 200)
-    if not new_name or len(new_name) > 80:
-        return jsonify({"error": "Enter a folder name "
-                                 "(max 80 characters)."}), 400
-    if new_name.lower() in _RESERVED_ALBUM_NAMES:
-        return jsonify({"error": "That folder name is reserved."}), 400
-    if new_name.lower() == "general":
-        # Videos stored as General surface as Wedding Videos, so an
-        # album renamed to General would not hold together.
-        return jsonify({"error": "General is a built-in album name."}), 400
-    media = _gallery_media(gallery)
-    canonical = _canonical_album_name(gallery, folder, media)
-    if canonical is None:
-        return jsonify({"error": "Album not found."}), 404
-    conflict = _canonical_album_name(gallery, new_name, media)
-    if conflict is not None and conflict.lower() != canonical.lower():
-        return jsonify({"error": f"An album named {conflict} "
-                                 "already exists."}), 400
-    for item in media:
-        if _album_name_for_media(item).lower() == canonical.lower():
-            # Explicit folder value: renaming Wedding Videos must
-            # also pin videos that only implied it via General/"".
-            item.folder = new_name
-            _save_fields("media", item, "folder")
-    stored, seen = [], set()
-    for name in gallery_stored_folders(gallery):
-        name = new_name if name.lower() == canonical.lower() else name
-        if name.lower() not in seen:
-            seen.add(name.lower()); stored.append(name)
-    gallery.folders_json = json.dumps(stored[:100])
-    meta = gallery_album_meta(gallery)
-    entry = None
-    for key in list(meta):
-        if key.lower() == canonical.lower():
-            entry = meta.pop(key)
-    if entry is not None:
-        meta[new_name] = entry
-    _set_gallery_album_meta(gallery, meta)
-    _touch_gallery(gallery)
-    _save_fields("galleries", gallery, "folders_json", "album_meta_json",
-                 "updated_at")
-    return jsonify({"ok": True, "folder": new_name,
-                    "folders": gallery_folders(gallery),
-                    "gallery": gallery_payload(
-                        gallery, _gallery_access(gallery))})
-
-
-@app.post("/api/admin/galleries/<gallery_id>/folder/lock")
-@admin_required("moments")
-def lock_gallery_folder(gallery_id):
-    gallery = _own_gallery_or_none(gallery_id)
-    if gallery is None:
-        return jsonify({"error": "Not your gallery."}), 403
-    data = _json_body()
-    folder = _str_value(data, "folder", 200)
-    locked = _bool_value(data, "locked")
-    if locked is None:
-        return jsonify({"error": "locked must be true or false."}), 400
-    canonical = _canonical_album_name(gallery, folder)
-    if canonical is None:
-        return jsonify({"error": "Album not found."}), 404
-    meta = gallery_album_meta(gallery)
-    entry = {"locked": False, "cover_media_id": None}
-    for key in list(meta):
-        if key.lower() == canonical.lower():
-            entry = meta.pop(key)
-    entry["locked"] = locked
-    meta[canonical] = entry
-    _set_gallery_album_meta(gallery, meta)
-    _touch_gallery(gallery)
-    _save_fields("galleries", gallery, "album_meta_json", "updated_at")
-    return jsonify({"ok": True, "folder": canonical, "locked": locked,
-                    "gallery": gallery_payload(
-                        gallery, _gallery_access(gallery))})
-
-
-@app.put("/api/admin/galleries/<gallery_id>/folder/cover")
-@admin_required("moments")
-def set_gallery_folder_cover(gallery_id):
-    gallery = _own_gallery_or_none(gallery_id)
-    if gallery is None:
-        return jsonify({"error": "Not your gallery."}), 403
-    data = _json_body()
-    folder = _str_value(data, "folder", 200)
-    if "media_id" not in data:
-        return jsonify({"error": "Send media_id, or null to clear "
-                                 "the album cover."}), 400
-    canonical = _canonical_album_name(gallery, folder)
-    if canonical is None:
-        return jsonify({"error": "Album not found."}), 404
-    media_id = data.get("media_id")
-    cover_id = None
-    if media_id is not None:
-        if not isinstance(media_id, (str, int)):
-            return jsonify({"error": "That photo is not in this album."}), 400
-        item = store().get_media(str(media_id))
-        if item is None or item.gallery_id != gallery.id \
-                or _album_name_for_media(item).lower() != canonical.lower():
-            return jsonify({"error": "That photo is not in this album."}), 400
-        cover_id = item.id
-    meta = gallery_album_meta(gallery)
-    entry = {"locked": False, "cover_media_id": None}
-    for key in list(meta):
-        if key.lower() == canonical.lower():
-            entry = meta.pop(key)
-    entry["cover_media_id"] = cover_id
-    meta[canonical] = entry
-    _set_gallery_album_meta(gallery, meta)
-    _touch_gallery(gallery)
-    _save_fields("galleries", gallery, "album_meta_json", "updated_at")
-    return jsonify({"ok": True, "folder": canonical,
-                    "cover_media_id": cover_id,
-                    "gallery": gallery_payload(
-                        gallery, _gallery_access(gallery))})
-
-
-@app.get("/api/admin/galleries/<gallery_id>/folder/download")
-@admin_required("moments")
-def download_gallery_folder(gallery_id):
-    # Owner/edit only (_own_gallery_or_none): view collaborators
-    # never receive originals, same rule as the admin media list.
-    gallery = _own_gallery_or_none(gallery_id)
-    if gallery is None:
-        return jsonify({"error": "Not your gallery."}), 403
-    folder = (request.args.get("folder") or "").strip()
-    if not folder:
-        return jsonify({"error": "Choose a folder to download."}), 400
-    media = _gallery_media(gallery)
-    canonical = _canonical_album_name(gallery, folder, media)
-    if canonical is None:
-        return jsonify({"error": "Album not found."}), 404
-    files = []
-    for item in media:
-        if _album_name_for_media(item).lower() != canonical.lower():
-            continue
-        media_type = item.media_type or "photo"
-        if media_type == "photo" and item.status != "ready":
-            continue
-        if media_type == "video" and item.status not in ("uploaded", "ready"):
-            continue
-        files.append({
-            "id": item.id,
-            "filename": item.filename,
-            "media_type": media_type,
-            "download_url": gallery_s3.presigned_url(
-                item.s3_key,
-                download_filename=item.filename or "photo.jpg") or "",
-        })
-    return jsonify({"folder": canonical, "files": files})
 
 
 @app.post("/api/admin/galleries/<gallery_id>/media/bulk")
@@ -2220,10 +2126,7 @@ def bulk_gallery_media(gallery_id):
             _remember_gallery_folder(gallery, item.folder)
             _save_fields("media", item, "folder")
         done += 1
-    if done:
-        _touch_gallery(gallery)
-    _save_fields("galleries", gallery, "folders_json", "cover_media_id",
-                 "updated_at")
+    _save_fields("galleries", gallery, "folders_json", "cover_media_id")
     if failed:
         return jsonify({"ok": False, "done": done, "failed": failed,
                         "error": "Some files could not be deleted "
@@ -2263,9 +2166,6 @@ def reorder_gallery_media(gallery_id):
         item.sort_order = index
         _save_fields("media", item, "sort_order")
         done += 1
-    if done:
-        _touch_gallery(gallery)
-        _save_fields("galleries", gallery, "updated_at")
     return jsonify({"ok": True, "ordered": done,
                     "media": [gallery_media_payload(p, admin=True)
                               for p in _gallery_media(gallery)]})
@@ -2392,9 +2292,12 @@ def presign_gallery_media(gallery_id):
             errors.append(f"{filename}: unsupported file type.")
             continue
         item_folder = _effective_folder(folder_name, media_type)
+        owner = _gallery_owner(gallery)
         item = GalleryMedia(
             gallery_id=gallery.id, filename=filename, media_type=media_type,
             status="processing", folder=item_folder, size_bytes=size,
+            wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
+            wm_position=getattr(owner, "wm_default_position", "left") or "left",
         )
         keys = gallery_s3.build_keys(
             item.id, filename, media_type, gallery.slug,
@@ -2465,7 +2368,7 @@ def complete_gallery_media(gallery_id):
             item.status = "uploaded"
         if os.environ.get("DERIVATIVES_SYNC") == "1" and item.status != "ready":
             try:
-                variant = gallery_s3.generate_derivatives(item)
+                variant = _generate_derivatives(item)
                 if variant:
                     item.wm_variant = variant
                 item.status = "ready"
@@ -2541,10 +2444,14 @@ def upload_gallery_media(gallery_id):
             f.stream.seek(0)
         try:
             item_folder = _effective_folder(folder_name, media_type)
+            owner = _gallery_owner(gallery)
             up = gallery_s3.upload_media(
                 f, media_type, gallery.slug,
                 folder_sub=_folder_sub(item_folder),
                 filename=filename, wm_variant=wm_variant,
+                wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
+                wm_position=getattr(owner, "wm_default_position", "left") or "left",
+                logo_bytes=_owner_logo_bytes(owner).get(wm_variant),
             )
         except GalleryStorageError as exc:
             errors.append(f"{f.filename}: {exc}")
@@ -2561,6 +2468,8 @@ def upload_gallery_media(gallery_id):
             s3_key=up["s3_key"], s3_preview_key=up.get("s3_preview_key"),
             s3_full_key=up.get("s3_full_key"),
             wm_variant=up.get("wm_variant") or wm_variant,
+            wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
+            wm_position=getattr(owner, "wm_default_position", "left") or "left",
             poster_status=up.get("poster_status", ""),
         )
         store().put_media(item)
@@ -2631,7 +2540,7 @@ def reprocess_gallery_media(media_id):
     try:
         # Photos: preview/full. Videos: magic validation + poster
         # retry (poster_status none -> ready when extraction works).
-        variant = gallery_s3.generate_derivatives(item)
+        variant = _generate_derivatives(item)
     except GalleryStorageError as exc:
         item.status = "failed"
         item.processing_error = str(exc)[:300]
@@ -2727,7 +2636,7 @@ def set_media_watermark(media_id):
     item.wm_size, item.wm_position = size, position
     item.logo_override = override
     try:
-        variant = gallery_s3.generate_derivatives(item)
+        variant = _generate_derivatives(item)
     except GalleryStorageError as exc:
         item.wm_size, item.wm_position = old_size, old_pos
         item.logo_override = old_override
@@ -2778,7 +2687,7 @@ def set_media_edit(media_id):
     item.wm_size, item.wm_position = size, position
     item.logo_override = override
     try:
-        variant = gallery_s3.generate_derivatives(item)
+        variant = _generate_derivatives(item)
     except GalleryStorageError as exc:
         item.edit_json, item.wm_size, item.wm_position, item.logo_override = old
         return jsonify({"error": str(exc)}), 502
@@ -2814,7 +2723,7 @@ def set_gallery_watermark(gallery_id):
         old_size, old_pos = item.wm_size, getattr(item, "wm_position", "left")
         item.wm_size, item.wm_position = size, position
         try:
-            variant = gallery_s3.generate_derivatives(item)
+            variant = _generate_derivatives(item)
         except GalleryStorageError as exc:
             item.wm_size, item.wm_position = old_size, old_pos
             errors.append(f"{item.filename}: {exc}")
@@ -3883,28 +3792,23 @@ def update_event_user(user_id):
 
 
 def _gallery_cover_media(gallery):
-    """Guest-facing cover: never a photo from a locked album. An
-    explicit cover inside a locked album falls back to the oldest
-    unlocked ready photo (or None when there is none)."""
-    locked = locked_album_names(gallery)
-    cover = None
+    """Chosen DP photo, else oldest ready photo (stable).
+
+    Chosen DP must be a ready photo with a watermarked preview;
+    a processing/video/missing DP falls back instead of yielding
+    an empty cover_url / branded logo share image.
+    """
     if gallery.cover_media_id:
         cover = store().get_media(str(gallery.cover_media_id))
-        if cover is not None and (cover.gallery_id != gallery.id
-                                  or cover.media_type != "photo"
-                                  or (cover.status or "ready") != "ready"
-                                  or not cover.s3_preview_key
-                                  or _album_name_for_media(cover).lower()
-                                  in locked):
-            cover = None
-    if cover is None:
-        items = _gallery_media(gallery)  # newest first
-        photos = [m for m in items if m.media_type == "photo"
-                  and (m.status or "ready") == "ready"
-                  and m.s3_preview_key
-                  and _album_name_for_media(m).lower() not in locked]
-        cover = photos[-1] if photos else None  # oldest ready photo
-    return cover
+        if (cover is not None and cover.gallery_id == gallery.id
+                and cover.media_type == "photo"
+                and (cover.status or "ready") == "ready"
+                and cover.s3_preview_key):
+            return cover
+    items = _gallery_media(gallery)  # newest first
+    photos = [m for m in items if m.media_type == "photo"
+              and (m.status or "ready") == "ready" and m.s3_preview_key]
+    return photos[-1] if photos else None
 
 
 def _gallery_cover_url(gallery):

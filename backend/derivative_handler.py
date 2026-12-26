@@ -55,7 +55,15 @@ def derivative_handler(event, context):
             # generate_derivatives fail-closed validates magic bytes
             # (photo decode / video ftyp etc.) before anything is
             # marked ready; the S3 trigger bypasses /complete.
-            variant = gallery_s3.generate_derivatives(item)
+            gallery = store.get_gallery(item.gallery_id)
+            owner = store.get_user(gallery.admin_id) if gallery else None
+            logos = {
+                "white": gallery_s3.get_object_bytes(
+                    getattr(owner, "wm_logo_white_key", "") or None),
+                "black": gallery_s3.get_object_bytes(
+                    getattr(owner, "wm_logo_black_key", "") or None),
+            } if owner else {}
+            variant = gallery_s3.generate_derivatives(item, logos)
             fields = {
                 "status": "ready",
                 "processing_error": None,
