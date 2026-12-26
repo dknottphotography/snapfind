@@ -122,14 +122,14 @@ class GalleryStorageError(Exception):
     """Raised when a gallery upload/delete cannot be completed."""
 
 
-def corner_variant(image_bytes: bytes, position: str = "left") -> str:
+def corner_variant(image_bytes: bytes = b"", position: str = "left", img=None) -> str:
     """Watermark colour from the photo's bottom-left corner.
 
     Black logo on a bright corner, white on a dark one; white on any
     decode failure. (Moved here from the retired Cloudinary module.)
     """
     try:
-        img = open_image_checked(image_bytes)
+        img = img.copy() if img is not None else open_image_checked(image_bytes)
         img.thumbnail((640, 640))
         img = img.convert("L")
         w, h = img.size
@@ -504,17 +504,18 @@ def detect_existing_logo(img):
             # not turn the feature grid into a 640x30000 loop.
             work = work.crop((0, work.height - 960, work.width, work.height))
         W, H = work.size
-        # Feature channels built once.
-        px = work.load()
-        feat = {"white": [[0] * W for _ in range(H)],
-                "black": [[0] * W for _ in range(H)]}
-        for y in range(H):
-            fw, fb = feat["white"][y], feat["black"][y]
-            for x in range(W):
-                r, g, b = px[x, y][:3]
-                fw[x] = r if r < g and r < b else (g if g < b else b)
-                mx = r if r > g and r > b else (g if g > b else b)
-                fb[x] = 255 - mx
+        # Feature channels built once, in C via ImageChops
+        # (per-pixel Python loop cost ~1s+/photo, 26 Dec 2026):
+        # white = min(R,G,B), black = 255-max(R,G,B).
+        from PIL import ImageChops
+        r_ch, g_ch, b_ch = work.split()[:3]
+        white_ch = ImageChops.darker(ImageChops.darker(r_ch, g_ch), b_ch)
+        black_ch = ImageChops.invert(
+            ImageChops.lighter(ImageChops.lighter(r_ch, g_ch), b_ch))
+        def _rows(ch):
+            data = list(ch.getdata())
+            return [data[y * W:(y + 1) * W] for y in range(H)]
+        feat = {"white": _rows(white_ch), "black": _rows(black_ch)}
         best = (0.0, None)
         margins = tuple(i * 0.005 for i in range(15))  # 0-7%
         for variant in ("white", "black"):
@@ -579,7 +580,7 @@ def detect_existing_logo(img):
     except Exception:
         return (False, 0.0, None)
 
-def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position="left", edit=None, skip_watermark=False, logo_bytes=None):
+def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position="left", edit=None, skip_watermark=False, logo_bytes=None, decoded_img=None):
     """Return (preview_jpeg_bytes, full_jpeg_bytes), both watermarked.
 
     EXIF orientation is respected. Raises GalleryStorageError when the
@@ -593,12 +594,18 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
             f"This photo is over the {MAX_PHOTO_MB} MB limit.")
     fmt = img_size = None
     try:
-        Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
-        img = Image.open(io.BytesIO(image_bytes))
-        fmt, img_size = img.format, img.size
-        check_image_pixels(img)  # before any full decode
-        img = ImageOps.exif_transpose(img)
-        img.load()
+        if decoded_img is not None:
+            # Already decoded + EXIF-transposed by caller
+            # (generate_derivatives decodes once for corner +
+            # logo-detect + derivatives instead of 3x).
+            img = decoded_img.copy()
+        else:
+            Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+            img = Image.open(io.BytesIO(image_bytes))
+            fmt, img_size = img.format, img.size
+            check_image_pixels(img)  # before any full decode
+            img = ImageOps.exif_transpose(img)
+            img.load()
     except GalleryStorageError:
         raise
     except Exception as exc:
@@ -1194,18 +1201,27 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
             raise GalleryStorageError(
                 "This file's content does not match its photo type.")
         position = getattr(media, "wm_position", None) or "left"
-        variant = corner_variant(data, position)
-        # Existing-logo detection on the ORIGINAL (pre-edit): if the
-        # photo already carries the DKNOTT logo, don't print a second.
+        # Decode ONCE (was 3 full decodes: corner, detect,
+        # derivatives — seconds per large photo).
+        decoded = None
         try:
             from PIL import ImageOps as _Ops
-            _probe = _Ops.exif_transpose(open_image_checked(data))
-            detected, score, _pos = detect_existing_logo(_probe)
+            decoded = _Ops.exif_transpose(open_image_checked(data))
         except Exception:
-            detected, score = False, 0.0
+            decoded = None  # make_photo_derivatives raises curated error
+        variant = corner_variant(data, position, img=decoded)
+        # Existing-logo detection on the ORIGINAL (pre-edit): if the
+        # photo already carries the DKNOTT logo, don't print a second.
+        override = getattr(media, "logo_override", "") or ""
+        if override in ("force", "none"):
+            detected, score = False, 0.0  # override decides; skip scan
+        else:
+            try:
+                detected, score, _pos = detect_existing_logo(decoded)
+            except Exception:
+                detected, score = False, 0.0
         media.has_logo = bool(detected)
         media.logo_score = float(score or 0)
-        override = getattr(media, "logo_override", "") or ""
         skip_watermark = override == "none" or (detected and override != "force")
         try:
             edit = json.loads(getattr(media, "edit_json", "{}") or "{}")
@@ -1214,7 +1230,8 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
         custom = (logo_bytes_by_variant or {}).get(variant)
         preview_bytes, full_bytes = make_photo_derivatives(
             data, variant, media.wm_size, position, edit=edit,
-            skip_watermark=skip_watermark, logo_bytes=custom)
+            skip_watermark=skip_watermark, logo_bytes=custom,
+            decoded_img=decoded)
         _put_bytes(client, media.s3_preview_key, preview_bytes,
                    "image/jpeg", tier="preview")
         _put_bytes(client, media.s3_full_key, full_bytes,
