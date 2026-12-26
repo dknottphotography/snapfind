@@ -43,8 +43,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from urllib.parse import quote
+
+from observability import log_exception
 
 IMAGE_EXTS = {"png", "jpg", "jpeg", "webp", "gif"}
 VIDEO_EXTS = {"mp4", "mov", "webm", "m4v"}
@@ -108,13 +111,26 @@ def check_image_pixels(img) -> None:
             f"({w}x{h}); please export it at a smaller size.")
 
 
-def open_image_checked(image_bytes: bytes):
-    """Image.open + pixel cap + load, with Pillow's own bomb guard set."""
-    from PIL import Image
+def open_image_checked(image_bytes: bytes, allow_truncated=False):
+    """Image.open + pixel cap + load, with Pillow's own bomb guard set.
+
+    allow_truncated salvages a JPEG whose final bytes are missing
+    (interrupted camera/card export): Pillow fills the missing tail
+    instead of failing the whole wedding photo. Header/pixel caps
+    still apply before decode."""
+    from PIL import Image, ImageFile
     Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
     img = Image.open(io.BytesIO(image_bytes))
     check_image_pixels(img)
-    img.load()
+    if allow_truncated and img.format == "JPEG":
+        old = ImageFile.LOAD_TRUNCATED_IMAGES
+        ImageFile.LOAD_TRUNCATED_IMAGES = True
+        try:
+            img.load()
+        finally:
+            ImageFile.LOAD_TRUNCATED_IMAGES = old
+    else:
+        img.load()
     return img
 
 
@@ -129,13 +145,16 @@ def corner_variant(image_bytes: bytes = b"", position: str = "left", img=None) -
     decode failure. (Moved here from the retired Cloudinary module.)
     """
     try:
-        img = img.copy() if img is not None else open_image_checked(image_bytes)
-        img.thumbnail((640, 640))
-        img = img.convert("L")
+        if img is None:
+            img = open_image_checked(image_bytes, allow_truncated=True)
         w, h = img.size
         side = max(8, int(w * 0.16))
         x0 = max(0, w - side) if position == "right" else 0
-        patch = img.crop((x0, h - min(h, side), min(w, x0 + side), h)).resize((24, 24))
+        # Crop the corner BEFORE resizing: copying + thumbnailing a
+        # 45-100MP frame just to average 24x24 pixels wasted
+        # 0.1-0.3s and a full-frame copy per photo.
+        patch = img.crop((x0, h - min(h, side), min(w, x0 + side), h))
+        patch = patch.convert("L").resize((24, 24))
         mean = sum(patch.getdata()) / (24 * 24)
         return "black" if mean >= WATERMARK_BRIGHT_THRESHOLD else "white"
     except Exception:
@@ -193,6 +212,24 @@ def configured() -> bool:
 def storage_info() -> dict:
     """Non-secret storage info for /api/health. Never includes keys."""
     return {"s3_bucket": bucket_name() or None, "s3_region": region()}
+
+
+def health_check() -> bool:
+    """Cheap readiness probe using existing ListBucket permission.
+
+    Lists at most one key under branding/ (an allowed prefix in the
+    Lambda policy). This proves bucket reachability + credentials
+    without HeadBucket/Describe permissions or reading photo data.
+    """
+    if not configured():
+        return False
+    client = get_client()
+    list_objects = getattr(client, "list_objects_v2", None)
+    if list_objects is None:
+        # Injected test doubles may model only object operations.
+        return _client_override is not None
+    list_objects(Bucket=bucket_name(), Prefix="branding/", MaxKeys=1)
+    return True
 
 
 def set_client_for_tests(client) -> None:
@@ -367,7 +404,7 @@ def _to_rgb(img):
         background = Image.new("RGB", img.size, (255, 255, 255))
         background.paste(img, mask=img.getchannel("A"))
         return background
-    return img.convert("RGB")
+    return img if img.mode == "RGB" else img.convert("RGB")
 
 
 EDIT_ASPECTS = {"free": None, "1:1": 1.0, "4:3": 4/3, "3:2": 3/2, "16:9": 16/9}
@@ -480,6 +517,38 @@ def apply_image_edit(img, edit):
     return img
 
 
+_LOGO_MASK_PTS_CACHE = {}
+
+
+def _logo_mask_pts(variant, lw):
+    """Sampled (x, y, is_logo) points for a logo mask at width lw,
+    cached across invocations in a warm Lambda container. Building
+    these per photo (34 resize+scan passes) was pure repeat work."""
+    key = (variant, lw)
+    hit = _LOGO_MASK_PTS_CACHE.get(key)
+    if hit is not None:
+        return hit
+    from PIL import Image
+    logo = _load_logo(variant)
+    alpha = logo.getchannel("A")
+    bbox = alpha.getbbox()
+    if not bbox:
+        return None
+    alpha = alpha.crop(bbox)
+    lh = max(6, int(alpha.height * lw / alpha.width))
+    mask = alpha.resize((lw, lh), Image.LANCZOS)
+    mp = mask.load()
+    step = max(1, int((lw * lh / 450) ** 0.5))
+    pts = [(x, y, mp[x, y] > 220)
+           for y in range(0, lh, step) for x in range(0, lw, step)
+           if mp[x, y] > 220 or mp[x, y] < 10]
+    n_logo = sum(1 for _, _, m in pts if m)
+    out = (lh, pts, n_logo) if 20 <= n_logo < len(pts) else None
+    if len(_LOGO_MASK_PTS_CACHE) < 64:
+        _LOGO_MASK_PTS_CACHE[key] = out
+    return out
+
+
 def detect_existing_logo(img):
     """DKNOTT-logo detection in bottom-left/right corners.
 
@@ -495,13 +564,20 @@ def detect_existing_logo(img):
     """
     from PIL import Image
     try:
-        work = _to_rgb(img.copy())
+        # Logo lives in a bottom corner (max 25% width, height
+        # capped at 45% of frame below): crop the bottom 55%
+        # BEFORE any full-frame copy/resize. On a 45MP frame the
+        # old copy+resize cost ~1s before the search even started.
+        src = img
+        if src.height > src.width * 0.55:
+            src = src.crop((0, src.height - int(src.width * 0.55),
+                            src.width, src.height))
+        work = _to_rgb(src)
         if work.width > 640:
-            work = work.resize((640, max(1, int(work.height * 640 / work.width))),
-                               Image.LANCZOS)
+            work = work.resize(
+                (640, max(1, int(work.height * 640 / work.width))),
+                Image.LANCZOS, reducing_gap=3.0)
         if work.height > 960:
-            # Logo lives in a bottom corner; a tall-aspect image must
-            # not turn the feature grid into a 640x30000 loop.
             work = work.crop((0, work.height - 960, work.width, work.height))
         W, H = work.size
         # Feature channels built once, in C via ImageChops
@@ -519,26 +595,14 @@ def detect_existing_logo(img):
         best = (0.0, None)
         margins = tuple(i * 0.005 for i in range(15))  # 0-7%
         for variant in ("white", "black"):
-            logo = _load_logo(variant)
-            alpha = logo.getchannel("A")
-            bbox = alpha.getbbox()
-            if not bbox:
-                continue
-            alpha = alpha.crop(bbox)
             grid = feat[variant]
             for pct in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 25):
                 lw = max(12, int(W * pct / 100))
-                lh = max(6, int(alpha.height * lw / alpha.width))
-                if lh > H * 0.45:
+                cached = _logo_mask_pts(variant, lw)
+                if not cached:
                     continue
-                mask = alpha.resize((lw, lh), Image.LANCZOS)
-                mp = mask.load()
-                step = max(1, int((lw * lh / 450) ** 0.5))
-                pts = [(x, y, mp[x, y] > 220)
-                       for y in range(0, lh, step) for x in range(0, lw, step)
-                       if mp[x, y] > 220 or mp[x, y] < 10]
-                n_logo = sum(1 for _, _, m in pts if m)
-                if n_logo < 20 or n_logo == len(pts):
+                lh, pts, n_logo = cached
+                if lh > H * 0.45:
                     continue
                 for position in ("left", "right"):
                     for mx_frac in margins:
@@ -548,12 +612,11 @@ def detect_existing_logo(img):
                             oy = H - lh - int(my_frac * W)
                             if ox < 0 or oy < 0 or ox + lw > W or oy + lh > H:
                                 continue
-                            logo_sum = bg_sum = 0
+                            logo_sum = bg_sum = sumsq = 0
                             logo_hi = 0
-                            vals = []
                             for x, y, m in pts:
                                 v = grid[oy + y][ox + x]
-                                vals.append(v)
+                                sumsq += v * v
                                 if m:
                                     logo_sum += v
                                     if v > 165:
@@ -567,11 +630,11 @@ def detect_existing_logo(img):
                             diff = lm - bm
                             if color_frac < 0.52 or diff < 28:
                                 continue
-                            mean = (logo_sum + bg_sum) / len(vals)
-                            var = sum((v - mean) ** 2 for v in vals) / len(vals)
+                            mean = (logo_sum + bg_sum) / len(pts)
+                            var = sumsq / len(pts) - mean * mean
                             if var <= 0:
                                 continue
-                            p_frac = n_logo / len(vals)
+                            p_frac = n_logo / len(pts)
                             corr = diff / (var ** 0.5) * (p_frac * (1 - p_frac)) ** 0.5
                             score = min(1.0, corr) * color_frac
                             if score > best[0]:
@@ -598,21 +661,22 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
             # Already decoded + EXIF-transposed by caller
             # (generate_derivatives decodes once for corner +
             # logo-detect + derivatives instead of 3x).
-            img = decoded_img.copy()
+            img = decoded_img  # caller does not reuse it after this
         else:
             Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
             img = Image.open(io.BytesIO(image_bytes))
             fmt, img_size = img.format, img.size
             check_image_pixels(img)  # before any full decode
-            img = ImageOps.exif_transpose(img)
-            img.load()
+            img.close()
+            img = ImageOps.exif_transpose(
+                open_image_checked(image_bytes, allow_truncated=True))
     except GalleryStorageError:
         raise
     except Exception as exc:
         # Curated admin-facing reason only; raw decoder detail goes to
         # logs, not API clients.
-        print(f"[derivative] decode failed fmt={fmt} size={img_size} "
-              f"bytes={len(image_bytes)}: {type(exc).__name__}: {exc}")
+        log_exception("photo_decode_failed", exc, format=fmt,
+                      image_size=str(img_size), bytes=len(image_bytes))
         raise GalleryStorageError(
             "Could not read this photo to create its watermarked copies."
         ) from exc
@@ -622,16 +686,23 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
     # (EXIF/GPS/JPEG comment) so it can never ride along.
     img.info.clear()
 
-    full = img.copy() if skip_watermark else _apply_watermark(img.copy(), variant, size, position, logo_bytes)
-    full_buf = io.BytesIO()
-    full.save(full_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
-
-    preview = img.copy()
-    preview.thumbnail(PREVIEW_MAX, Image.LANCZOS)
+    # Preview first (resize, not copy+thumbnail), then watermark
+    # the full frame in place: at 45-100MP each avoided full-frame
+    # copy is 135-300MB and ~0.1s. optimize=True costs a second
+    # Huffman pass (~3x encode time) for ~3% smaller files; skip
+    # it on the full copy, keep quality identical.
+    scale = min(1.0, PREVIEW_MAX[0] / img.width, PREVIEW_MAX[1] / img.height)
+    preview = img.resize(
+        (max(1, round(img.width * scale)), max(1, round(img.height * scale))),
+        Image.LANCZOS, reducing_gap=3.0) if scale < 1.0 else img.copy()
     if not skip_watermark:
         preview = _apply_watermark(preview, variant, size, position, logo_bytes)
     preview_buf = io.BytesIO()
     preview.save(preview_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+    del preview
+    full = img if skip_watermark else _apply_watermark(img, variant, size, position, logo_bytes)
+    full_buf = io.BytesIO()
+    full.save(full_buf, format="JPEG", quality=JPEG_QUALITY, optimize=False)
     return preview_buf.getvalue(), full_buf.getvalue()
 
 
@@ -793,7 +864,7 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
         raise
     except Exception as exc:
         _delete_keys_best_effort(client, uploaded)
-        print(f"[upload] S3 upload failed: {type(exc).__name__}: {exc}")
+        log_exception("s3_upload_failed", exc)
         raise GalleryStorageError(
             "Upload failed. Please try again; if it keeps failing, "
             "check the storage configuration."
@@ -1149,8 +1220,16 @@ def object_head_bytes(key: str, count: int = 16) -> bytes:
 
 def validate_stored_object(key: str, filename: str, media_type: str):
     """(ok, error) — size cap + magic bytes for a browser-uploaded
-    object, checked at complete time before it can be delivered."""
-    size = object_size(key)
+    object, checked at complete time before it can be delivered.
+    HEAD is retried: S3 read-after-write is strong, but a just-PUT
+    object can still race a slow complete call / transient 5xx."""
+    size = None
+    for attempt in range(3):
+        size = object_size(key)
+        if size is not None:
+            break
+        if attempt < 2:
+            time.sleep(0.4 * (attempt + 1))
     if size is None:
         return False, "upload not found in storage yet."
     cap = max_bytes_for(media_type)
@@ -1171,6 +1250,23 @@ def tag_original(key: str) -> None:
         )
     except Exception:
         pass
+
+
+PERMANENT_ERROR_MARKERS = (
+    "could not read this photo", "too large to process",
+    "content does not match", "over the", "upload rejected",
+    "original photo is missing", "original is missing",
+    "original file is missing", "missing from storage",
+    "no s3 original", "file is empty",
+)
+
+
+def is_permanent_error(exc) -> bool:
+    """True when retrying can never help (corrupt/oversize/missing).
+    Everything else (S3/DynamoDB throttling, 5xx, timeouts, OOM
+    neighbours) is transient: retry invisibly, never a failed tile."""
+    msg = str(exc or "").lower()
+    return any(m in msg for m in PERMANENT_ERROR_MARKERS)
 
 
 def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
@@ -1206,7 +1302,7 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
         decoded = None
         try:
             from PIL import ImageOps as _Ops
-            decoded = _Ops.exif_transpose(open_image_checked(data))
+            decoded = _Ops.exif_transpose(open_image_checked(data, allow_truncated=True))
         except Exception:
             decoded = None  # make_photo_derivatives raises curated error
         variant = corner_variant(data, position, img=decoded)

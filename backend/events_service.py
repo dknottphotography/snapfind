@@ -29,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 import gallery_s3
 from gallery_s3 import GalleryStorageError
+from observability import log_event, log_exception
 
 # Rekognition IndexFaces/SearchFacesByImage accept JPEG/PNG only.
 EVENT_IMAGE_EXTS = {"jpg", "jpeg", "png"}
@@ -231,8 +232,8 @@ def delete_faces(collection_id: str, face_ids) -> bool:
     except Exception as exc:
         if _error_code(exc) == "ResourceNotFoundException":
             return True
-        print(f"[events] delete_faces failed collection={collection_id}: "
-              f"{_error_code(exc)}")
+        log_exception("event_delete_faces_failed", exc,
+                      collection_id=collection_id, aws_error_code=_error_code(exc))
         return False
 
 
@@ -268,10 +269,16 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         raise GalleryStorageError(
             "This file's content does not match its photo type.")
 
-    variant = gallery_s3.corner_variant(data)
+    # Decode once for corner + detect + derivatives (was 3x).
+    _probe = None
     try:
         from PIL import ImageOps as _Ops
-        _probe = _Ops.exif_transpose(gallery_s3.open_image_checked(data))
+        _probe = _Ops.exif_transpose(
+            gallery_s3.open_image_checked(data, allow_truncated=True))
+    except Exception:
+        _probe = None
+    variant = gallery_s3.corner_variant(data, img=_probe)
+    try:
         detected, score, _pos = gallery_s3.detect_existing_logo(_probe)
     except Exception:
         detected, score = False, 0.0
@@ -288,10 +295,11 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         logo = gallery_s3.get_object_bytes(
             getattr(owner, f"wm_logo_{variant}_key", "") or None) if owner else None
     except Exception as logo_exc:
-        print(f"[events] logo lookup failed, built-in logo: {logo_exc}")
+        log_exception("event_logo_lookup_failed", logo_exc)
         logo = None
     preview_bytes, full_bytes = gallery_s3.make_photo_derivatives(
-        data, variant, skip_watermark=bool(detected), logo_bytes=logo)
+        data, variant, skip_watermark=bool(detected), logo_bytes=logo,
+        decoded_img=_probe)
     gallery_s3._put_bytes(client, media.s3_preview_key, preview_bytes,
                           "image/jpeg", tier="preview")
     gallery_s3._put_bytes(client, media.s3_full_key, full_bytes,
@@ -325,8 +333,7 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         media.index_error = None
     except Exception as exc:
         media.index_status = "failed"
-        print(f"[events] indexing failed media={media.id}: "
-              f"{type(exc).__name__}: {exc}")
+        log_exception("event_face_indexing_failed", exc, media_id=media.id)
         media.index_error = "Face indexing failed; please retry."
         media.face_count = 0
         media.face_ids = []
@@ -366,7 +373,7 @@ def process_event_object(store, key: str) -> dict:
                 "index_status": media.index_status,
                 "face_count": media.face_count}
     except Exception as exc:
-        print(f"[events-derivative] {key} failed: {exc}")
+        log_exception("event_derivative_failed", exc)
         return {"key": key, "status": "failed",
                 "error": "Event photo processing failed."}
 
@@ -468,8 +475,8 @@ def delete_event_everything(store, event) -> dict:
         except EventServiceError as exc:
             collection_error = "Face collection deletion failed."
     if collection_error:
-        print(f"[events] collection delete failed event={event.slug}: "
-              f"{collection_error}; rows kept for retry")
+        log_event("error", "event_collection_delete_failed",
+                  event_id=event.id, error=collection_error)
         return {"slug": event.slug, "media_deleted": 0,
                 "orphan_objects_swept": 0, "collection_deleted": False,
                 "collection_error": collection_error, "deleted": False}
@@ -481,8 +488,7 @@ def delete_event_everything(store, event) -> dict:
     if not (s3_ok and sweep_ok):
         # Keep every row (tombstone) so admin delete / daily expiry
         # retries instead of orphaning objects with no record.
-        print(f"[events] S3 delete incomplete event={event.slug}; "
-              "rows kept for retry")
+        log_event("error", "event_s3_delete_incomplete", event_id=event.id)
         return {"slug": event.slug, "media_deleted": 0,
                 "orphan_objects_swept": orphans,
                 "collection_deleted": collection_deleted,
@@ -510,8 +516,8 @@ def expire_events(store, now: datetime = None) -> list:
             if is_expired(event, now):
                 summaries.append(delete_event_everything(store, event))
         except Exception as exc:
-            print(f"[events-expiry] event={getattr(event, 'slug', '?')} "
-                  f"failed: {type(exc).__name__}: {exc}")
+            log_exception("event_expiry_failed", exc,
+                          event_id=getattr(event, "id", None))
             summaries.append({"slug": getattr(event, "slug", None),
                               "deleted": False,
                               "error": "Expiry failed; will retry."})

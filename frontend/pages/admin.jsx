@@ -221,6 +221,7 @@ export default function AdminPage() {
 
   // ---- couple's gallery ----
   const [galleryMedia, setGalleryMedia] = useState([]);
+  const [reuploadFiles, setReuploadFiles] = useState([]);
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryUploading, setGalleryUploading] = useState(false);
   const [galleryProgress, setGalleryProgress] = useState(null);
@@ -546,7 +547,13 @@ export default function AdminPage() {
           (m) => (m.folder || "General") === activeFolderFilter
         );
   // Media search matches photo filename or its folder name.
+  const failedMedia = [
+    ...reuploadFiles.filter((e) => activeFolderFilter === "All" || !e.folder || e.folder === activeFolderFilter)
+      .map((e) => ({ filename: e.filename })),
+    ...folderFilteredMedia.filter((m) => m.status === "failed" && !m.transient),
+  ].filter((e,i,a)=>a.findIndex(x=>x.filename===e.filename)===i);
   const visibleGalleryMedia = folderFilteredMedia.filter((m) =>
+    m.status !== "failed" &&
     (detailTab !== "videos" || m.media_type === "video") &&
     matchesQuery(mediaSearch, m.filename, m.folder || "General"))
     .slice().sort((a, b) => {
@@ -654,8 +661,13 @@ export default function AdminPage() {
       const data = await listGalleryMedia(galleryId);
       if (req !== galleryRequestRef.current) return; // a newer gallery won
       mediaFetchedAtRef.current = Date.now();
+      setReuploadFiles(data.reupload_files || data.gallery?.reupload_files || []);
       if (clearBrokenOnRefreshRef.current) { clearBrokenOnRefreshRef.current = false; setBrokenPreviewIds(new Set()); }
-      setGalleryMedia(data.media || []);
+      setGalleryMedia((prev) => {
+        const server = data.media || [];
+        const locals = prev.filter((m) => m.local_preview);
+        return locals.length ? [...locals, ...server] : server;
+      });
       setGalleries((prev) =>
         prev.map((g) =>
           g.id === galleryId
@@ -730,7 +742,7 @@ export default function AdminPage() {
     prevGalleryIdRef.current = selectedGalleryId;
     if (prev && prev !== selectedGalleryId) {
       galleryRequestRef.current += 1; // invalidate in-flight media loads
-      setGalleryMedia([]);
+      setGalleryMedia([]); setReuploadFiles([]);
       if (!demoAdmin) setGalleryLoading(true);
     }
     setBulkFolder("");
@@ -1268,7 +1280,10 @@ export default function AdminPage() {
         if (wmEditingId === m.id) startPreview(data.media);
       }
     } catch (err) {
-      if (err.data?.media) setGalleryMedia((prev) => prev.map((p) => (p.id === m.id ? err.data.media : p)));
+      if (err.data?.removed) {
+        setGalleryMedia((prev) => prev.filter((p) => p.id !== m.id));
+        setReuploadFiles(err.data.reupload_files || [{filename:m.filename,folder:m.folder||""}]);
+      } else if (err.data?.media) setGalleryMedia((prev) => prev.map((p) => (p.id === m.id ? err.data.media : p)));
       setError(`${m.filename}: ${err.message}`);
     } finally { setReprocessingId(null); }
   };
@@ -1287,6 +1302,9 @@ export default function AdminPage() {
       for (;;) {
         const data = await reprocessFailedGalleryMedia(selectedGalleryId, folder, exclude);
         const updated = data.media || [];
+        if (data.reupload_files) setReuploadFiles(data.reupload_files);
+        const removedNames = new Set(data.removed_filenames || []);
+        if (removedNames.size) setGalleryMedia((prev) => prev.filter((x) => !removedNames.has(x.filename) || x.status === "ready"));
         if (!updated.length) break;
         setGalleryMedia((prev) => prev.map((x) => updated.find((u) => u.id === x.id) || x));
         setBrokenPreviewIds((prev) => {
@@ -1306,11 +1324,43 @@ export default function AdminPage() {
         : stillFailed
           ? `Retry finished: ${fixed} fixed, ${stillFailed} still failed.`
           : `Retry finished: ${fixed} photo(s) fixed.`);
-      if (stillFailed) setError(`${stillFailed} photo(s) still failed — check the reason on each tile.`);
+      if (stillFailed) setError(`Please re-upload the photo(s) listed above.`);
     } catch (err) {
-      setError(`Retry all stopped after ${done}/${total}: ${err.message}. Tap Retry all failed to continue.`);
+      setError(`Auto-retry stopped: ${err.message}`);
     } finally { setRetryAll(null); }
   };
+
+  // Auto-retry transient failures invisibly: a failed/uploaded
+  // photo whose error can succeed on retry is re-queued without
+  // the photographer tapping anything (max 3 rounds per set,
+  // 45s apart). Permanent failures (missing/corrupt) wait for
+  // the re-upload prompt instead.
+  const autoRetryRef = useRef({ signature: "", rounds: 0, at: 0 });
+  useEffect(() => {
+    if (!selectedGalleryId || demoAdmin || retryAll || galleryUploading) return;
+    const stuck = galleryMedia.filter((m) =>
+      m.media_type !== "video" && !m.local_preview &&
+      ((m.status === "failed" && m.transient) || m.status === "uploaded"));
+    if (!stuck.length) return;
+    const signature = stuck.map((m) => m.id).sort().join(",");
+    const now = Date.now();
+    const state = autoRetryRef.current;
+    if (state.signature !== signature) {
+      autoRetryRef.current = { signature, rounds: 0, at: 0 };
+    }
+    if (autoRetryRef.current.rounds >= 3) {
+      const t2=setTimeout(()=>refreshGallery(selectedGalleryId,true),3000);
+      return ()=>clearTimeout(t2);
+    }
+    if (now - autoRetryRef.current.at < 45000) return;
+    const t = setTimeout(() => {
+      autoRetryRef.current.rounds += 1;
+      autoRetryRef.current.at = Date.now();
+      handleRetryAllFailed();
+    }, 3000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGalleryId, galleryMedia, retryAll, galleryUploading]);
 
   const handleApplyWatermark = async (scope) => {
     if (demoBlocked("applying photo edits")) return;
@@ -1418,6 +1468,31 @@ export default function AdminPage() {
     setGalleryProgress({ done: 0, total: files.length, fileName: "Preparing…", loaded: 0, fileTotal: 1 });
     setError("");
     const targetFolder = effectiveGalleryFolder();
+    // Instant preview: local object-URL tiles appear in the album
+    // immediately, before any upload/processing finishes.
+    const localTiles = files
+      .filter((f) => (f.type || "").startsWith("image/"))
+      .map((f, i) => ({
+        id: `local-${Date.now()}-${i}-${f.name}`,
+        filename: f.name,
+        media_type: "photo",
+        status: "processing",
+        folder: targetFolder || "General",
+        display_url: URL.createObjectURL(f),
+        url: "",
+        local_preview: true,
+        width: 0, height: 0,
+      }));
+    if (localTiles.length) {
+      setGalleryMedia((prev) => [...localTiles, ...prev]);
+    }
+    const clearLocalTiles = () => {
+      localTiles.forEach((t) => { try { URL.revokeObjectURL(t.display_url); } catch {} });
+      if (localTiles.length) {
+        const ids = new Set(localTiles.map((t) => t.id));
+        setGalleryMedia((prev) => prev.filter((m) => !ids.has(m.id)));
+      }
+    };
     try {
       const data = await uploadGalleryMediaProgress(
         selectedGalleryId,
@@ -1434,7 +1509,12 @@ export default function AdminPage() {
         },
         targetFolder
       );
-      setGalleryMedia((prev) => [...(data.media || []), ...prev]);
+      clearLocalTiles();
+      setGalleryMedia((prev) => {
+        const server = data.media || [];
+        const serverIds = new Set(server.map((m) => m.id));
+        return [...server, ...prev.filter((m) => !serverIds.has(m.id))];
+      });
       setGalleries((prev) =>
         prev.map((g) =>
           g.id === selectedGalleryId
@@ -1452,9 +1532,10 @@ export default function AdminPage() {
           ? `Upload stopped — ${savedCount} of ${files.length} saved.`
           : errs.length
             ? `Saved ${savedCount} of ${files.length}. ${errs[0]}`
-            : `Uploaded ${savedCount} file${savedCount === 1 ? "" : "s"}${targetFolder ? ` in the ${targetFolder} folder` : ""}.${processingCount ? " Previews are being prepared — refresh shortly to see them." : ""}`
+            : `Uploaded ${savedCount} file${savedCount === 1 ? "" : "s"}${targetFolder ? ` in the ${targetFolder} folder` : ""}.`
       );
     } catch (err) {
+      clearLocalTiles();
       setError(err.message);
     } finally {
       setGalleryUploading(false);
@@ -2822,12 +2903,12 @@ label,
                         )}
                         {canEditGallery && (() => {
                           const failedCount = folderFilteredMedia.filter(
-                            (m) => ["failed", "uploaded", "processing"].includes(m.status)).length;
-                          if (!failedCount && !retryAll) return null;
+                            (m) => m.status === "failed" && m.transient).length;
+                          if (!retryAll) return null;
                           return (
                             <button type="button" disabled={!!retryAll} onClick={handleRetryAllFailed}
                               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#B32626] px-4 text-sm font-bold text-white shadow-soft transition hover:brightness-110 disabled:opacity-70">
-                              {retryAll ? `Retrying ${retryAll.done}/${retryAll.total}…` : `Retry all failed (${failedCount})`}
+                              {`Auto-retrying ${retryAll.done}/${retryAll.total}…`}
                             </button>
                           );
                         })()}
@@ -2969,6 +3050,12 @@ label,
                               onClick={() => setAddAlbumMenuOpen(false)}>Cancel</button>
                           </div>
                         )}
+                      {failedMedia.length > 0 && (
+                        <div role="alert" className="mt-4 rounded-[14px] border border-[#E5B4B4] bg-[#FDF0F0] px-4 py-3 text-sm text-[#7A1F1F]">
+                          <strong>Please re-upload {failedMedia.length} photo{failedMedia.length === 1 ? "" : "s"}:</strong>{" "}
+                          {failedMedia.map((m) => m.filename).join(", ")}
+                        </div>
+                      )}
                       <MasonryGrid
                         breakpoints={[[1536, 7], [1280, 6], [1024, 5], [640, 4], [0, 2]]}
                         key={`grid-${diffuseNonce}`}
@@ -3020,9 +3107,9 @@ label,
                             key={m.id}
                             className="group relative overflow-hidden rounded-[10px]"
                           >
-                            {m.media_type !== "video" && (m.status === "failed" || (!(m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
+                            {m.media_type !== "video" && ((m.status === "failed" && !(m.display_url || m.url)) || (!(m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
                               <div className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-2 rounded-[10px] bg-[#FDF0F0] px-3 text-center">
-                                <span className="text-sm font-bold text-[#B32626]">Preview failed</span>
+                                <span className="text-sm font-bold text-[#B32626]">{m.needs_reupload ? "Please re-upload this photo" : "Preview failed"}</span>
                                 <span className="max-w-full truncate text-xs" style={{ color: "var(--ws-muted)" }}>{m.filename}</span>
                                 {m.processing_error && <span className="line-clamp-3 text-[11px] leading-snug text-[#8A4B4B]">{m.processing_error}</span>}
                                 {canEditGallery && (
@@ -3037,9 +3124,6 @@ label,
                                 className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-1 rounded-[10px] px-3 text-center"
                                 style={{ backgroundColor: "#FAF7F2" }}
                               >
-                                <span className="text-sm font-medium" style={{ color: "var(--ws-text)" }}>
-                                  Processing…
-                                </span>
                                 <span className="max-w-full truncate text-xs" style={{ color: "var(--ws-muted)" }}>
                                   {m.filename}
                                 </span>
@@ -3099,18 +3183,10 @@ label,
                                 {selectedMedia.includes(m.id) ? "✓" : ""}
                               </button>
                             )}
-                            {m.status === "processing" && !(m.display_url || m.url) && (
-                              <span
-                                className="absolute left-2 top-2 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
-                                style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
-                              >
-                                Processing
-                              </span>
-                            )}
-                            {m.media_type !== "video" && m.status !== "processing" && m.status !== "uploaded" && (brokenPreviewIds.has(m.id) || m.preview_fallback === "original") && (
+                            {m.media_type !== "video" && m.status === "failed" && !m.transient && (brokenPreviewIds.has(m.id) || m.preview_fallback === "original") && (
                               <span className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-1.5">
                                 <span className="max-w-full truncate rounded-full bg-[#B32626] px-2 py-0.5 text-[10px] font-bold text-white" title={m.processing_error || "Watermarked preview missing — showing original"}>
-                                  {m.status === "failed" ? "Failed · original" : "Preview missing · original"}
+                                  {m.needs_reupload ? "Re-upload needed" : "Preview missing · original"}
                                 </span>
                                 {canEditGallery && (
                                 <button type="button" disabled={reprocessingId === m.id} onClick={() => handleReprocess(m)}

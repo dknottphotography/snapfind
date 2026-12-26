@@ -1,3 +1,5 @@
+import { reportClientError } from "./errorReporting";
+
 // Central API client for the Moments / Dknott Events backend (AWS Lambda + API Gateway,
 // DynamoDB for records, private S3 bucket for gallery media).
 // Backend base URL: NEXT_PUBLIC_API_URL (production: the SAM stack's
@@ -188,11 +190,32 @@ async function api(path, { method = "GET", body, formData, product, headers: ext
     payload = JSON.stringify(body);
   }
 
-  const res = await fetch(`${API_URL}${path}`, {
-    method,
-    headers,
-    body: payload,
-  });
+  const requestId =
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID().replace(/-/g, "")
+      : `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 18)}`;
+  headers["X-Request-Id"] = requestId;
+  let res;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method,
+      headers,
+      body: payload,
+    });
+  } catch (networkErr) {
+    // Offline / DNS / gateway unreachable: report once (deduped in
+    // errorReporting), then preserve the original failure for the UI.
+    if (path !== "/api/client-errors") {
+      reportClientError({
+        type: "api_network_error",
+        message: `${method} ${path.split("?")[0]} network failure`,
+        stack: networkErr?.stack || "",
+        requestId,
+      });
+    }
+    networkErr.requestId = requestId;
+    throw networkErr;
+  }
 
   const text = await res.text();
   let data = null;
@@ -219,6 +242,16 @@ async function api(path, { method = "GET", body, formData, product, headers: ext
     err.status = res.status;
     err.data = data;
     err.retryAfter = data?.retry_after ?? null;
+    err.code = data?.code || null;
+    err.requestId = data?.request_id || res.headers.get("X-Request-Id") || requestId;
+    if (res.status >= 500 && path !== "/api/client-errors") {
+      reportClientError({
+        type: "api_5xx",
+        message: `${method} ${path.split("?")[0]} returned ${res.status}`,
+        status: res.status,
+        requestId: err.requestId,
+      });
+    }
     throw err;
   }
   return data;
@@ -625,7 +658,7 @@ function uploadErrorText(err, fallbackName) {
 
 // PUT one file to its presigned S3 URL. Resolves "ok" | "cancelled",
 // rejects with an Error for this file only.
-function putFileToS3(file, upload, report, hooks) {
+function putFileToS3Once(file, upload, report, hooks) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", upload.upload_url);
@@ -641,23 +674,59 @@ function putFileToS3(file, upload, report, hooks) {
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve("ok");
+      } else if (xhr.status === 412) {
+        // If-None-Match: object already landed (earlier attempt
+        // succeeded, response was lost) — that is success.
+        resolve("ok");
       } else {
         // S3 errors are XML: <Error><Code>..</Code><Message>..</Message>
         const m = /<Message>([^<]+)<\/Message>/.exec(xhr.responseText || "");
-        reject(
-          new Error(
-            `${file.name}: storage rejected the upload (HTTP ${xhr.status}${m ? ` — ${m[1]}` : ""})`
-          )
+        reportClientError({
+          type: "s3_upload_error",
+          message: `Direct storage upload returned ${xhr.status}`,
+          status: xhr.status,
+        });
+        const err = new Error(
+          `${file.name}: storage rejected the upload (HTTP ${xhr.status}${m ? ` — ${m[1]}` : ""})`
         );
+        err.status = xhr.status;
+        reject(err);
       }
     };
-    xhr.onerror = () =>
+    xhr.onerror = () => {
+      reportClientError({ type: "s3_upload_network_error", message: "Direct storage upload network failure" });
       reject(new Error(`${file.name}: upload failed — check your connection.`));
-    xhr.ontimeout = () =>
+    };
+    xhr.ontimeout = () => {
+      reportClientError({ type: "s3_upload_timeout", message: "Direct storage upload timed out" });
       reject(new Error(`${file.name}: upload timed out — try again.`));
+    };
     report(file, 0, file.size);
     xhr.send(file);
   });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Resumable-enough upload: transient network/5xx/429 PUT failures
+// retry with backoff (same presigned URL, If-None-Match makes a
+// replay after a lost success response return 412 = ok above).
+// Permanent 4xx (bad type/size/signature) fail immediately.
+async function putFileToS3(file, upload, report, hooks) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (hooks && hooks.isCancelled && hooks.isCancelled()) return "cancelled";
+    try {
+      return await putFileToS3Once(file, upload, report, hooks);
+    } catch (err) {
+      lastErr = err;
+      const status = err.status || 0;
+      const transient = !status || status === 429 || status >= 500;
+      if (!transient || attempt === 3) throw err;
+      await sleep(800 * 2 ** attempt);
+    }
+  }
+  throw lastErr;
 }
 
 export async function uploadGalleryMediaProgress(galleryId, files, onProgress, hooks, folder) {
@@ -777,7 +846,7 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
     // files are saved instead of orphaned in the bucket.
     if (uploadedIds.length) {
       let lastErr = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < 4; attempt++) {
         try {
           const data = await api(
             `/api/admin/galleries/${encodeURIComponent(galleryId)}/media/complete`,
@@ -792,6 +861,7 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
           break;
         } catch (err) {
           lastErr = err;
+          if (attempt < 3) await sleep(800 * 2 ** attempt);
         }
       }
       if (lastErr) {

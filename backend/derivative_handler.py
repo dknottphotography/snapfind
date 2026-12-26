@@ -9,12 +9,29 @@ no derivatives, no face indexing, no expiry deletion.
 
 Handler: derivative_handler.derivative_handler (template.yaml).
 """
+import json
 import urllib.parse
 
 import events_service
 import gallery_s3
+from observability import log_event, log_exception
 from store import get_store
 
+
+def _remove_failed(store,item):
+    if gallery_s3.configured() and not gallery_s3.delete_media([item.s3_key,item.s3_preview_key,item.s3_full_key]):
+        return False
+    gallery=store.get_gallery(item.gallery_id)
+    if gallery and gallery.cover_media_id==item.id:
+        store.update_fields("galleries",gallery.id,{"cover_media_id":None})
+    store.delete_media(item.id)
+    if gallery:
+        try: entries=json.loads(getattr(gallery,"reupload_json","[]") or "[]")
+        except Exception: entries=[]
+        e={"filename":item.filename or "photo","folder":item.folder or ""}
+        if e not in entries: entries.append(e)
+        store.update_fields("galleries",gallery.id,{"reupload_json":json.dumps(entries[-500:])})
+    return True
 
 def _process_gallery_media(store, item, force=False):
     """Generate derivatives for one gallery media item.
@@ -44,13 +61,14 @@ def _process_gallery_media(store, item, force=False):
                         getattr(owner, "wm_logo_black_key", "") or None),
                 }
         except Exception as logo_exc:
-            print(f"[derivative] logo lookup failed, built-in logo: {logo_exc}")
+            log_exception("derivative_logo_lookup_failed", logo_exc, media_id=item.id)
             logos = {}
         variant = gallery_s3.generate_derivatives(item, logos)
         fields = {
             "status": "ready",
             "processing_error": None,
             "reprocess_queued_at": None,
+            "processing_attempts": 0,
             "has_logo": bool(getattr(item, "has_logo", False)),
             "logo_score": float(getattr(item, "logo_score", 0) or 0),
             "poster_status": getattr(item, "poster_status", "") or "",
@@ -66,20 +84,25 @@ def _process_gallery_media(store, item, force=False):
         return {"key": item.s3_key, "status": "ready",
                 "poster_status": fields["poster_status"]}
     except Exception as exc:
-        # Record failed + reason (was: stuck "uploaded" forever,
-        # blank tile, no explanation). Admin Retry reprocesses.
-        # Never fail the whole batch.
+        attempts=int(getattr(item,"processing_attempts",0) or 0)+1
+        if not gallery_s3.is_permanent_error(exc) and attempts<3:
+            # Transient: count round, re-raise for Lambda retry.
+            # Success stays; only exhausted/permanent is removed.
+            try: store.update_fields("media",item.id,{"processing_attempts":attempts})
+            except Exception: pass
+            log_exception("derivative_transient_retry", exc,
+                          media_id=item.id, gallery_id=item.gallery_id)
+            raise
+        log_exception("derivative_failed", exc, media_id=item.id, gallery_id=item.gallery_id)
+        if _remove_failed(store,item):
+            return {"key":item.s3_key,"status":"removed","filename":item.filename,
+                    "error":"Please re-upload this photo."}
         try:
-            store.update_fields("media", item.id, {
-                "status": "failed",
-                "processing_error": str(exc)[:300],
-                "reprocess_queued_at": None,
-            })
-        except Exception:
-            pass
-        print(f"[derivative] {item.s3_key} failed: {exc}")
-        return {"key": item.s3_key, "status": "failed",
-                "error": "Derivative generation failed."}
+            store.update_fields("media",item.id,{"status":"failed",
+                "processing_error":str(exc)[:300],"reprocess_queued_at":None,
+                "processing_attempts":attempts})
+        except Exception: pass
+        return {"key":item.s3_key,"status":"failed","error":"Derivative generation failed."}
 
 
 def derivative_handler(event, context):
@@ -89,7 +112,7 @@ def derivative_handler(event, context):
             (event or {}).get("detail-type") == "Scheduled Event":
         expired = events_service.expire_events(store)
         for summary in expired:
-            print(f"[events-expiry] {summary}")
+            log_event("info", "events_expiry", summary=str(summary)[:500])
         return {"expired": expired}
     # Async reprocess queued by the API Lambda (admin Retry /
     # Retry-all): generation happens here (300s), not in the 29s

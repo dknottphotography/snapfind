@@ -518,6 +518,19 @@ class GalleryFeaturesTest(unittest.TestCase):
             buf.getvalue(), "white", 9, "left", skip_watermark=True)
         self.assertTrue(preview and full)
 
+    def test_truncated_jpeg_salvaged(self):
+        # Interrupted export: final JPEG bytes missing. Derivatives
+        # salvage instead of failing the whole photo.
+        import io as _io
+        from PIL import Image
+        import gallery_s3
+        buf = _io.BytesIO()
+        Image.new("RGB", (2000, 1500), (80, 120, 90)).save(buf, "JPEG")
+        data = buf.getvalue()
+        preview, full = gallery_s3.make_photo_derivatives(
+            data[:len(data) // 2], "white")
+        self.assertTrue(preview and full)
+
     def test_broken_photo_failed_state_fallback_and_reprocess(self):
         import io as _io
         from PIL import Image
@@ -535,42 +548,45 @@ class GalleryFeaturesTest(unittest.TestCase):
                              headers=self.h)
         self.assertEqual(r.status_code, 422, r.get_json())
         self.assertIn("does not match its photo type", r.get_json()["error"])  # magic-byte rejection
-        saved = self.store.get_media(m.id)
-        self.assertEqual(saved.status, "failed")
-        self.assertTrue(saved.processing_error)
-        # Admin payload: error + original fallback, never blank.
-        admin = self.client.get(
+        # Permanent failure: row + derivatives removed, filename
+        # kept only in re-upload notice (not hidden in album).
+        self.assertIsNone(self.store.get_media(m.id))
+        self.assertNotIn(m.s3_key, self.s3.objects)
+        payload = self.client.get(
             f"/api/admin/galleries/{self.g['id']}/media",
-            headers=self.h).get_json()["media"]
-        broken = [x for x in admin if x["id"] == m.id][0]
-        self.assertEqual(broken["status"], "failed")
-        self.assertTrue(broken["processing_error"])
-        self.assertEqual(broken["display_url"], broken["clean_url"])
-        self.assertEqual(broken["preview_fallback"], "original")
-        # Guests never see the failed photo or its original.
+            headers=self.h).get_json()
+        self.assertNotIn(m.id,[x["id"] for x in payload["media"]])
+        self.assertIn("photo1.jpg",[e["filename"] for e in payload["reupload_files"]])
+        # Guests never see removed photo.
         self._pins()
         token = self._unlock("4021").get_json()["token"]
         guest = self.client.get(
             f"/api/gallery/{self.g['slug']}/media",
             headers={"Authorization": f"Bearer {token}"}).get_json()
         self.assertNotIn(m.id, [x["id"] for x in guest["media"]])
-        # Fix original in S3 -> retry succeeds, preview created.
-        buf = _io.BytesIO()
-        Image.new("RGB", (800, 1000), (90, 30, 50)).save(buf, format="JPEG")
-        self.s3.objects[m.s3_key] = (buf.getvalue(), "image/jpeg")
-        r = self.client.post(f"/api/admin/gallery-media/{m.id}/reprocess",
-                             headers=self.h)
-        self.assertEqual(r.status_code, 200, r.get_json())
-        self.assertEqual(r.get_json()["media"]["status"], "ready")
-        self.assertIsNone(r.get_json()["media"]["processing_error"])
-        self.assertIn(m.s3_preview_key, self.s3.objects)
-        self.assertIn(m.s3_full_key, self.s3.objects)
-        # Missing original -> clear reason.
-        del self.s3.objects[m.s3_key]
-        r = self.client.post(f"/api/admin/gallery-media/{m.id}/reprocess",
-                             headers=self.h)
-        self.assertEqual(r.status_code, 422)
-        self.assertIn("missing from storage", r.get_json()["error"])
+        # Existing missing-original failed rows (DSC_*.JPG case)
+        # are removed on next admin list, safely.
+        missing = GalleryMedia(gallery_id=self.g["id"], filename="DSC_6551.JPG",
+            status="failed", folder="WEDDING",
+            processing_error="Original file is missing from storage — re-upload this file.",
+            s3_key="originals/DSC_6551.JPG",
+            s3_preview_key="previews/DSC_6551-p.jpg",
+            s3_full_key="previews/DSC_6551-f.jpg")
+        self.store.put_media(missing)
+        self.s3.objects[missing.s3_preview_key]=(b"x","image/jpeg")
+        payload=self.client.get(f"/api/admin/galleries/{self.g['id']}/media",headers=self.h).get_json()
+        self.assertIsNone(self.store.get_media(missing.id))
+        self.assertNotIn(missing.s3_preview_key,self.s3.objects)
+        self.assertIn("DSC_6551.JPG",payload["removed_filenames"])
+        self.assertIn("DSC_6551.JPG",[e["filename"] for e in payload["reupload_files"]])
+        # Transient exhausted after 3 rounds also removed on list.
+        tired = GalleryMedia(gallery_id=self.g["id"], filename="tired.jpg",
+            status="failed", processing_error="timeout", processing_attempts=3,
+            s3_key="originals/tired.jpg")
+        self.store.put_media(tired);self.s3.objects[tired.s3_key]=(b"x","image/jpeg")
+        payload=self.client.get(f"/api/admin/galleries/{self.g['id']}/media",headers=self.h).get_json()
+        self.assertIsNone(self.store.get_media(tired.id))
+        self.assertIn("tired.jpg",[e["filename"] for e in payload["reupload_files"]])
 
 
     def test_bulk_reprocess_failed_batches_and_excludes(self):
@@ -613,15 +629,14 @@ class GalleryFeaturesTest(unittest.TestCase):
                              json={"folder": "Wedding", "limit": 5})
         d = r.get_json()
         self.assertEqual(d["remaining"], 0)
-        self.assertEqual(len(d["failures"]), 1)
-        self.assertEqual(d["failures"][0]["id"], bad.id)
+        self.assertIn("bulkbad.jpg",[e["filename"] for e in d["reupload_files"]])
         for mid in ids:
             self.assertEqual(self.store.get_media(mid).status, "ready")
-        self.assertEqual(self.store.get_media(bad.id).status, "failed")
+        self.assertIsNone(self.store.get_media(bad.id))  # permanent removed
         self.assertEqual(self.store.get_media(other.id).status, "failed")
         # Excluded failures are not retried again (loop terminates).
         r = self.client.post(url, headers=self.h, json={
-            "folder": "Wedding", "exclude_ids": [bad.id]})
+            "folder": "Wedding", "exclude_ids": []})
         self.assertEqual(r.get_json()["processed"], 0)
         # Unauthenticated rejected.
         r = self.client.post(url, json={"folder": "Wedding"})

@@ -473,8 +473,8 @@ export default function CoupleGallery() {
     showToast(original ? "Downloading original…" : "Downloading optimized copy…");
   };
 
-  const photos = media.filter((m) => m.media_type !== "video");
-  const videos = media.filter((m) => m.media_type === "video");
+  const photos = media.filter((m) => m.media_type !== "video" && m.status !== "failed");
+  const videos = media.filter((m) => m.media_type === "video" && m.status !== "failed");
   const favItems = media.filter((m) => favs.includes(m.id));
 
   // Folders, in the order their first photo was uploaded (oldest first);
@@ -503,7 +503,7 @@ export default function CoupleGallery() {
     return items[0] ? videoPoster(items[0]) || null : null;
   };
 
-  const searchedMedia = media.filter((m) =>
+  const searchedMedia = media.filter((m) => m.status !== "failed" &&
     matchesQuery(guestSearch, m.filename, m.folder || "General",
       m.media_type === "video" ? "video videos" : "photo photos"));
   const searchedFolders = folders.filter(([name]) =>

@@ -455,7 +455,10 @@ class HardeningTest(unittest.TestCase):
         self.assertTrue(resp.headers["X-Request-Id"])
         resp = self.client.get("/api/does-not-exist")
         self.assertEqual(resp.status_code, 404)
-        self.assertEqual(resp.get_json(), {"error": "Not found."})
+        body = resp.get_json()
+        self.assertEqual(body["error"], "Not found.")
+        self.assertEqual(body["code"], "not_found")
+        self.assertEqual(body["request_id"], resp.headers["X-Request-Id"])
 
     def test_host_allowlist_for_share_urls(self):
         resp = self.client.get(

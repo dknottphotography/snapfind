@@ -25,7 +25,7 @@ from functools import wraps
 
 import jwt
 import qrcode
-from flask import Flask, request, jsonify, send_file, abort
+from flask import Flask, g, request, jsonify, send_file, abort
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
 
@@ -34,6 +34,7 @@ import gallery_s3
 from events_service import EventServiceError, SelfieError
 from gallery_s3 import GalleryStorageError
 from config import Config, is_production
+from observability import log_event, log_exception, sanitize_text
 from store import (
     PRODUCTS, CoupleGallery, Event, EventMedia, GalleryMedia, User,
     decrypt_pin_display, get_store, migrate_pin_displays,
@@ -53,6 +54,21 @@ _cors_origins = _cors_env or (
 CORS(app, resources={r"/api/*": {"origins": _cors_origins}})
 
 
+# ------------------------------------------------------- observability
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
+
+
+@app.before_request
+def _start_request():
+    supplied = (request.headers.get("X-Request-Id") or "").strip()
+    g.request_id = supplied if _REQUEST_ID_RE.fullmatch(supplied) else uuid.uuid4().hex
+    g.request_started_at = time.monotonic()
+
+
+def _request_id():
+    return getattr(g, "request_id", None) or uuid.uuid4().hex
+
+
 # ------------------------------------------------------- response hardening
 @app.after_request
 def _security_headers(resp):
@@ -63,7 +79,7 @@ def _security_headers(resp):
         "Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
     resp.headers.setdefault("Content-Security-Policy",
                             "default-src 'none'; sandbox")
-    resp.headers.setdefault("X-Request-Id", uuid.uuid4().hex)
+    resp.headers["X-Request-Id"] = _request_id()
     if is_production():
         resp.headers.setdefault(
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -72,38 +88,80 @@ def _security_headers(resp):
     if request.path.startswith("/api/") and \
             "Cache-Control" not in resp.headers:
         resp.headers["Cache-Control"] = "no-store"
+    # Always-on signal without logging every guest poll: server
+    # errors and slow API responses become structured CloudWatch
+    # lines that template.yaml metric filters can alarm on. Path
+    # only (no query/PIN/token), route template when Flask matched.
+    duration_ms = int((time.monotonic() -
+                       getattr(g, "request_started_at", time.monotonic())) * 1000)
+    if request.path.startswith("/api/") and \
+            (resp.status_code >= 500 or duration_ms >= 5000):
+        log_event(
+            "error" if resp.status_code >= 500 else "warning",
+            "api_response",
+            request_id=_request_id(), method=request.method,
+            path=request.path, route=str(request.url_rule or ""),
+            status=resp.status_code, duration_ms=duration_ms)
     return resp
 
 
-def _generic_error(status, message):
-    resp = jsonify({"error": message})
+def _generic_error(status, message, code=None):
+    # Backward-compatible envelope: existing clients read `error`;
+    # code/request_id let support correlate a user report to logs.
+    resp = jsonify({
+        "error": message,
+        "code": code or f"http_{status}",
+        "request_id": _request_id(),
+    })
     resp.status_code = status
     return resp
 
 
 @app.errorhandler(400)
 def _bad_request(_e):
-    return _generic_error(400, "Bad request.")
+    return _generic_error(400, "Bad request.", "bad_request")
 
 
 @app.errorhandler(404)
 def _not_found(_e):
-    return _generic_error(404, "Not found.")
+    return _generic_error(404, "Not found.", "not_found")
 
 
 @app.errorhandler(405)
 def _method_not_allowed(_e):
-    return _generic_error(405, "Method not allowed.")
+    return _generic_error(405, "Method not allowed.", "method_not_allowed")
 
 
 @app.errorhandler(413)
 def _too_large(_e):
-    return _generic_error(413, "That upload is too large.")
+    return _generic_error(413, "That upload is too large.", "payload_too_large")
 
 
 @app.errorhandler(500)
 def _server_error(_e):
-    return _generic_error(500, "Something went wrong. Please try again.")
+    return _generic_error(
+        500, "Something went wrong. Please try again.", "internal_error")
+
+
+@app.errorhandler(Exception)
+def _unhandled_error(exc):
+    # HTTP errors keep their status/message shape; unexpected errors
+    # are logged once with the request id and returned generically.
+    from werkzeug.exceptions import HTTPException
+    if isinstance(exc, HTTPException):
+        status = exc.code or 500
+        messages = {
+            400: "Bad request.", 404: "Not found.",
+            405: "Method not allowed.", 413: "That upload is too large.",
+        }
+        return _generic_error(
+            status, messages.get(status, "Something went wrong. Please try again."))
+    log_exception(
+        "api_unhandled_exception", exc, request_id=_request_id(),
+        method=request.method, path=request.path,
+        route=str(request.url_rule or ""))
+    return _generic_error(
+        500, "Something went wrong. Please try again.", "internal_error")
 
 
 # ------------------------------------------------------------ type helpers
@@ -838,6 +896,58 @@ def _gallery_media_count(gallery, media=None) -> int:
     return len([m for m in rows if m.status != "processing"])
 
 
+def _reupload_entries(gallery):
+    out=[]
+    for e in _json_list(getattr(gallery,"reupload_json","[]")):
+        if isinstance(e,dict) and e.get("filename"):
+            out.append({"filename":str(e["filename"]),"folder":str(e.get("folder") or "")})
+        elif isinstance(e,str) and e:
+            out.append({"filename":e,"folder":""})
+    return out
+
+def _remember_reupload(gallery, items):
+    entries=_reupload_entries(gallery); seen={(e["filename"],e["folder"]) for e in entries}
+    for item in items:
+        e={"filename":item.filename or "photo","folder":item.folder or ""}
+        if (e["filename"],e["folder"]) not in seen:
+            entries.append(e);seen.add((e["filename"],e["folder"]))
+    gallery.reupload_json=json.dumps(entries[-500:])
+    try:_save_fields("galleries",gallery,"reupload_json")
+    except Exception:pass
+    return entries
+
+def _forget_reupload(gallery, filename):
+    entries=[e for e in _reupload_entries(gallery) if e["filename"]!=filename]
+    if len(entries)!=len(_reupload_entries(gallery)):
+        gallery.reupload_json=json.dumps(entries)
+        try:_save_fields("galleries",gallery,"reupload_json")
+        except Exception:pass
+
+def _remove_failed_media(gallery,item):
+    """Permanent/exhausted failure: delete derivatives+original+row.
+    Filename survives only in gallery re-upload notice."""
+    if not _delete_gallery_media_files(item): return False
+    if gallery.cover_media_id==item.id:
+        gallery.cover_media_id=None
+        try:_save_fields("galleries",gallery,"cover_media_id")
+        except Exception:pass
+    store().delete_media(item.id)
+    item._removed=True
+    _remember_reupload(gallery,[item])
+    return True
+
+def _cleanup_permanent_failed(gallery,items):
+    kept=[];removed=[]
+    for item in items:
+        exhausted=int(getattr(item,"processing_attempts",0) or 0)>=3
+        permanent=gallery_s3.is_permanent_error(getattr(item,"processing_error",""))
+        if item.status=="failed" and (permanent or exhausted):
+            if _remove_failed_media(gallery,item):
+                removed.append({"filename":item.filename,"folder":item.folder or ""});continue
+        kept.append(item)
+    return kept,removed
+
+
 DOWNLOAD_MODES = ("originals", "optimized", "off")
 # Keep in sync with frontend/components/galleryThemes.js (existing ids
 # preserved so stored themes keep working; gradient ids appended).
@@ -901,11 +1011,12 @@ def _remember_gallery_folder(gallery, name):
     return False
 
 
-def _save_fields(kind, record, *fields):
+def _save_fields(kind, record, *fields, expected=None):
     """Persist only the named fields (M2: no whole-record rewrites
     that can resurrect a rotated PIN / removed collaborator)."""
     return store().update_fields(
-        kind, record.id, {f: getattr(record, f, None) for f in fields})
+        kind, record.id, {f: getattr(record, f, None) for f in fields},
+        expected=expected)
 
 
 def gallery_is_live(gallery) -> bool:
@@ -975,7 +1086,7 @@ def gallery_payload(gallery, access="owner", media=None) -> dict:
         if media is None:
             media = _gallery_media(gallery)
     except Exception as exc:
-        print(f"[galleries] media fetch failed for {gallery.id}: {exc!r}")
+        log_exception("gallery_media_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
         media = []
     return {
         "id": gallery.id,
@@ -1026,6 +1137,7 @@ def gallery_payload(gallery, access="owner", media=None) -> dict:
         # Frontend rows prefer stable share.jpg and use this fallback.
         "cover_url": _gallery_cover_url(gallery, media),
         "media_count": _gallery_media_count(gallery, media),
+        "reupload_files": (_reupload_entries(gallery) if access in ("owner","edit") else []),
         "created_at": gallery.created_at,
     }
 
@@ -1138,6 +1250,17 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
         payload["clean_url"] = (gallery_s3.presigned_url(
             item.s3_key, expires=15 * 60) or "") if include_clean else ""
         payload["processing_error"] = getattr(item, "processing_error", None)
+        err = (payload["processing_error"] or "").lower()
+        payload["needs_reupload"] = bool(
+            status == "failed" and (
+                "missing" in err or "could not read" in err
+                or "content does not match" in err
+                or "upload rejected" in err))
+        payload["processing_attempts"] = int(getattr(item,"processing_attempts",0) or 0)
+        payload["transient"] = bool(
+            status in ("processing", "uploaded")
+            or (status == "failed"
+                and not gallery_s3.is_permanent_error(err)))
         # Admin fallback: derivatives pending/failed (or ready record
         # whose preview object is missing — frontend onError swaps)
         # must never be a blank tile. Show the clean original to the
@@ -1207,8 +1330,110 @@ def _valid_cta_url(url: str) -> bool:
 @app.get("/api/health")
 def health():
     # Public endpoint: status only, no infra details (bucket/table
-    # names, region) for unauthenticated callers.
+    # names, region) for unauthenticated callers. Kept byte-compatible
+    # for existing smoke checks; use /live and /ready for monitoring.
     return jsonify({"status": "ok", "gallery_storage": "s3", "database": "dynamodb"})
+
+
+@app.get("/api/health/live")
+def health_live():
+    """Liveness: process/API only; never touches DynamoDB or S3."""
+    return jsonify({"status": "ok", "request_id": _request_id()})
+
+
+_readiness_cache = {"at": 0.0, "payload": None, "status": 200}
+
+
+@app.get("/api/health/ready")
+def health_ready():
+    """Readiness for an external uptime checker (5-minute interval).
+
+    Checks DynamoDB + S3 with existing IAM permissions, cached for
+    30 seconds per warm Lambda so public probing cannot turn this
+    into a paid-request amplifier. Component names only; no bucket,
+    table, region or error detail is exposed.
+    """
+    limited = _rate_limit_hit_or_429("health-ready", "global", 120, 3600)
+    if limited:
+        return limited
+    now = time.monotonic()
+    if _readiness_cache["payload"] is not None and \
+            now - _readiness_cache["at"] < 30:
+        return jsonify(_readiness_cache["payload"]), _readiness_cache["status"]
+    checks = {}
+    for name, probe in (
+            ("database", lambda: store().health_check()),
+            ("gallery_storage", gallery_s3.health_check)):
+        try:
+            checks[name] = "ok" if probe() else "error"
+        except Exception as exc:
+            checks[name] = "error"
+            log_exception("health_ready_failed", exc,
+                          request_id=_request_id(), component=name)
+    ready = all(v == "ok" for v in checks.values())
+    payload = {
+        "status": "ok" if ready else "degraded",
+        "checks": checks,
+        "request_id": _request_id(),
+    }
+    _readiness_cache.update(
+        at=now, payload=payload, status=200 if ready else 503)
+    return jsonify(payload), _readiness_cache["status"]
+
+
+@app.post("/api/client-errors")
+def client_errors():
+    """Receive sanitised browser errors -> structured CloudWatch log.
+
+    Public by necessity (guest pages crash too), so it is tightly
+    bounded: 8 KB body, allowlisted fields, no auth/PII stored, and a
+    per-IP rate limit. Returns 202 even for a useless report so the
+    browser never retries or surfaces a secondary error.
+    """
+    if (request.content_length or 0) > 8192:
+        return _generic_error(413, "Error report too large.", "payload_too_large")
+    # Fail closed on limiter outage for this public log-ingestion
+    # endpoint; monitoring must not become a log-flooding hole.
+    try:
+        hits = store().rate_limit_hit(
+            _rate_key("client-errors", "global"), 3600)
+    except Exception as exc:
+        log_exception("client_error_limiter_failed", exc,
+                      request_id=_request_id())
+        return _generic_error(
+            503, "Error reporting unavailable.", "reporting_unavailable")
+    if hits > 60:
+        return _too_many(3600, code="rate_limited",
+                         message="Too many error reports.")
+    data = _json_body()
+    allowed_types = {
+        "window_error", "unhandled_rejection", "react_render_error",
+        "api_network_error", "api_5xx", "s3_upload_error",
+        "s3_upload_network_error", "s3_upload_timeout", "client_error",
+    }
+    report_type = _str_value(data, "type", 60)
+    if report_type not in allowed_types:
+        report_type = "client_error"
+    path = _str_value(data, "path", 200).split("?", 1)[0]
+    if not path.startswith("/"):
+        path = ""
+    status = data.get("status")
+    log_event(
+        "error", "client_error",
+        request_id=_request_id(),
+        report_type=report_type,
+        message=sanitize_text(data.get("message"), 500),
+        stack=sanitize_text(data.get("stack"), 3000),
+        path=path,
+        component=sanitize_text(data.get("component"), 500),
+        status=status if isinstance(status, int) and 100 <= status <= 599 else None,
+        client_request_id=sanitize_text(data.get("request_id"), 80),
+        online=data.get("online") if isinstance(data.get("online"), bool) else None,
+        viewport=sanitize_text(data.get("viewport"), 30),
+        release=sanitize_text(data.get("release"), 80),
+        user_agent=sanitize_text(request.headers.get("User-Agent"), 200),
+    )
+    return jsonify({"status": "accepted", "request_id": _request_id()}), 202
 
 
 @app.get("/api/gallery/<slug>")
@@ -2391,19 +2616,35 @@ def complete_gallery_media(gallery_id):
         ok, why = gallery_s3.validate_stored_object(
             item.s3_key, item.filename, item.media_type or "photo")
         if not ok:
-            if "not found" not in why:
-                # Magic/size failure: quarantine — remove the object,
-                # keep a failed record the admin can see and delete.
-                gallery_s3.delete_media([item.s3_key])
-                item.status = "failed"
-                item.processing_error = f"Upload rejected: {why}"
-                _save_fields("media", item, "status", "processing_error")
-            errors.append(f"{item.filename}: {why}")
+            if "not found" in why:
+                # Original not visible yet: keep the record in
+                # processing (no failed tile); frontend retries
+                # complete, stale cleanup removes it after 24h if
+                # the upload truly never landed.
+                errors.append(f"{item.filename}: upload still arriving — retrying automatically.")
+                continue
+            item.processing_error = f"Upload rejected: {why} Please re-upload this photo."
+            _remove_failed_media(gallery,item)
+            errors.append(f"{item.filename}: {why} Please re-upload this photo.")
             continue
         gallery_s3.tag_original(item.s3_key)
+        _forget_reupload(gallery,item.filename)
+        # Race: the S3-triggered derivative Lambda can flip this
+        # record to ready while /complete is validating. A stale
+        # "uploaded" write here used to overwrite ready and leave
+        # the photo stuck Processing until manual Retry. Only
+        # transition processing->uploaded conditionally; on a
+        # lost race, re-read and keep the derivative's result.
         if item.status == "processing":
             item.status = "uploaded"
+            if not _save_fields("media", item, "status",
+                                expected={"status": "processing"}):
+                fresh = store().get_media(media_id)
+                if fresh is not None:
+                    item = fresh
+        generated_sync = False
         if os.environ.get("DERIVATIVES_SYNC") == "1" and item.status != "ready":
+            generated_sync = True
             try:
                 variant = _generate_derivatives(item)
                 if variant:
@@ -2411,16 +2652,21 @@ def complete_gallery_media(gallery_id):
                 item.status = "ready"
                 item.processing_error = None
             except GalleryStorageError as exc:
+                item.processing_attempts=int(getattr(item,"processing_attempts",0) or 0)+1
                 item.status = "failed"
                 item.processing_error = str(exc)[:300]
                 errors.append(f"{item.filename}: {exc}")
+                if gallery_s3.is_permanent_error(exc) or item.processing_attempts>=3:
+                    _remove_failed_media(gallery,item)
         elif item.media_type == "video" and item.status == "uploaded":
             # Playable now; poster arrives via derivative Lambda.
             pass
-        _save_fields("media", item, "status", "processing_error",
-                     "wm_variant", "poster_status", "has_logo",
-                     "logo_score", "width", "height")
-        saved.append(item)
+        if generated_sync and not getattr(item,"_removed",False):
+            if item.status=="ready": item.processing_attempts=0
+            _save_fields("media", item, "status", "processing_error",
+                         "wm_variant", "poster_status", "has_logo",
+                         "logo_score", "width", "height","processing_attempts")
+        if not getattr(item,"_removed",False): saved.append(item)
     return jsonify({
         "media": [gallery_media_payload(p, admin=True) for p in saved],
         "gallery_media_count": _gallery_media_count(gallery),
@@ -2532,10 +2778,15 @@ def list_gallery_media(gallery_id):
         # Throttled/failed media query (2-RCU GSI, Retry-all writes):
         # clean retryable 503, never a generic 500. Store already
         # retries throttling with backoff before reaching here.
-        print(f"[media] list fetch failed for {gallery.id}: {exc!r}")
+        log_exception("media_list_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
         return jsonify({"error": "Photos are busy loading — please retry in a few seconds."}), 503
     access = _gallery_access(gallery)
+    removed=[]
+    if access in ("owner","edit"):
+        items,removed=_cleanup_permanent_failed(gallery,items)
     return jsonify({
+        "removed_filenames":[e["filename"] for e in removed],
+        "reupload_files":_reupload_entries(gallery) if access in ("owner","edit") else [],
         "media": [gallery_media_payload(
             p, admin=True, include_clean=access in ("owner", "edit"))
             for p in items],
@@ -2558,8 +2809,8 @@ def _reprocess_one_sync(item, gallery):
         item.status = "failed"
         item.processing_error = (
             "Original file is missing from storage — re-upload this file.")
-        _save_fields("media", item, "status", "processing_error")
-        return False, item.processing_error
+        err=item.processing_error;_remove_failed_media(gallery,item)
+        return False, err
     if not item.s3_preview_key or not item.s3_full_key:
         keys = gallery_s3.build_keys(
             item.id, item.filename, item.media_type or "photo",
@@ -2570,16 +2821,17 @@ def _reprocess_one_sync(item, gallery):
     try:
         variant = _generate_derivatives(item)
     except GalleryStorageError as exc:
-        item.status = "failed"
-        item.processing_error = str(exc)[:300]
-        _save_fields("media", item, "status", "processing_error")
+        item.status = "failed";item.processing_error = str(exc)[:300]
+        if gallery_s3.is_permanent_error(exc) or int(getattr(item,"processing_attempts",0) or 0)>=3:
+            _remove_failed_media(gallery,item)
+        else:
+            _save_fields("media", item, "status", "processing_error","processing_attempts")
         return False, str(exc)
     if variant:
         item.wm_variant = variant
-    item.status = "ready"
-    item.processing_error = None
+    item.status = "ready";item.processing_error = None;item.processing_attempts=0
     _save_fields("media", item, "status", "processing_error",
-                 "wm_variant", "poster_status", "has_logo", "logo_score", "width", "height")
+                 "wm_variant", "poster_status", "has_logo", "logo_score", "width", "height","processing_attempts")
     return True, None
 
 
@@ -2615,10 +2867,9 @@ def _queue_reprocess(items, gallery):
             item.processing_error = (
                 "Original file is missing from storage — re-upload this file.")
             item.reprocess_queued_at = None
-            _save_fields("media", item, "status", "processing_error",
-                         "reprocess_queued_at")
+            err=item.processing_error;_remove_failed_media(gallery,item)
             failures.append({"id": item.id, "filename": item.filename,
-                             "error": item.processing_error})
+                             "error": err,"removed":True})
             continue
         if not item.s3_preview_key or not item.s3_full_key:
             keys = gallery_s3.build_keys(
@@ -2630,6 +2881,9 @@ def _queue_reprocess(items, gallery):
         queued.append(item)
     if not queued:
         return [], failures, False
+    for item in queued:
+        item.processing_attempts=int(getattr(item,"processing_attempts",0) or 0)+1
+        _save_fields("media",item,"processing_attempts")
     if not os.environ.get("DERIVATIVE_FUNCTION_NAME"):
         done = []
         for item in queued:
@@ -2645,20 +2899,24 @@ def _queue_reprocess(items, gallery):
         item.processing_error = None
         item.reprocess_queued_at = now
         _save_fields("media", item, "status", "processing_error",
-                     "reprocess_queued_at")
+                     "reprocess_queued_at","processing_attempts")
     try:
         _invoke_derivative([m.id for m in queued])
     except Exception as exc:
-        print(f"[reprocess] derivative invoke failed: {exc!r}")
+        log_exception("derivative_invoke_failed", exc, request_id=_request_id(), queued=len(queued))
         for item in queued:
             item.status = "failed"
             item.processing_error = (
                 "Could not queue preview processing — please retry.")
             item.reprocess_queued_at = None
-            _save_fields("media", item, "status", "processing_error",
-                         "reprocess_queued_at")
-            failures.append({"id": item.id, "filename": item.filename,
-                             "error": item.processing_error})
+            if int(getattr(item,"processing_attempts",0) or 0)>=3:
+                err=item.processing_error;_remove_failed_media(gallery,item)
+                failures.append({"id":item.id,"filename":item.filename,"error":err,"removed":True})
+            else:
+                _save_fields("media", item, "status", "processing_error",
+                             "reprocess_queued_at","processing_attempts")
+                failures.append({"id": item.id, "filename": item.filename,
+                                 "error": item.processing_error})
         return queued, failures, False
     return queued, failures, True
 
@@ -2697,8 +2955,12 @@ def reprocess_gallery_media(media_id):
         # gateway/Lambda failure. Returning 502 here (26 Dec 2026)
         # was indistinguishable in the browser console from the
         # old inline-generation gateway timeout.
-        return jsonify({"error": failures[0]["error"],
-                        "media": gallery_media_payload(item, admin=True)}), 422
+        body={"error":failures[0]["error"]}
+        if getattr(item,"_removed",False):
+            body.update({"removed":True,"removed_filenames":[item.filename],
+                         "reupload_files":_reupload_entries(gallery)})
+        else: body["media"]=gallery_media_payload(item,admin=True)
+        return jsonify(body),422
     if queued:
         return jsonify({"ok": True, "queued": True,
                         "media": gallery_media_payload(item, admin=True)}), 202
@@ -2734,8 +2996,9 @@ def reprocess_failed_gallery_media(gallery_id):
     try:
         all_media = _gallery_media(gallery)
     except Exception as exc:
-        print(f"[reprocess] media fetch failed for {gallery.id}: {exc!r}")
+        log_exception("reprocess_media_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
         return jsonify({"error": "Photos are busy — please retry in a few seconds."}), 503
+    all_media,removed=_cleanup_permanent_failed(gallery,all_media)
     failed = [m for m in all_media
               if (m.status in ("failed", "uploaded")
                   or (m.status == "processing"
@@ -2745,11 +3008,14 @@ def reprocess_failed_gallery_media(gallery_id):
     todo = [m for m in failed if m.id not in exclude]
     batch = todo[:limit]
     done, failures, queued = _queue_reprocess(batch, gallery)
-    updated = [gallery_media_payload(m, admin=True) for m in batch]
+    removed += [{"filename":f["filename"],"folder":""} for f in failures if f.get("removed")]
+    updated = [gallery_media_payload(m, admin=True) for m in batch if not getattr(m,"_removed",False)]
     remaining = len(todo) - len(batch)
     return jsonify({"ok": True, "queued": queued, "media": updated,
                     "failures": failures,
                     "processed": len(batch), "remaining": remaining,
+                    "removed_filenames":[e["filename"] for e in removed],
+                    "reupload_files":_reupload_entries(gallery),
                     "failed_total": len(failed)}), (202 if queued else 200)
 
 
@@ -3442,7 +3708,11 @@ def complete_event_media(event_id):
         gallery_s3.tag_original(item.s3_key)
         if item.status == "processing":
             item.status = "uploaded"
-            _save_fields("event_media", item, "status")
+            if not _save_fields("event_media", item, "status",
+                                expected={"status": "processing"}):
+                fresh = store().get_event_media(media_id)
+                if fresh is not None:
+                    item = fresh
         if sync:
             try:
                 events_service.process_event_media(store(), event, item)
@@ -3830,8 +4100,8 @@ def event_search(slug):
             continue
         results.append(event_media_payload(item, match["similarity"]))
     # Audit log (no selfie data, no IP): makes harvesting visible.
-    print(f"[event-search] slug={event.slug} matches={len(results)} "
-          f"search_count={new_count}")
+    log_event("info", "event_search", event_id=event.id,
+              matches=len(results), search_count=new_count)
     return jsonify({
         "matches": results,
         "count": len(results),
@@ -4069,7 +4339,7 @@ def ensure_admin():
                              email=email, role="admin", product=product)
                 admin.set_password(password)
                 store().put_user(admin)
-                print(f"[{product}] Admin created -> {email}")
+                log_event("info", "admin_seeded", product=product)
             try:
                 # ~10-year marker (rate-limit table TTL field).
                 if not store().rate_limit_retry_after(marker, 1):
@@ -4078,7 +4348,7 @@ def ensure_admin():
                 pass
         _admin_ensured = True
     except Exception as exc:  # tables may not exist yet during deploy
-        print(f"[moments] Admin seed skipped: {type(exc).__name__}")
+        log_exception("admin_seed_skipped", exc)
 
 
 # Seed on cold start in Lambda; harmless locally (memory store).

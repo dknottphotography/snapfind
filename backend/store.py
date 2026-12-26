@@ -341,6 +341,7 @@ class CoupleGallery:
     collaborators_json: str = "[]"
     folders_json: str = "[]"  # empty custom folders, names list
     visitors_json: str = "[]"
+    reupload_json: str = "[]"
     views: int = 0
     pin_opens: int = 0
     incorrect_pin_attempts: int = 0  # wrong client/guest PIN tries
@@ -421,6 +422,7 @@ class GalleryMedia:
     logo_override: str = ""  # "" auto | "force" always print | "none" never
     processing_error: str = None  # derivative failure reason (status=failed)
     reprocess_queued_at: str = None  # async reprocess queued (ISO UTC)
+    processing_attempts: int = 0
     # Video poster: "" unknown (legacy, HEAD-checked once per payload)
     # | "ready" poster object exists | "none" extraction failed/absent
     # (retryable via reprocess). Avoids a HEAD per video per request.
@@ -599,6 +601,9 @@ class MemoryStore:
         # Guards reserve/counter read-modify-write so the in-memory
         # store has the same atomicity contract as DynamoDB.
         self._lock = threading.Lock()
+
+    def health_check(self):
+        return True
 
     # generic
     def _put(self, kind, record):
@@ -802,9 +807,19 @@ class DynamoStore:
             self._tables[kind] = self._resource.Table(self.table_names[kind])
         return self._tables[kind]
 
+    def health_check(self):
+        """Cheap readiness probe using existing GetItem permission.
+
+        Reads a sentinel key from the ephemeral rate-limits table;
+        absence is success. No DescribeTable permission is needed.
+        Deliberately no throttle-retry loop: readiness must fail fast.
+        """
+        self._rate_table().get_item(Key={"id": "__dknott_health__"})
+        return True
+
     def _retry_throttled(self, fn):
         """Retry DynamoDB throttling with backoff. Tables/GSIs are
-        provisioned at 2-3 RCU/WCU (always-free), so a 258-photo
+        on-demand since the paid upgrade, but a 258-photo
         album list or Retry-all burst can throttle; without this a
         single throttled Query 500s the whole admin galleries list."""
         delay = 0.25

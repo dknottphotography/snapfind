@@ -194,8 +194,16 @@ Resources:
         "POST /api/events/{slug}/search":
           ThrottlingBurstLimit: 10
           ThrottlingRateLimit: 5
-      # AccessLogSettings -> ApiAccessLogGroup returns with
-      # EnableOpsResources=true (needs logs grants on deploy user).
+      # Access logs are part of the always-on monitoring set, gated
+      # only until the deploy IAM policy grants the ops permissions
+      # listed in README (EnableOpsResources=true then turns on the
+      # DLQ, access logs, metric filters and alarms together).
+      AccessLogSettings: !If
+        - OpsEnabled
+        - DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+          Format: >-
+            {"requestId":"$context.requestId","ip":"$context.identity.sourceIp","time":"$context.requestTime","method":"$context.httpMethod","path":"$context.path","route":"$context.routeKey","status":"$context.status","latency":"$context.responseLatency","integrationStatus":"$context.integrationStatus"}
+        - !Ref AWS::NoValue
       CorsConfiguration:
         # Single origin, from the FrontendUrl parameter only.
         AllowOrigins:
@@ -214,6 +222,7 @@ Resources:
           # Guest selfie search sends the event PIN in this header
           # (backend/app.py); without it the browser preflight fails.
           - x-event-pin
+          - x-request-id
         MaxAge: 86400
 
   ApiFunction:
@@ -452,8 +461,11 @@ Resources:
       # NOTE: derivative_handler catches per-record errors and returns
       # success, so most per-photo failures still will NOT reach the
       # DLQ; they surface as status=failed in DynamoDB / admin Retry.
-      # DeadLetterQueue -> DerivativeDLQ returns with
-      # EnableOpsResources=true (needs SQS grants on deploy user).
+      DeadLetterQueue: !If
+        - OpsEnabled
+        - Type: SQS
+          TargetArn: !GetAtt DerivativeDLQ.Arn
+        - !Ref AWS::NoValue
       Environment:
         Variables:
           S3_BUCKET: !Ref BucketName
@@ -708,6 +720,211 @@ Resources:
         - HasAlertEmail
         - [!Ref AlertTopic]
         - !Ref AWS::NoValue
+
+  # Structured-log metric filters: Flask/derivative code catches many
+  # failures and returns a clean response, so Lambda Errors alone
+  # would miss them. Backend and browser errors alarm separately.
+  ApiStructuredErrorsMetricFilter:
+    Condition: OpsEnabled
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiFunction}"
+      FilterPattern: '{ $.level = "error" && $.event != "client_error" }'
+      MetricTransformations:
+        - MetricNamespace: Dknott/Backend
+          MetricName: StructuredErrors
+          MetricValue: "1"
+          DefaultValue: 0
+          Dimensions:
+            - Key: FunctionName
+              Value: !Ref ApiFunction
+
+  DerivativeStructuredErrorsMetricFilter:
+    Condition: OpsEnabled
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${DerivativeFunction}"
+      FilterPattern: '{ $.level = "error" }'
+      MetricTransformations:
+        - MetricNamespace: Dknott/Backend
+          MetricName: StructuredErrors
+          MetricValue: "1"
+          DefaultValue: 0
+          Dimensions:
+            - Key: FunctionName
+              Value: !Ref DerivativeFunction
+
+  ClientErrorsMetricFilter:
+    Condition: OpsEnabled
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiFunction}"
+      FilterPattern: '{ $.event = "client_error" }'
+      MetricTransformations:
+        - MetricNamespace: Dknott/Backend
+          MetricName: ClientErrors
+          MetricValue: "1"
+          DefaultValue: 0
+
+  ApiStructuredErrorsAlarm:
+    Condition: OpsEnabled
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: API structured backend errors (3+ in 5 min)
+      Namespace: Dknott/Backend
+      MetricName: StructuredErrors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  DerivativeStructuredErrorsAlarm:
+    Condition: OpsEnabled
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Derivative structured errors (3+ in 5 min)
+      Namespace: Dknott/Backend
+      MetricName: StructuredErrors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DerivativeFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  ClientErrorsAlarm:
+    Condition: OpsEnabled
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Browser errors reported by clients (10+ in 5 min)
+      Namespace: Dknott/Backend
+      MetricName: ClientErrors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  ApiThrottlesAlarm:
+    Condition: OpsEnabled
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: API Lambda throttles
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  DerivativeThrottlesAlarm:
+    Condition: OpsEnabled
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Derivative Lambda throttles
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DerivativeFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  HttpApiLatencyAlarm:
+    Condition: OpsEnabled
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: HTTP API p95 latency above 10 seconds
+      Namespace: AWS/ApiGateway
+      MetricName: Latency
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref HttpApi
+      ExtendedStatistic: p95
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 10000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  DynamoThrottlesAlarm:
+    Condition: OpsEnabled
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: DynamoDB throttled requests on any Dknott table
+      Metrics:
+        - Id: total
+          Expression: "SUM(SEARCH('{AWS/DynamoDB,TableName} MetricName=\"ThrottledRequests\"', 'Sum', 300))"
+          ReturnData: true
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  DynamoSystemErrorsAlarm:
+    Condition: OpsEnabled
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: DynamoDB system errors on any Dknott table
+      Metrics:
+        - Id: total
+          Expression: "SUM(SEARCH('{AWS/DynamoDB,TableName} MetricName=\"SystemErrors\"', 'Sum', 300))"
+          ReturnData: true
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
 
   # Lets S3 invoke the derivative function. The notification itself is
   # configured on the pre-existing bucket with one CLI command after
