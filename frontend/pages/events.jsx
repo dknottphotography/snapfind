@@ -9,6 +9,7 @@ import {
   IconLock,
   IconQr,
 } from "../components/icons";
+import BrandingLogo from "../components/BrandingLogo";
 
 // Dknott Events landing — guest photo finder by Dknott Photography,
 // a separate product from Moments couple galleries, in the
@@ -457,8 +458,8 @@ export default function EventsPage() {
               </div>
               <div className="flex justify-center">
                 <div className="card w-full max-w-[340px] p-7 text-center shadow-soft">
-                  <img
-                    src="/dknott-logo-round.svg"
+                  <BrandingLogo
+                    
                     alt="Dknott Photography"
                     className="mx-auto h-12 w-12 rounded-full border border-hairline object-cover"
                   />
@@ -830,8 +831,8 @@ export default function EventsPage() {
           <div className="mx-auto max-w-site">
             <div className="grid gap-12 md:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
               <div>
-                <img
-                  src="/dknott-logo-round.svg"
+                <BrandingLogo
+                  
                   alt="Dknott Photography"
                   className="h-16 w-16 rounded-full border border-hairline object-cover"
                 />

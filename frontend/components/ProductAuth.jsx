@@ -10,6 +10,7 @@ import {
   getUser,
 } from "../lib/api";
 import ProductToggle from "./ProductToggle";
+import BrandingLogo from "./BrandingLogo";
 
 // Shared photographer login / signup design, one product at a time.
 // Moments (/login, /signup) and Dknott Events (/events-login,
@@ -348,8 +349,8 @@ function AuthShell({ product, cfg, mode, children }) {
               className="flex min-w-0 items-center gap-2.5"
               aria-label={`${cfg.brand} by Dknott Photography — home`}
             >
-              <img
-                src="/dknott-logo-round.svg"
+              <BrandingLogo
+                
                 alt=""
                 className="h-12 w-12 shrink-0 rounded-full border border-hairline object-cover"
               />

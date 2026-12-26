@@ -27,6 +27,7 @@ import {
   applyServerPinLock,
 } from "../lib/api";
 import ShareSheet from "../components/ShareSheet";
+import BrandingLogo from "../components/BrandingLogo";
 
 // Guest event flow: QR landing -> selfie -> only-my-photos.
 // Strict gating: no photo URLs are shown before a successful selfie
@@ -475,8 +476,8 @@ export default function EventPage() {
               aria-label="Dknott Events by Dknott Photography — home"
               className="flex min-w-0 items-center gap-2.5"
             >
-              <img
-                src="/dknott-logo-round.svg"
+              <BrandingLogo
+                
                 alt=""
                 className="h-12 w-12 shrink-0 rounded-full border border-hairline object-cover"
               />

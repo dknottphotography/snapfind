@@ -1138,3 +1138,15 @@ export async function reindexEventMedia(eventId, mediaId) {
   );
   return { media: normalizeAdminEventMedia(data.media || data) };
 }
+
+// ---------- logo settings (per account) ----------
+export const getLogoSettings = () => api("/api/admin/logo-settings");
+export function uploadLogo(kind, file) {
+  const fd = new FormData();
+  fd.append("file", file);
+  return api(`/api/admin/logo-settings/${kind}`, { method: "POST", formData: fd });
+}
+export const resetLogo = (kind) =>
+  api(`/api/admin/logo-settings/${kind}`, { method: "DELETE" });
+export const updateLogoDefaults = (body) =>
+  api("/api/admin/logo-settings", { method: "PATCH", body });

@@ -277,8 +277,14 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         detected, score = False, 0.0
     media.has_logo = bool(detected)
     media.logo_score = float(score or 0)
+    owner = store.get_user(event.admin_id) if getattr(event, "admin_id", "") else None
+    if owner is not None and getattr(owner, "email", ""):
+        # Logo settings live on the Moments account (same email).
+        owner = store.get_user_by_email(owner.email, "moments") or owner
+    logo = gallery_s3.get_object_bytes(
+        getattr(owner, f"wm_logo_{variant}_key", "") or None) if owner else None
     preview_bytes, full_bytes = gallery_s3.make_photo_derivatives(
-        data, variant, skip_watermark=bool(detected))
+        data, variant, skip_watermark=bool(detected), logo_bytes=logo)
     gallery_s3._put_bytes(client, media.s3_preview_key, preview_bytes,
                           "image/jpeg", tier="preview")
     gallery_s3._put_bytes(client, media.s3_full_key, full_bytes,

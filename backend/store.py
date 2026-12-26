@@ -274,6 +274,15 @@ class User:
     token_version: int = 0
     # Account-level WhatsApp contact; gallery contact_number overrides.
     default_contact_number: str = "+919110708256"  # seeded studio number
+    # Per-account branding (Logo settings). Keys point at normalized
+    # PNGs in the private bucket under branding/<user-id>/; empty =
+    # built-in Dknott logo. logo_version cache-busts public URLs.
+    site_logo_key: str = ""
+    wm_logo_white_key: str = ""  # light logo, printed on dark photos
+    wm_logo_black_key: str = ""  # dark logo, printed on bright photos
+    logo_version: int = 0
+    wm_default_size: float = 9
+    wm_default_position: str = "left"
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
 
@@ -331,11 +340,6 @@ class CoupleGallery:
     contact_number: str = ""  # shown in WhatsApp share text if set
     collaborators_json: str = "[]"
     folders_json: str = "[]"  # empty custom folders, names list
-    # Per-album metadata: {album_name: {"locked": bool,
-    # "cover_media_id": str|None}}. Locked albums are hidden from
-    # guests (media, folder list, public count, cover fallback).
-    # Legacy records may lack it — read via getattr in app.py.
-    album_meta_json: str = "{}"
     visitors_json: str = "[]"
     views: int = 0
     pin_opens: int = 0
@@ -346,9 +350,6 @@ class CoupleGallery:
     cover_crop_json: str = "{}"
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
-    # Last admin mutation (settings/rename/cover/album ops/bulk/
-    # reorder). Legacy records may lack it — getattr everywhere.
-    updated_at: str = field(default_factory=_now_iso)
 
     def set_passcode(self, passcode: str) -> None:
         self.passcode_hash = hash_pin(passcode)
@@ -549,14 +550,7 @@ def _from_item(kind: str, item: dict):
         kwargs[k] = v
     # Ignore unknown attributes (forward compatibility).
     allowed = set(cls.__dataclass_fields__)
-    kwargs = {k: v for k, v in kwargs.items() if k in allowed}
-    if cls is CoupleGallery and not kwargs.get("updated_at"):
-        # Legacy record predating updated_at: fall back to its
-        # creation time instead of the dataclass default (now),
-        # which would make every legacy gallery look just-edited
-        # on every read. Payload still maxes with latest media.
-        kwargs["updated_at"] = kwargs.get("created_at") or _now_iso()
-    return cls(**kwargs)
+    return cls(**{k: v for k, v in kwargs.items() if k in allowed})
 
 
 def _sort_gallery_media(rows):

@@ -4,6 +4,7 @@ import Head from "next/head";
 import { useRouter } from "next/router";
 import StudioHeader from "../components/StudioHeader";
 import GallerySettings from "../components/GallerySettings";
+import LogoSettings from "../components/LogoSettings";
 import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
@@ -48,6 +49,8 @@ import {
   albumDownloadList,
   getGallerySettings,
   updateGallerySettings,
+  getLogoSettings,
+  resolveUrl,
 } from "../lib/api";
 
 // Moments Photographer Studio (couple galleries only; Dknott Events
@@ -294,6 +297,8 @@ export default function AdminPage() {
   // Control room lives in a right side panel (full-screen sheet on
   // mobile), not in the main scroll — photos/albums stay clean.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [logoOpen, setLogoOpen] = useState(false);
+  const [logoSettings, setLogoSettings] = useState(null);
   const [settingsOpenCount, setSettingsOpenCount] = useState(0);
   const [addAlbumMenuOpen, setAddAlbumMenuOpen] = useState(false);
   const settingsTriggerRef = useRef(null);
@@ -386,6 +391,10 @@ export default function AdminPage() {
     };
   }, [settingsOpen]);
   const [logoOverride, setLogoOverride] = useState("");
+  useEffect(() => {
+    if (demoAdmin) return;
+    getLogoSettings().then((d) => setLogoSettings(d.settings)).catch(() => {});
+  }, [demoAdmin, logoOpen]);
   const [galleryCreating, setGalleryCreating] = useState(false);
 
   // ---- auth guard ----
@@ -1618,6 +1627,11 @@ export default function AdminPage() {
                       onClick: (e) => openGallerySettings(e?.currentTarget),
                     },
                     {
+                      label: "Logo settings", icon: <IconPalette size={19} />,
+                      active: logoOpen, dialog: true,
+                      onClick: () => { setError(""); setLogoOpen(true); },
+                    },
+                    {
                       label: "User access", icon: <IconUsers size={19} />,
                       active: tab === "users",
                       onClick: () => { setTab("users"); window.scrollTo({ top: 0, behavior: "smooth" }); },
@@ -1638,7 +1652,7 @@ export default function AdminPage() {
                       aria-label={item.label}
                       aria-current={item.active && !item.dialog ? "page" : undefined}
                       aria-haspopup={item.dialog ? "dialog" : undefined}
-                      aria-expanded={item.dialog ? settingsOpen : undefined}
+                      aria-expanded={item.dialog ? (item.label === "Logo settings" ? logoOpen : settingsOpen) : undefined}
                       className={`flex min-h-[48px] shrink-0 snap-start items-center gap-3 whitespace-nowrap rounded-full border px-4 py-2 text-sm transition duration-200 active:scale-[0.97] lg:w-full lg:snap-align-none lg:shrink lg:rounded-[16px] lg:border-0 lg:px-3 ${
                         item.active
                           ? "border-wine bg-wine font-semibold text-ivory lg:bg-white lg:text-wine lg:shadow-[inset_0_0_0_1px_#E7DFD6]"
@@ -2550,7 +2564,7 @@ label,
                                         filter: `${FILTER_CSS[editParams.filter] || ""} brightness(${editParams.brightness}) contrast(${editParams.contrast}) saturate(${editParams.saturation})`,
                                       }} />
                                     {!(logoOverride === "none" || (editing?.has_logo && logoOverride !== "force")) && (
-                                    <img src="/dknott-logo.svg" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] transition-all duration-150" style={{ width: `${wmSize}%`, [wmPosition === "right" ? "right" : "left"]: "3%", filter: "invert(1) drop-shadow(0 1px 6px rgba(0,0,0,0.65))" }} />)}
+                                    <img src={resolveUrl(logoSettings?.wm_white_url || "") || "/dknott-logo.svg"} alt="" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] transition-all duration-150" style={{ width: `${wmSize}%`, [wmPosition === "right" ? "right" : "left"]: "3%", filter: logoSettings?.wm_white_url ? "drop-shadow(0 1px 6px rgba(0,0,0,0.65))" : "invert(1) drop-shadow(0 1px 6px rgba(0,0,0,0.65))" }} />)}
                                   </div>
                                 ) : null}
                                 {previewStatus === "loading" && (
@@ -3900,6 +3914,36 @@ label,
                   onChanged={(updated) => setGalleries((gs) => gs.map((g) => g.id === updated.id ? { ...g, ...updated } : g))}
                   onMediaChanged={() => refreshGallery(selectedGalleryId)}
                 />
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+        {logoOpen && createPortal(
+          <div className="fixed inset-0 z-[70] sm:flex sm:items-center sm:justify-center sm:p-6">
+            <button type="button" aria-label="Close logo settings"
+              onClick={() => setLogoOpen(false)}
+              className="animate-fade absolute inset-0 h-full w-full cursor-default bg-[rgba(23,18,20,0.55)] backdrop-blur-[2px]" />
+            <div role="dialog" aria-modal="true" aria-label="Logo settings"
+              className="animate-settings-window absolute inset-0 flex w-full flex-col bg-ivory shadow-float sm:relative sm:inset-auto sm:max-h-[min(88vh,920px)] sm:w-[min(760px,94vw)] sm:overflow-hidden sm:rounded-[28px] sm:border sm:border-hairline">
+              <div className="flex items-start gap-3 border-b border-hairline bg-ivory px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top))]">
+                <div className="min-w-0 flex-1">
+                  <p className="eyebrow">Manage</p>
+                  <h2 className="mt-1 font-serif text-[28px] leading-tight text-ink">
+                    Logo <em className="text-wine">settings</em>
+                  </h2>
+                  <p className="mt-0.5 text-[13px] text-warmgrey">
+                    Site logo and the different logos printed on gallery photos
+                  </p>
+                </div>
+                <button type="button" onClick={() => setLogoOpen(false)}
+                  aria-label="Close logo settings"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-hairline bg-white text-ink transition hover:border-[#CFC2B2]">
+                  <IconX size={18} />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4 sm:px-5">
+                <LogoSettings />
               </div>
             </div>
           </div>,

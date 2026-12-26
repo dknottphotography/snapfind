@@ -7,6 +7,7 @@ import {
   readGalleryTheme,
   saveGalleryTheme,
 } from "../components/galleryThemes";
+import BrandingLogo from "../components/BrandingLogo";
 
 // Moments — private PIN galleries for couples, by Dknott Photography.
 // Wine & ivory editorial landing: Instrument Serif headlines with
@@ -893,8 +894,8 @@ export default function Home() {
                       </span>
                     </div>
                     <div className="px-5 pb-5 pt-5 text-center">
-                      <img
-                        src="/dknott-logo-round.svg"
+                      <BrandingLogo
+                        
                         alt=""
                         className="mx-auto h-11 w-11 rounded-full border object-cover"
                         style={{ borderColor: theme.line }}
@@ -1154,7 +1155,7 @@ export default function Home() {
             <div className="grid gap-12 md:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
               <div>
                 <p className="flex items-center gap-2.5">
-                  <img src="/dknott-logo-round.svg" alt="Dknott Photography" className="h-16 w-16 rounded-full border border-hairline object-cover" />
+                  <BrandingLogo  alt="Dknott Photography" className="h-16 w-16 rounded-full border border-hairline object-cover" />
                 </p>
                 <p className="mt-4 max-w-[300px] text-[14px] leading-relaxed text-warmgrey">
                   Dknott: private PIN galleries for couples, by Dknott Photography.

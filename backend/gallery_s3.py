@@ -310,10 +310,16 @@ def _delete_keys_best_effort(client, keys) -> None:
 
 
 # ------------------------------------------------------------- watermarking
-def _load_logo(variant: str):
+def _load_logo(variant: str, custom_bytes=None):
     import io
 
     from PIL import Image
+
+    if custom_bytes:
+        try:
+            return Image.open(io.BytesIO(custom_bytes)).convert("RGBA")
+        except Exception:
+            pass  # fall through to built-in logo
 
     path = LOGO_FILES.get(variant) or LOGO_FILES["white"]
     if os.path.exists(path):
@@ -329,14 +335,14 @@ def _load_logo(variant: str):
     return Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGBA")
 
 
-def _apply_watermark(img, variant: str, size=None, position="left"):
+def _apply_watermark(img, variant: str, size=None, position="left", logo_bytes=None):
     """Paste the DKNOTT logo bottom-left on an RGB Pillow image (in place)."""
     from PIL import Image
 
     w, h = img.size
     pct = _clamp_size(size)
     logo_w = max(1, int(round(w * pct / 100.0)))
-    logo = _load_logo(variant)
+    logo = _load_logo(variant, logo_bytes)
     logo_h = max(1, int(round(logo.height * logo_w / logo.width)))
     logo = logo.resize((logo_w, logo_h), Image.LANCZOS)
     if WATERMARK_OPACITY < 1:
@@ -573,7 +579,7 @@ def detect_existing_logo(img):
     except Exception:
         return (False, 0.0, None)
 
-def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position="left", edit=None, skip_watermark=False):
+def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position="left", edit=None, skip_watermark=False, logo_bytes=None):
     """Return (preview_jpeg_bytes, full_jpeg_bytes), both watermarked.
 
     EXIF orientation is respected. Raises GalleryStorageError when the
@@ -609,14 +615,14 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
     # (EXIF/GPS/JPEG comment) so it can never ride along.
     img.info.clear()
 
-    full = img.copy() if skip_watermark else _apply_watermark(img.copy(), variant, size, position)
+    full = img.copy() if skip_watermark else _apply_watermark(img.copy(), variant, size, position, logo_bytes)
     full_buf = io.BytesIO()
     full.save(full_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
 
     preview = img.copy()
     preview.thumbnail(PREVIEW_MAX, Image.LANCZOS)
     if not skip_watermark:
-        preview = _apply_watermark(preview, variant, size, position)
+        preview = _apply_watermark(preview, variant, size, position, logo_bytes)
     preview_buf = io.BytesIO()
     preview.save(preview_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
     return preview_buf.getvalue(), full_buf.getvalue()
@@ -663,7 +669,8 @@ def extract_video_poster(video_path: str):
 # ------------------------------------------------------------------- upload
 def upload_media(file_storage, media_type: str, gallery_slug: str,
                  folder_sub: str = "", filename: str = "",
-                 wm_variant: str = None, wm_size=None) -> dict:
+                 wm_variant: str = None, wm_size=None, wm_position="left",
+                 logo_bytes=None) -> dict:
     """Upload one photo/video (plus derivatives) to the private bucket.
 
     `file_storage` is a Flask/Werkzeug FileStorage. Returns
@@ -700,7 +707,7 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
             variant = wm_variant if wm_variant in LOGO_FILES else corner_variant(data)
             # Derivatives first: a corrupt photo fails before any upload.
             preview_bytes, full_bytes = make_photo_derivatives(
-                data, variant, wm_size
+                data, variant, wm_size, wm_position, logo_bytes=logo_bytes
             )
             _put_bytes(client, original_key, data,
                        _content_type(safe_name, "image/jpeg"), tier="original")
@@ -893,7 +900,7 @@ def apply_square_crop(img, crop):
     return img.crop((left, top, left + side, top + side))
 
 
-def share_image_jpeg(image_bytes=None, crop=None) -> bytes:
+def share_image_jpeg(image_bytes=None, crop=None, logo_bytes=None) -> bytes:
     """Stable WhatsApp/OG preview JPEG, always <300KB.
 
     Cover preview (already watermarked) resized to max 1200px; quality
@@ -913,7 +920,7 @@ def share_image_jpeg(image_bytes=None, crop=None) -> bytes:
     if img is None:
         img = Image.new("RGB", (1200, 630), (82, 19, 36))
         try:
-            logo = _load_logo("white")
+            logo = _load_logo("white", logo_bytes)
             logo.thumbnail((520, 520), Image.LANCZOS)
             img.paste(logo, ((1200 - logo.width) // 2,
                              (630 - logo.height) // 2), logo)
@@ -930,6 +937,50 @@ def share_image_jpeg(image_bytes=None, crop=None) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=42, optimize=True)
     return buf.getvalue()
+
+
+# ------------------------------------------------------------- branding logos
+MAX_LOGO_BYTES = 2 * 1024 * 1024
+LOGO_KINDS = ("site", "wm-white", "wm-black")
+
+
+def normalize_logo_png(data: bytes, filename: str = "") -> bytes:
+    """Validate an uploaded logo and return a normalized PNG.
+
+    PNG/JPG/WebP only (magic bytes + real decode), <=2MB, <=2048px a
+    side, transparency preserved, resized to max 1024px, metadata
+    stripped. SVG is rejected (script-bearing format)."""
+    if not data or len(data) > MAX_LOGO_BYTES:
+        raise GalleryStorageError("Logo must be under 2 MB.")
+    ext = os.path.splitext(filename or "")[1].lstrip(".").lower()
+    if ext not in ("png", "jpg", "jpeg", "webp") or not magic_matches(data, filename):
+        raise GalleryStorageError("Logo must be a PNG, JPG or WebP image.")
+    try:
+        img = open_image_checked(data)
+    except Exception:
+        raise GalleryStorageError("Could not read that logo image.")
+    if img.width > 2048 or img.height > 2048 or img.width < 16 or img.height < 16:
+        raise GalleryStorageError("Logo must be between 16 and 2048 pixels a side.")
+    from PIL import Image
+    img = img.convert("RGBA")
+    img.thumbnail((1024, 1024), Image.LANCZOS)
+    img.info.clear()
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+def put_branding_logo(user_id: str, kind: str, png_bytes: bytes, version: int) -> str:
+    if kind not in LOGO_KINDS or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(user_id or "")):
+        raise GalleryStorageError("Invalid logo request.")
+    key = f"branding/{user_id}/{kind}-v{int(version)}.png"
+    _put_bytes(get_client(), key, png_bytes, "image/png", tier="preview")
+    return key
+
+
+def delete_branding_logo(key) -> None:
+    if key and str(key).startswith("branding/"):
+        delete_media([key])
 
 
 # ------------------------------------------------------------------ delivery
@@ -1103,7 +1154,7 @@ def tag_original(key: str) -> None:
         pass
 
 
-def generate_derivatives(media) -> str:
+def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
     """Create preview/full (photo) or poster (video) from the S3 original.
 
     `media` is a store.GalleryMedia-like record with s3_* keys set.
@@ -1148,9 +1199,10 @@ def generate_derivatives(media) -> str:
             edit = json.loads(getattr(media, "edit_json", "{}") or "{}")
         except Exception:
             edit = {}
+        custom = (logo_bytes_by_variant or {}).get(variant)
         preview_bytes, full_bytes = make_photo_derivatives(
             data, variant, media.wm_size, position, edit=edit,
-            skip_watermark=skip_watermark)
+            skip_watermark=skip_watermark, logo_bytes=custom)
         _put_bytes(client, media.s3_preview_key, preview_bytes,
                    "image/jpeg", tier="preview")
         _put_bytes(client, media.s3_full_key, full_bytes,
