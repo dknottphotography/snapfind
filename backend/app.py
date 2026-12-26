@@ -1124,6 +1124,12 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
         "folder": _effective_folder(item.folder, media_type),
         "sort_order": int(getattr(item, "sort_order", 0) or 0),
         "size_bytes": int(getattr(item, "size_bytes", 0) or 0),
+        "width": int(getattr(item, "width", 0) or 0),
+        "height": int(getattr(item, "height", 0) or 0),
+        "aspect_ratio": (
+            int(getattr(item, "height", 0) or 0) /
+            int(getattr(item, "width", 1) or 1)
+            if int(getattr(item, "width", 0) or 0) > 0 else None),
         "created_at": item.created_at,
     }
     if admin and media_type == "photo":
@@ -2413,7 +2419,7 @@ def complete_gallery_media(gallery_id):
             pass
         _save_fields("media", item, "status", "processing_error",
                      "wm_variant", "poster_status", "has_logo",
-                     "logo_score")
+                     "logo_score", "width", "height")
         saved.append(item)
     return jsonify({
         "media": [gallery_media_payload(p, admin=True) for p in saved],
@@ -2502,6 +2508,8 @@ def upload_gallery_media(gallery_id):
             wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
             wm_position=getattr(owner, "wm_default_position", "left") or "left",
             poster_status=up.get("poster_status", ""),
+            width=int(up.get("width") or 0),
+            height=int(up.get("height") or 0),
         )
         store().put_media(item)
         saved.append(item)
@@ -2571,7 +2579,7 @@ def _reprocess_one_sync(item, gallery):
     item.status = "ready"
     item.processing_error = None
     _save_fields("media", item, "status", "processing_error",
-                 "wm_variant", "poster_status", "has_logo", "logo_score")
+                 "wm_variant", "poster_status", "has_logo", "logo_score", "width", "height")
     return True, None
 
 
@@ -2684,8 +2692,13 @@ def reprocess_gallery_media(media_id):
         return limited
     _done, failures, queued = _queue_reprocess([item], gallery)
     if failures:
+        # 422, not 502: this is a known per-photo failure (missing
+        # original / queue error) with a reason in the body, not a
+        # gateway/Lambda failure. Returning 502 here (26 Dec 2026)
+        # was indistinguishable in the browser console from the
+        # old inline-generation gateway timeout.
         return jsonify({"error": failures[0]["error"],
-                        "media": gallery_media_payload(item, admin=True)}), 502
+                        "media": gallery_media_payload(item, admin=True)}), 422
     if queued:
         return jsonify({"ok": True, "queued": True,
                         "media": gallery_media_payload(item, admin=True)}), 202
@@ -2830,7 +2843,7 @@ def set_media_watermark(media_id):
     item.processing_error = None
     _save_fields("media", item, "status", "processing_error",
                  "wm_variant", "wm_size", "wm_position", "logo_override",
-                 "edit_json", "has_logo", "logo_score")
+                 "edit_json", "has_logo", "logo_score", "width", "height")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
 
@@ -2880,7 +2893,7 @@ def set_media_edit(media_id):
     item.processing_error = None
     _save_fields("media", item, "status", "processing_error",
                  "wm_variant", "wm_size", "wm_position", "logo_override",
-                 "edit_json", "has_logo", "logo_score")
+                 "edit_json", "has_logo", "logo_score", "width", "height")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
 
@@ -2915,7 +2928,7 @@ def set_gallery_watermark(gallery_id):
             item.wm_variant = variant
         item.status = "ready"
         _save_fields("media", item, "status", "wm_variant", "wm_size",
-                     "wm_position", "has_logo", "logo_score")
+                     "wm_position", "has_logo", "logo_score", "width", "height")
         updated += 1
     payload = {
         "media": [gallery_media_payload(p, admin=True) for p in items],

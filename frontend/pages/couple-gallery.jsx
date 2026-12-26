@@ -9,7 +9,7 @@ import {
 import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchBar";
 import ShareSheet from "../components/ShareSheet";
 import CoverImage from "../components/CoverImage";
-import MasonryGrid from "../components/MasonryGrid";
+import MasonryGrid, { mediaHeightRatio, useLearnedRatios } from "../components/MasonryGrid";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
 import BrandingLogo from "../components/BrandingLogo";
 import { IconShare } from "../components/icons";
@@ -1424,6 +1424,7 @@ const MASONRY_PAGE = 60;
 function Masonry({ items, theme, onOpen, animateKey = "" }) {
   // Large galleries render in pages instead of thousands of tiles.
   const [shown, setShown] = useState(MASONRY_PAGE);
+  const [ratios, learnRatio] = useLearnedRatios();
   useEffect(() => { setShown(MASONRY_PAGE); }, [items]);
   const visible = items.slice(0, shown);
   return (
@@ -1431,7 +1432,7 @@ function Masonry({ items, theme, onOpen, animateKey = "" }) {
       <MasonryGrid
         animateKey={animateKey}
         breakpoints={[[1024, 5], [640, 4], [0, 2]]}
-        heights={visible.map((item) => item.media_type === "video" ? 0.75 : 1)}>
+        heights={visible.map((item) => mediaHeightRatio(item, ratios))}>
         {visible.map((item) => (
           <div
             key={item.id}
@@ -1469,7 +1470,11 @@ function Masonry({ items, theme, onOpen, animateKey = "" }) {
                 <img
                   src={item.display_url || item.url}
                   alt={item.filename}
-                  className="block w-full object-cover transition duration-500 group-hover:scale-[1.02]"
+                  width={item.width || undefined}
+                  height={item.height || undefined}
+                  onLoad={(e) => learnRatio(item, e)}
+                  style={{ aspectRatio: `1 / ${mediaHeightRatio(item, ratios)}` }}
+                  className="block w-full bg-[#FAF7F2] object-cover transition duration-500 group-hover:scale-[1.02]"
                   loading="lazy"
                 />
               )}

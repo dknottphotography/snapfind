@@ -533,7 +533,7 @@ class GalleryFeaturesTest(unittest.TestCase):
         # Reprocess endpoint records the same failure the Lambda does.
         r = self.client.post(f"/api/admin/gallery-media/{m.id}/reprocess",
                              headers=self.h)
-        self.assertEqual(r.status_code, 502, r.get_json())
+        self.assertEqual(r.status_code, 422, r.get_json())
         self.assertIn("does not match its photo type", r.get_json()["error"])  # magic-byte rejection
         saved = self.store.get_media(m.id)
         self.assertEqual(saved.status, "failed")
@@ -569,7 +569,7 @@ class GalleryFeaturesTest(unittest.TestCase):
         del self.s3.objects[m.s3_key]
         r = self.client.post(f"/api/admin/gallery-media/{m.id}/reprocess",
                              headers=self.h)
-        self.assertEqual(r.status_code, 502)
+        self.assertEqual(r.status_code, 422)
         self.assertIn("missing from storage", r.get_json()["error"])
 
 

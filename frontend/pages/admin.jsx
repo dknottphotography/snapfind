@@ -12,7 +12,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import { qrPngDataUrl } from "../lib/qrcode";
 import CoverImage from "../components/CoverImage";
 import DpCropEditor, { DpCropPreview } from "../components/DpCrop";
-import MasonryGrid from "../components/MasonryGrid";
+import MasonryGrid, { mediaHeightRatio, useLearnedRatios } from "../components/MasonryGrid";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
 import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX, IconImage, IconQr, IconUsers } from "../components/icons";
@@ -270,6 +270,7 @@ export default function AdminPage() {
   const [viewerIndex, setViewerIndex] = useState(null);
   const [viewerMenuOpen, setViewerMenuOpen] = useState(false);
   const [brokenPreviewIds, setBrokenPreviewIds] = useState(() => new Set());
+  const [mediaRatios, learnMediaRatio] = useLearnedRatios();
   const [reprocessingId, setReprocessingId] = useState(null);
   const [retryAll, setRetryAll] = useState(null); // {done,total} while bulk retry runs
   const [selectMode, setSelectMode] = useState(false);
@@ -423,7 +424,7 @@ export default function AdminPage() {
         size_bytes: (i + 1) * 734003,
         created_at: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(),
         folder: ["Pre-Wedding","Haldi","Wedding","Reception"][i % 4],
-        status: "ready",
+        status: "ready", width: 700, height: [900,520,700,460][i % 4],
         display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,${["h_900","h_520","h_700","h_460"][i % 4]},c_fill,g_auto,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         clean_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
@@ -2972,7 +2973,7 @@ label,
                         breakpoints={[[1536, 7], [1280, 6], [1024, 5], [640, 4], [0, 2]]}
                         key={`grid-${diffuseNonce}`}
                         animateKey={`${selectedGalleryId || ""}|${activeFolderFilter}|${detailTab}|${mediaSort}|${diffuseNonce}`}
-                        heights={[...(canEditGallery ? [1.25] : []), ...visibleGalleryMedia.map((m) => m.media_type === "video" ? 0.75 : (m.status === "failed" || m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? 1.25 : 1)]}
+                        heights={[...(canEditGallery ? [1.25] : []), ...visibleGalleryMedia.map((m) => (m.status === "failed" || m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? 1.25 : mediaHeightRatio(m, mediaRatios))]}
                         className={`mt-4 rounded-[18px] transition ${addDragOver ? "outline-dashed outline-2 outline-offset-4 outline-[var(--ws-accent)]" : ""}`}
                         onDragEnter={(e) => {
                           if (!canEditGallery || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
@@ -3081,6 +3082,10 @@ label,
                                   : setViewerIndex(mediaIdx)}
                                 src={brokenPreviewIds.has(m.id) && m.clean_url ? m.clean_url : (m.display_url || m.url)}
                                 alt={m.filename}
+                                width={m.width || undefined}
+                                height={m.height || undefined}
+                                onLoad={(e) => learnMediaRatio(m, e)}
+                                style={brokenPreviewIds.has(m.id) ? undefined : { aspectRatio: `1 / ${mediaHeightRatio(m, mediaRatios)}` }}
                                 onError={() => handlePreviewError(m)}
                                 className={`block w-full cursor-pointer bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
                                 loading="lazy"
