@@ -16,7 +16,8 @@ os.environ.setdefault("JWT_SECRET", "test-jwt-secret")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import gallery_s3  # noqa: E402
-from store import GalleryMedia, MemoryStore, User, set_store_for_tests  # noqa: E402
+from store import (DynamoStore, GalleryMedia, MemoryStore, User,  # noqa: E402
+                   set_store_for_tests)
 from test_moments_lambda import FakeS3  # noqa: E402
 
 
@@ -641,6 +642,71 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.assertEqual(gallery_s3.normalize_edit({"filter": "nope"}), {})
 
 
+
+    def test_galleries_list_single_media_fetch_and_degrades(self):
+        # Regression (26 Dec 2026): GET /api/admin/galleries 500'd
+        # after the logo deploy / during Retry-all on a 258-photo
+        # album. Payload queried the full media list 3x per gallery
+        # (folders+cover+count) on a 2-RCU GSI; throttling killed
+        # the whole list. Now: one fetch, and a failed fetch
+        # degrades that gallery instead of 500ing the list.
+        calls = []
+        real = self.store.list_media_by_gallery
+        self.store.list_media_by_gallery = (
+            lambda gid: calls.append(gid) or real(gid))
+        r = self.client.get("/api/admin/galleries", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        listed = r.get_json()["galleries"]
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(calls, [self.g["id"]])  # exactly one fetch
+        self.assertEqual(listed[0]["media_count"], 3)
+        self.assertIn("Haldi", listed[0]["folders"])
+        self.assertTrue(listed[0]["cover_url"])
+        # Throttled media fetch: list still 200, gallery still there.
+        def boom(gid):
+            raise RuntimeError("ProvisionedThroughputExceededException")
+        self.store.list_media_by_gallery = boom
+        r = self.client.get("/api/admin/galleries", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        listed = r.get_json()["galleries"]
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]["media_count"], 0)
+        self.assertIsNone(listed[0]["cover_url"])
+
+    def test_dynamo_throttle_retry(self):
+        from unittest import mock
+
+        class Throttled(Exception):
+            response = {"Error": {
+                "Code": "ProvisionedThroughputExceededException"}}
+
+        class FakeTable:
+            def __init__(self):
+                self.calls = 0
+
+            def query(self, **kwargs):
+                self.calls += 1
+                if self.calls < 3:
+                    raise Throttled()
+                return {"Items": []}
+
+        table = FakeTable()
+
+        class FakeResource:
+            def Table(self, name):
+                return table
+
+        ds = DynamoStore(resource=FakeResource())
+        with mock.patch("store.time.sleep", lambda *_: None):
+            self.assertEqual(
+                ds._query("media", "gallery-index", "gallery_id", "g1"), [])
+        self.assertEqual(table.calls, 3)
+        # Non-throttle errors are not retried.
+        class Denied(Exception):
+            response = {"Error": {"Code": "AccessDeniedException"}}
+        table.query = lambda **kw: (_ for _ in ()).throw(Denied())
+        with self.assertRaises(Denied):
+            ds._query("media", "gallery-index", "gallery_id", "g1")
 
     def test_logo_settings_upload_reset_and_watermark(self):
         import io as _io
