@@ -54,6 +54,8 @@ def _process_gallery_media(store, item, force=False):
             "has_logo": bool(getattr(item, "has_logo", False)),
             "logo_score": float(getattr(item, "logo_score", 0) or 0),
             "poster_status": getattr(item, "poster_status", "") or "",
+            "width": int(getattr(item, "width", 0) or 0),
+            "height": int(getattr(item, "height", 0) or 0),
         }
         if variant:
             fields["wm_variant"] = variant

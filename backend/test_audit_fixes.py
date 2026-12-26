@@ -396,6 +396,17 @@ class DerivativeValidationTest(unittest.TestCase):
         with self.assertRaises(gallery_s3.GalleryStorageError):
             gallery_s3.generate_derivatives(media)
 
+    def test_derivative_records_real_dimensions(self):
+        self.s3.objects["originals/p.jpg"] = (
+            make_photo_bytes(800, 1200), "image/jpeg")
+        media = GalleryMedia(filename="p.jpg", media_type="photo",
+                             s3_key="originals/p.jpg",
+                             s3_preview_key="previews/p-prev.jpg",
+                             s3_full_key="previews/p-full.jpg")
+        gallery_s3.generate_derivatives(media)
+        self.assertGreater(media.width, 0)
+        self.assertAlmostEqual(media.height / media.width, 1.5, places=2)
+
     def test_presigned_put_is_conditional(self):
         captured = {}
 

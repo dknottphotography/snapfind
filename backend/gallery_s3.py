@@ -628,6 +628,15 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
     return preview_buf.getvalue(), full_buf.getvalue()
 
 
+def _jpeg_size(data: bytes):
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as img:
+            return int(img.width), int(img.height)
+    except Exception:
+        return 0, 0
+
+
 def extract_video_poster(video_path: str):
     """Extract a poster JPEG (max 900 wide) with ffmpeg, or return None.
 
@@ -716,11 +725,14 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
             uploaded.append(preview_key)
             _put_bytes(client, full_key, full_bytes, "image/jpeg", tier="full")
             uploaded.append(full_key)
+            pw, ph = _jpeg_size(preview_bytes)
             return {
                 "s3_key": original_key,
                 "s3_preview_key": preview_key,
                 "s3_full_key": full_key,
                 "wm_variant": variant,
+                "width": pw,
+                "height": ph,
             }
 
         # Video: stream the original via a temp file so ffmpeg can read
@@ -1207,6 +1219,7 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
                    "image/jpeg", tier="preview")
         _put_bytes(client, media.s3_full_key, full_bytes,
                    "image/jpeg", tier="full")
+        media.width, media.height = _jpeg_size(preview_bytes)
         return variant
 
     # Video: validate magic bytes BEFORE anything is deliverable

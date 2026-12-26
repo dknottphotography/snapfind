@@ -28,6 +28,35 @@ import {
 // Tiles that arrive later (uploads, "show more") diffuse in as a
 // fresh small batch.
 
+// Real height/width ratio for masonry distribution. Backend width/
+// height (new uploads/reprocess) wins; legacy photos learn their
+// natural ratio on <img> load, then columns rebalance. Assuming 1
+// for every photo left big empty columns (26 Dec 2026 screenshot).
+export function mediaHeightRatio(item, learned) {
+  if (!item) return 1.25;
+  if (item.media_type === "video") return 0.75;
+  const w = Number(item.width) || 0;
+  const h = Number(item.height) || 0;
+  if (w > 0 && h > 0) return Math.min(3, Math.max(0.25, h / w));
+  const r = Number(item.aspect_ratio) || learned?.[item.id];
+  if (r > 0) return Math.min(3, Math.max(0.25, r));
+  return 1.25; // wedding galleries are mostly portrait
+}
+
+export function useLearnedRatios() {
+  const [ratios, setRatios] = useState({});
+  const learn = (item, event) => {
+    const img = event?.currentTarget;
+    if (!item?.id || !img?.naturalWidth || !img?.naturalHeight) return;
+    const ratio = img.naturalHeight / img.naturalWidth;
+    setRatios((prev) =>
+      Math.abs((prev[item.id] || 0) - ratio) < 0.01
+        ? prev
+        : { ...prev, [item.id]: ratio });
+  };
+  return [ratios, learn];
+}
+
 const useIsoLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 

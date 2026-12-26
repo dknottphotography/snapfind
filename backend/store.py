@@ -426,6 +426,8 @@ class GalleryMedia:
     # (retryable via reprocess). Avoids a HEAD per video per request.
     poster_status: str = ""
     size_bytes: int = 0  # declared upload size, for storage quotas
+    width: int = 0  # preview pixel width (0 = legacy unknown)
+    height: int = 0  # preview pixel height; masonry uses real ratio
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
 
