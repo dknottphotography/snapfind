@@ -627,6 +627,73 @@ class GalleryFeaturesTest(unittest.TestCase):
         r = self.client.post(url, json={"folder": "Wedding"})
         self.assertIn(r.status_code, (401, 403))
 
+
+    def test_async_reprocess_queues_202_and_no_double_queue(self):
+        # HIGH 26 Dec 2026: inline reprocess in 29s API Lambda -> 502.
+        # With DERIVATIVE_FUNCTION_NAME set, reprocess queues async
+        # (202, status processing) and bulk skips recently-queued.
+        import io as _io
+        from PIL import Image
+        buf = _io.BytesIO()
+        Image.new("RGB", (400, 300), (10, 20, 30)).save(buf, format="JPEG")
+        m = GalleryMedia(gallery_id=self.g["id"], filename="async.jpg",
+                         status="failed", folder="Wedding",
+                         processing_error="timeout",
+                         s3_key="originals/async.jpg",
+                         s3_preview_key="previews/async-p.jpg",
+                         s3_full_key="previews/async-f.jpg")
+        self.store.put_media(m)
+        self.s3.objects[m.s3_key] = (buf.getvalue(), "image/jpeg")
+        invoked = []
+        real = self.mod._invoke_derivative
+        self.mod._invoke_derivative = lambda ids: invoked.extend(ids)
+        os.environ["DERIVATIVE_FUNCTION_NAME"] = "derivative-fn"
+        try:
+            r = self.client.post(
+                f"/api/admin/gallery-media/{m.id}/reprocess", headers=self.h)
+            self.assertEqual(r.status_code, 202, r.get_json())
+            self.assertTrue(r.get_json()["queued"])
+            self.assertEqual(r.get_json()["media"]["status"], "processing")
+            self.assertEqual(invoked, [m.id])
+            saved = self.store.get_media(m.id)
+            self.assertEqual(saved.status, "processing")
+            self.assertTrue(saved.reprocess_queued_at)
+            self.assertIsNone(saved.processing_error)
+            # Bulk must not double-queue the recently-queued item.
+            r = self.client.post(
+                f"/api/admin/galleries/{self.g['id']}/media/reprocess-failed",
+                headers=self.h, json={"folder": "Wedding"})
+            self.assertEqual(r.get_json()["processed"], 0)
+            self.assertEqual(invoked, [m.id])
+            # Derivative Lambda force-regenerates + clears queue stamp.
+            from derivative_handler import derivative_handler
+            out = derivative_handler({"reprocess_media_ids": [m.id]}, None)
+            self.assertEqual(out["results"][0]["status"], "ready")
+            saved = self.store.get_media(m.id)
+            self.assertEqual(saved.status, "ready")
+            self.assertIsNone(saved.reprocess_queued_at)
+            self.assertIn(m.s3_preview_key, self.s3.objects)
+            # Media list: single fetch (payload reuses items).
+            calls = []
+            real_list = self.store.list_media_by_gallery
+            self.store.list_media_by_gallery = (
+                lambda gid: calls.append(gid) or real_list(gid))
+            r = self.client.get(
+                f"/api/admin/galleries/{self.g['id']}/media", headers=self.h)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(len(calls), 1)
+            # Throttled/failed media fetch -> clean 503, not 500.
+            def boom(_gid):
+                raise Exception("ProvisionedThroughputExceededException")
+            self.store.list_media_by_gallery = boom
+            r = self.client.get(
+                f"/api/admin/galleries/{self.g['id']}/media", headers=self.h)
+            self.assertEqual(r.status_code, 503)
+            self.assertIn("retry", r.get_json()["error"])
+        finally:
+            self.mod._invoke_derivative = real
+            os.environ.pop("DERIVATIVE_FUNCTION_NAME", None)
+
     def test_filter_presets(self):
         import gallery_s3
         from PIL import Image

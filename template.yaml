@@ -225,7 +225,7 @@ Resources:
       Description: Moments API (Flask) behind API Gateway HTTP API
       CodeUri: backend/
       Handler: lambda_handler.handler
-      MemorySize: 1024
+      MemorySize: 2048
       # HTTP API integrations cap at 30s; stay just under it. File bytes
       # never pass through here (browser PUTs straight to S3 via
       # presigned URLs), so this only covers JSON + presigning.
@@ -239,6 +239,7 @@ Resources:
           EVENTS_TABLE: !Ref EventsTable
           EVENT_MEDIA_TABLE: !Ref EventMediaTable
           RATE_LIMIT_TABLE: !Ref RateLimitsTable
+          DERIVATIVE_FUNCTION_NAME: !Ref DerivativeFunction
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
@@ -335,6 +336,13 @@ Resources:
                 - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
               Resource: !GetAtt RateLimitsTable.Arn
+            - Sid: InvokeDerivativeForReprocess
+              # Async reprocess: API queues, DerivativeFunction
+              # (300s) generates. Inline generation in the 29s
+              # API Lambda caused gateway 502s (26 Dec 2026).
+              Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt DerivativeFunction.Arn
             - Sid: RekognitionCreateCollection
               # CreateCollection has no resource-level ARN in IAM, so
               # this one action cannot be scoped below "*".
@@ -435,7 +443,7 @@ Resources:
         face indexing, and daily expired-event cleanup.
       CodeUri: backend/
       Handler: derivative_handler.derivative_handler
-      MemorySize: 1536
+      MemorySize: 2048
       Timeout: 300
       # Async failures (S3 notification / daily schedule) that exhaust
       # Lambda retries land in DerivativeDLQ instead of vanishing.

@@ -420,6 +420,7 @@ class GalleryMedia:
     logo_score: float = 0.0
     logo_override: str = ""  # "" auto | "force" always print | "none" never
     processing_error: str = None  # derivative failure reason (status=failed)
+    reprocess_queued_at: str = None  # async reprocess queued (ISO UTC)
     # Video poster: "" unknown (legacy, HEAD-checked once per payload)
     # | "ready" poster object exists | "none" extraction failed/absent
     # (retryable via reprocess). Avoids a HEAD per video per request.

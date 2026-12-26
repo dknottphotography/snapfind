@@ -1261,7 +1261,9 @@ export default function AdminPage() {
       if (data.media) {
         setGalleryMedia((prev) => prev.map((p) => (p.id === m.id ? data.media : p)));
         setBrokenPreviewIds((s) => { const n = new Set(s); n.delete(m.id); return n; });
-        showAdminToast(`${m.filename} reprocessed — preview is ready.`);
+        showAdminToast(data.queued || data.media.status === "processing"
+          ? `${m.filename} queued — preview will appear shortly.`
+          : `${m.filename} reprocessed — preview is ready.`);
         if (wmEditingId === m.id) startPreview(data.media);
       }
     } catch (err) {
@@ -1279,7 +1281,7 @@ export default function AdminPage() {
     setError("");
     setRetryAll({ done: 0, total });
     const exclude = [];
-    let done = 0, fixed = 0, stillFailed = 0;
+    let done = 0, fixed = 0, queued = 0, stillFailed = 0;
     try {
       for (;;) {
         const data = await reprocessFailedGalleryMedia(selectedGalleryId, folder, exclude);
@@ -1293,13 +1295,16 @@ export default function AdminPage() {
         });
         (data.failures || []).forEach((f) => { exclude.push(f.id); stillFailed += 1; });
         fixed += updated.filter((u) => u.status === "ready").length;
+        queued += updated.filter((u) => u.status === "processing").length;
         done += updated.length;
         setRetryAll({ done, total });
         if (!data.remaining) break;
       }
-      showAdminToast(stillFailed
-        ? `Retry finished: ${fixed} fixed, ${stillFailed} still failed.`
-        : `Retry finished: ${fixed} photo(s) fixed.`);
+      showAdminToast(queued
+        ? `Queued ${queued} photo(s) — previews will appear as they finish.${stillFailed ? ` ${stillFailed} could not be queued.` : ""}`
+        : stillFailed
+          ? `Retry finished: ${fixed} fixed, ${stillFailed} still failed.`
+          : `Retry finished: ${fixed} photo(s) fixed.`);
       if (stillFailed) setError(`${stillFailed} photo(s) still failed — check the reason on each tile.`);
     } catch (err) {
       setError(`Retry all stopped after ${done}/${total}: ${err.message}. Tap Retry all failed to continue.`);
