@@ -467,6 +467,14 @@ cat > lifecycle.json <<'EOF'
       ]
     },
     {
+      "ID": "zip-exports-expire",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "exports/" },
+      "Expiration": { "Days": 1 },
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 1 },
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
+    },
+    {
       "ID": "cleanup",
       "Status": "Enabled",
       "Filter": { "Prefix": "" },
@@ -481,6 +489,12 @@ aws s3api put-bucket-lifecycle-configuration \
   --bucket dknott-moments-media \
   --lifecycle-configuration file://lifecycle.json
 ```
+
+Bulk-download ZIPs are built server-side by the derivative Lambda
+into `exports/<gallery_id>/<job_id>.zip` (status JSON alongside);
+guests get a 1-hour presigned link and the object itself expires
+after 1 day via the `zip-exports-expire` rule above — the deploy
+workflow's lifecycle merge must include that rule.
 
 Tagging is done by the backend: originals are tagged
 `moments-tier=original`, watermarked full copies `moments-tier=full`,

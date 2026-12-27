@@ -14,12 +14,13 @@ import urllib.parse
 
 import events_service
 import gallery_s3
+import zip_export
 from observability import log_event, log_exception
 from store import get_store
 
 
 def _remove_failed(store,item):
-    if gallery_s3.configured() and not gallery_s3.delete_media([item.s3_key,item.s3_preview_key,item.s3_full_key]):
+    if gallery_s3.configured() and not gallery_s3.delete_media([item.s3_key,item.s3_preview_key,item.s3_full_key,getattr(item,"s3_thumb_key",None)]):
         return False
     gallery=store.get_gallery(item.gallery_id)
     if gallery and gallery.cover_media_id==item.id:
@@ -55,9 +56,9 @@ def _process_gallery_media(store, item, force=False):
             owner = store.get_user(gallery.admin_id) if gallery else None
             if owner:
                 logos = {
-                    "white": gallery_s3.get_object_bytes(
+                    "white": gallery_s3.get_custom_logo_bytes(
                         getattr(owner, "wm_logo_white_key", "") or None),
-                    "black": gallery_s3.get_object_bytes(
+                    "black": gallery_s3.get_custom_logo_bytes(
                         getattr(owner, "wm_logo_black_key", "") or None),
                 }
         except Exception as logo_exc:
@@ -72,6 +73,7 @@ def _process_gallery_media(store, item, force=False):
             "has_logo": bool(getattr(item, "has_logo", False)),
             "logo_score": float(getattr(item, "logo_score", 0) or 0),
             "poster_status": getattr(item, "poster_status", "") or "",
+            "s3_thumb_key": getattr(item, "s3_thumb_key", None),
             "width": int(getattr(item, "width", 0) or 0),
             "height": int(getattr(item, "height", 0) or 0),
         }
@@ -114,9 +116,47 @@ def derivative_handler(event, context):
         for summary in expired:
             log_event("info", "events_expiry", summary=str(summary)[:500])
         return {"expired": expired}
+    # Server-side bulk ZIP queued by the API Lambda (guest Download
+    # all/album): streams S3 objects into one exports/ ZIP object.
+    zip_payload = (event or {}).get("zip_export")
+    if zip_payload:
+        return zip_export.build_zip(store, zip_payload)
     # Async reprocess queued by the API Lambda (admin Retry /
     # Retry-all): generation happens here (300s), not in the 29s
     # API Lambda where large photos caused gateway 502s.
+    # Bulk face reindex queued by the API Lambda (admin
+    # reindex-failed): only rows the API claimed (index_status
+    # failed -> pending) for that event; a photo already indexed
+    # by a duplicate invoke is skipped, never double-indexed.
+    reindex_items = (event or {}).get("reindex_event_media")
+    if reindex_items:
+        results = []
+        for entry in list(reindex_items)[:50]:
+            if not isinstance(entry, dict):
+                continue
+            item = store.get_event_media(str(entry.get("media_id") or ""))
+            if item is None or item.event_id != str(entry.get("event_id") or ""):
+                results.append({"id": str(entry.get("media_id")),
+                                "status": "ignored-no-record"})
+                continue
+            if item.index_status not in ("failed", "pending"):
+                results.append({"id": item.id, "status": "already-indexed",
+                                "index_status": item.index_status})
+                continue
+            ev = store.get_event(item.event_id)
+            if ev is None or events_service.is_expired(ev):
+                results.append({"id": item.id, "status": "ignored-event-expired"})
+                continue
+            try:
+                events_service.process_event_media(
+                    store, ev, item, force_reindex=True)
+                results.append({"id": item.id, "status": item.status,
+                                "index_status": item.index_status})
+            except Exception as exc:
+                log_exception("event_bulk_reindex_failed", exc, media_id=item.id)
+                results.append({"id": item.id, "status": "failed",
+                                "error": "Event photo processing failed."})
+        return {"results": results}
     reprocess_ids = (event or {}).get("reprocess_media_ids")
     if reprocess_ids:
         results = []

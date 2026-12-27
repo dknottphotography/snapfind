@@ -6,12 +6,15 @@ import { useEffect, useState } from "react";
 // instant. Fixes black cut strip while full JPEG streams in.
 export function preloadViewerNeighbours(items, index) {
   if (typeof window === "undefined" || !items?.length) return;
-  [-2,-1,1,2].forEach((d)=>{
-    const it=items[(index+d+items.length)%items.length];
+  [-1,1].forEach((d)=>{
+    const i=(index+d+items.length)%items.length;
+    if(i===index)return;
+    const it=items[i];
     if(!it||it.media_type==="video")return;
-    [it.display_url,it.url].filter(Boolean).forEach((src)=>{
-      const img=new window.Image(); img.decoding="async"; img.src=src;
-    });
+    // Preview only — the full copy loads when actually opened.
+    const src=it.display_url||it.thumb_url;
+    if(!src)return;
+    const img=new window.Image(); img.decoding="async"; img.src=src;
   });
 }
 export default function ViewerImage({item,zoom=false,onDoubleClick,onError,fallbackSrc=""}) {

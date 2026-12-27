@@ -48,6 +48,9 @@ export function useLearnedRatios() {
   const learn = (item, event) => {
     const img = event?.currentTarget;
     if (!item?.id || !img?.naturalWidth || !img?.naturalHeight) return;
+    // Backend dimensions already give the ratio — learning it again
+    // only triggers a pointless re-render/rebalance per tile.
+    if (Number(item.width) > 0 && Number(item.height) > 0) return;
     const ratio = img.naturalHeight / img.naturalWidth;
     setRatios((prev) =>
       Math.abs((prev[item.id] || 0) - ratio) < 0.01

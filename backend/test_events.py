@@ -441,6 +441,38 @@ class EventsApiTest(unittest.TestCase):
         self.assertEqual(resp.get_json()["media"]["index_status"], "indexed")
         self.assertEqual(resp.get_json()["media"]["face_count"], 2)
 
+    def test_bulk_reindex_failed(self):
+        ev = self._event()
+        self.rek.fail_index = True
+        _, media1 = self._upload_photo(ev, filename="IMG_1.jpg")
+        _, media2 = self._upload_photo(ev, filename="IMG_2.jpg")
+        self.assertEqual(media1["index_status"], "failed")
+        self.assertEqual(media2["index_status"], "failed")
+        # One batch per call; exclude_ids drives the UI loop.
+        self.rek.fail_index = False
+        resp = self.client.post(
+            f"/api/admin/events/{ev['id']}/media/reindex-failed",
+            json={"limit": 1}, headers=self.h)
+        self.assertEqual(resp.status_code, 200, resp.get_json())
+        data = resp.get_json()
+        self.assertEqual((data["processed"], data["remaining"],
+                          data["failed_total"]), (1, 1, 2))
+        resp = self.client.post(
+            f"/api/admin/events/{ev['id']}/media/reindex-failed",
+            json={}, headers=self.h)
+        data = resp.get_json()
+        self.assertEqual((data["processed"], data["remaining"]), (1, 0))
+        for media in (media1, media2):
+            item = self.store.get_event_media(media["id"])
+            self.assertEqual(item.index_status, "indexed")
+            self.assertEqual(item.face_count, 2)
+        # Nothing failed: no-op, and ensure_collection was cached
+        # per container (one CreateCollection for the whole event).
+        resp = self.client.post(
+            f"/api/admin/events/{ev['id']}/media/reindex-failed",
+            json={}, headers=self.h)
+        self.assertEqual(resp.get_json()["processed"], 0)
+
     def test_search_threshold_cap_and_selfie_not_stored(self):
         ev = self._event(search_cap=2)
         up, media = self._upload_photo(ev)

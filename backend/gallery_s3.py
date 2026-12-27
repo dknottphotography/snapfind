@@ -10,6 +10,7 @@ Layout inside the bucket:
     originals/galleries/<slug>/[<folder>/]<uuid>-<filename>
     previews/galleries/<slug>/[<folder>/]<uuid>-<stem>-preview.jpg
     previews/galleries/<slug>/[<folder>/]<uuid>-<stem>-full.jpg
+    previews/galleries/<slug>/[<folder>/]<uuid>-<stem>-thumb.jpg  (400px grid)
     previews/galleries/<slug>/[<folder>/]<uuid>-<stem>-poster.jpg  (video)
 
 The `originals/` prefix is deliberate: a lifecycle rule can move it to
@@ -170,6 +171,8 @@ LOGO_FILES = {
 DEFAULT_REGION = "ap-southeast-2"
 PRESIGN_EXPIRY_SECONDS = 60 * 60  # 1 h guest/admin; clean_url uses 15 min
 PREVIEW_MAX = (900, 900)
+THUMB_MAX = (400, 400)  # masonry grid tile; preview stays 900px
+THUMB_QUALITY = 80
 JPEG_QUALITY = 88
 WATERMARK_OPACITY = 0.85
 
@@ -706,6 +709,52 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
     return preview_buf.getvalue(), full_buf.getvalue()
 
 
+def thumb_key_for_preview(preview_key):
+    """Deterministic thumb key beside a preview key, else None.
+
+    Preview keys embed the media id, so the derived thumb key is
+    unique per photo (legacy rows without s3_thumb_key included)."""
+    if not preview_key:
+        return None
+    if preview_key.endswith("-preview.jpg"):
+        return preview_key[:-len("-preview.jpg")] + "-thumb.jpg"
+    if preview_key.endswith(".jpg"):
+        return preview_key[:-len(".jpg")] + "-thumb.jpg"
+    return None
+
+
+def make_thumb_derivative(preview_bytes: bytes) -> bytes:
+    """400px grid thumb (q80) from the watermarked 900px preview.
+
+    Deriving from the preview (not the original) keeps this cheap
+    and the watermark at the same relative size/position."""
+    from PIL import Image
+
+    img = _to_rgb(Image.open(io.BytesIO(preview_bytes)))
+    img.info.clear()
+    img.thumbnail(THUMB_MAX, Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=THUMB_QUALITY, optimize=True)
+    return buf.getvalue()
+
+
+def _put_thumb_best_effort(client, thumb_key, preview_bytes):
+    """Write the grid thumb; return thumb_key, or None on failure.
+
+    Best-effort: a thumb failure must never fail an otherwise-ready
+    photo — the payload falls back to the preview URL. Returning
+    None (instead of a dangling key) keeps s3_thumb_key honest."""
+    if not thumb_key:
+        return None
+    try:
+        _put_bytes(client, thumb_key, make_thumb_derivative(preview_bytes),
+                   "image/jpeg", tier="preview")
+        return thumb_key
+    except Exception as exc:
+        log_exception("thumb_derivative_failed", exc)
+        return None
+
+
 def _jpeg_size(data: bytes):
     try:
         from PIL import Image
@@ -777,6 +826,7 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
     original_key = f"originals/{middle}{uid}-{safe_name}"
     preview_key = f"previews/{middle}{uid}-{stem}-preview.jpg"
     full_key = f"previews/{middle}{uid}-{stem}-full.jpg"
+    thumb_key = f"previews/{middle}{uid}-{stem}-thumb.jpg"
     poster_key = f"previews/{middle}{uid}-{stem}-poster.jpg"
 
     stream = file_storage.stream
@@ -803,11 +853,16 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
             uploaded.append(preview_key)
             _put_bytes(client, full_key, full_bytes, "image/jpeg", tier="full")
             uploaded.append(full_key)
+            thumb_key = _put_thumb_best_effort(
+                client, thumb_key, preview_bytes)
+            if thumb_key:
+                uploaded.append(thumb_key)
             pw, ph = _jpeg_size(preview_bytes)
             return {
                 "s3_key": original_key,
                 "s3_preview_key": preview_key,
                 "s3_full_key": full_key,
+                "s3_thumb_key": thumb_key,
                 "wm_variant": variant,
                 "width": pw,
                 "height": ph,
@@ -856,6 +911,7 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
             "s3_key": original_key,
             "s3_preview_key": result_preview_key,
             "s3_full_key": None,
+            "s3_thumb_key": None,
             "wm_variant": None,
             "poster_status": "ready" if result_preview_key else "none",
         }
@@ -873,7 +929,7 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
 
 def regenerate_derivatives(original_key: str, preview_key: str,
                            full_key: str, variant: str = None,
-                           size=None) -> str:
+                           size=None, thumb_key: str = None) -> str:
     """Re-create preview+full watermarked copies at a new logo size.
 
     Downloads the stored original, re-watermarks, and re-uploads to the
@@ -898,6 +954,9 @@ def regenerate_derivatives(original_key: str, preview_key: str,
     try:
         _put_bytes(client, preview_key, preview_bytes, "image/jpeg", tier="preview")
         _put_bytes(client, full_key, full_bytes, "image/jpeg", tier="full")
+        _put_thumb_best_effort(
+            client, thumb_key or thumb_key_for_preview(preview_key),
+            preview_bytes)
     except Exception as exc:
         raise GalleryStorageError(
             "Could not upload the resized watermark copies to S3."
@@ -957,6 +1016,29 @@ def delete_media(keys) -> bool:
 
 
 # ------------------------------------------------------- share preview image
+# Custom-logo bytes cached per warm container, keyed by S3 key.
+# Logo keys are versioned (branding/<uid>/<kind>-v<N>.png), so a
+# replaced logo gets a new key and never serves stale bytes; this
+# turns a per-photo S3 GET (thousands per wedding upload) into one
+# GET per logo per container. Bounded FIFO; failures are not cached.
+_logo_bytes_cache = {}
+_LOGO_CACHE_MAX = 32
+
+
+def get_custom_logo_bytes(key):
+    """Cached get_object_bytes for branding/logo keys."""
+    if not key:
+        return None
+    if key in _logo_bytes_cache:
+        return _logo_bytes_cache[key]
+    data = get_object_bytes(key)
+    if data:
+        if len(_logo_bytes_cache) >= _LOGO_CACHE_MAX:
+            _logo_bytes_cache.pop(next(iter(_logo_bytes_cache)), None)
+        _logo_bytes_cache[key] = data
+    return data
+
+
 def get_object_bytes(key):
     """Raw bytes of one S3 object, or None (missing/unconfigured)."""
     if not key or not configured():
@@ -1065,10 +1147,12 @@ def put_branding_logo(user_id: str, kind: str, png_bytes: bytes, version: int) -
         raise GalleryStorageError("Invalid logo request.")
     key = f"branding/{user_id}/{kind}-v{int(version)}.png"
     _put_bytes(get_client(), key, png_bytes, "image/png", tier="preview")
+    _logo_bytes_cache[key] = png_bytes
     return key
 
 
 def delete_branding_logo(key) -> None:
+    _logo_bytes_cache.pop(key, None)
     if key and str(key).startswith("branding/"):
         delete_media([key])
 
@@ -1122,10 +1206,12 @@ def build_keys(media_id: str, filename: str, media_type: str,
         "s3_key": f"originals/{middle}{media_id}-{safe_name}",
         "s3_preview_key": None,
         "s3_full_key": None,
+        "s3_thumb_key": None,
     }
     if media_type == "photo":
         keys["s3_preview_key"] = f"previews/{middle}{media_id}-{stem}-preview.jpg"
         keys["s3_full_key"] = f"previews/{middle}{media_id}-{stem}-full.jpg"
+        keys["s3_thumb_key"] = f"previews/{middle}{media_id}-{stem}-thumb.jpg"
     else:
         keys["s3_preview_key"] = f"previews/{middle}{media_id}-{stem}-poster.jpg"
     return keys
@@ -1332,6 +1418,14 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
                    "image/jpeg", tier="preview")
         _put_bytes(client, media.s3_full_key, full_bytes,
                    "image/jpeg", tier="full")
+        # Grid thumb alongside preview/full. Legacy rows have no
+        # s3_thumb_key yet: derive it from the preview key and set
+        # it on the record for the caller to persist (media update).
+        media.s3_thumb_key = _put_thumb_best_effort(
+            client,
+            getattr(media, "s3_thumb_key", None)
+            or thumb_key_for_preview(media.s3_preview_key),
+            preview_bytes)
         media.width, media.height = _jpeg_size(preview_bytes)
         return variant
 

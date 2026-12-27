@@ -486,6 +486,46 @@ export async function submitGalleryVisitor(slug, token, visitor) {
   return data;
 }
 
+// Server-side bulk ZIP: POST starts/reattaches one build in the
+// backend (whole album/gallery in a single ZIP, no part files);
+// GET polls progress and returns the presigned download URL when
+// ready. Both need the gallery PIN token; the backend derives
+// originals-vs-optimized from that token's role.
+async function galleryZipRequest(slug, token, path, options = {}) {
+  assertNotDemo();
+  const res = await fetch(
+    `${API_URL}/api/gallery/${encodeURIComponent(slug)}${path}`,
+    {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        ...(options.headers || {}),
+      },
+    }
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401) clearGalleryToken(slug);
+    const err = new Error(
+      (data && (data.message || data.error)) || `Request failed (${res.status})`
+    );
+    err.status = res.status;
+    err.code = data?.code || "";
+    throw err;
+  }
+  return data;
+}
+
+export const startGalleryZip = (slug, token, { kind = "photo", album = null } = {}) =>
+  galleryZipRequest(slug, token, "/zip", {
+    method: "POST",
+    body: JSON.stringify({ kind, album }),
+  });
+
+export const getGalleryZipStatus = (slug, token, jobId) =>
+  galleryZipRequest(slug, token, `/zip/${encodeURIComponent(jobId)}`);
+
 export function countGalleryDownload(slug, token) {
   if (isDemoMode()) return;
   fetch(`${API_URL}/api/gallery/${encodeURIComponent(slug)}/download-count`, {
@@ -668,10 +708,36 @@ function putFileToS3Once(file, upload, report, hooks) {
       xhr.setRequestHeader(name, value);
     }
     if (hooks && hooks.onXhr) hooks.onXhr(xhr);
-    xhr.upload.onprogress = (e) =>
+    // Stall detection: no progress bytes for 30s -> abort; the
+    // rejection is transient, so putFileToS3 retries with backoff.
+    let lastLoaded = 0;
+    let lastProgressAt = Date.now();
+    let stalled = false;
+    const stallTimer = setInterval(() => {
+      if (Date.now() - lastProgressAt >= 30000) {
+        stalled = true;
+        clearInterval(stallTimer);
+        try { xhr.abort(); } catch { /* already done */ }
+      }
+    }, 5000);
+    const stopStallTimer = () => clearInterval(stallTimer);
+    xhr.upload.onprogress = (e) => {
+      if (e.loaded > lastLoaded) {
+        lastLoaded = e.loaded;
+        lastProgressAt = Date.now();
+      }
       report(file, e.loaded, e.lengthComputable ? e.total : file.size);
-    xhr.onabort = () => resolve("cancelled");
+    };
+    xhr.onabort = () => {
+      stopStallTimer();
+      if (!stalled) { resolve("cancelled"); return; }
+      reportClientError({ type: "s3_upload_stalled", message: "Direct storage upload stalled (no progress for 30s)" });
+      const err = new Error(`${file.name}: upload stalled — retrying.`);
+      err.stalled = true; // no .status -> treated as transient/retryable
+      reject(err);
+    };
     xhr.onload = () => {
+      stopStallTimer();
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve("ok");
       } else if (xhr.status === 412) {
@@ -694,10 +760,12 @@ function putFileToS3Once(file, upload, report, hooks) {
       }
     };
     xhr.onerror = () => {
+      stopStallTimer();
       reportClientError({ type: "s3_upload_network_error", message: "Direct storage upload network failure" });
       reject(new Error(`${file.name}: upload failed — check your connection.`));
     };
     xhr.ontimeout = () => {
+      stopStallTimer();
       reportClientError({ type: "s3_upload_timeout", message: "Direct storage upload timed out" });
       reject(new Error(`${file.name}: upload timed out — try again.`));
     };
@@ -1188,6 +1256,7 @@ function normalizeAdminEventMedia(raw) {
     raw.preview_url || raw.display_url || raw.url || raw.thumbnail_url || raw.full_url || "";
   return {
     id: raw.id || raw.media_id,
+    thumb_url: raw.thumb_url || "",
     url,
     full_url: raw.full_url || raw.url || url,
     filename: raw.filename || "photo.jpg",

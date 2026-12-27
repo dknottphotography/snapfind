@@ -43,6 +43,13 @@ SEARCH_MAX_FACES = 500
 # Test hook: tests inject a fake Rekognition client here.
 _rekognition_override = None
 _rekognition_cache = None
+# Collections already ensured in this warm container: without this,
+# every photo paid a CreateCollection call (thousands per wedding,
+# and a throttling surface). Cleared when the test client swaps or
+# a collection is deleted.
+_ensured_collections = set()
+# Rekognition S3Object input limit for IndexFaces.
+REKOGNITION_S3_MAX_BYTES = 15 * 1024 * 1024
 
 
 class EventServiceError(Exception):
@@ -150,6 +157,7 @@ def set_rekognition_client_for_tests(client) -> None:
     """Inject a fake boto3 Rekognition client (tests only); None clears."""
     global _rekognition_override
     _rekognition_override = client
+    _ensured_collections.clear()
 
 
 def rekognition_configured() -> bool:
@@ -180,8 +188,15 @@ def get_rekognition_client():
                 "aws_access_key_id": os.environ["AWS_ACCESS_KEY_ID"].strip(),
                 "aws_secret_access_key": os.environ["AWS_SECRET_ACCESS_KEY"].strip(),
             }
+        from botocore.config import Config as BotoConfig
+
         _rekognition_cache = boto3.client(
-            "rekognition", region_name=gallery_s3.region(), **creds)
+            "rekognition", region_name=gallery_s3.region(), **creds,
+            # Adaptive retries absorb IndexFaces/Search throttling
+            # bursts during a whole-wedding upload instead of
+            # failing photos to index_status=failed on first 429.
+            config=BotoConfig(retries={"mode": "adaptive",
+                                       "max_attempts": 5}))
     return _rekognition_cache
 
 
@@ -191,7 +206,12 @@ def _error_code(exc) -> str:
 
 
 def ensure_collection(collection_id: str) -> None:
-    """Create the event's face collection if absent (idempotent)."""
+    """Create the event's face collection if absent (idempotent).
+
+    Cached per warm container (see _ensured_collections): only the
+    first photo for an event in a container calls CreateCollection."""
+    if collection_id in _ensured_collections:
+        return
     client = get_rekognition_client()
     try:
         client.create_collection(CollectionId=collection_id)
@@ -199,12 +219,14 @@ def ensure_collection(collection_id: str) -> None:
         if _error_code(exc) != "ResourceAlreadyExistsException":
             raise EventServiceError(
                 f"Could not create face collection: {_error_code(exc)}") from exc
+    _ensured_collections.add(collection_id)
 
 
 def delete_collection(collection_id: str) -> bool:
     """Delete the collection; True if deleted, False if already gone."""
     try:
         get_rekognition_client().delete_collection(CollectionId=collection_id)
+        _ensured_collections.discard(collection_id)
         return True
     except Exception as exc:
         if _error_code(exc) == "ResourceNotFoundException":
@@ -292,7 +314,7 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         if owner is not None and getattr(owner, "email", ""):
             # Logo settings live on the Moments account (same email).
             owner = store.get_user_by_email(owner.email, "moments") or owner
-        logo = gallery_s3.get_object_bytes(
+        logo = gallery_s3.get_custom_logo_bytes(
             getattr(owner, f"wm_logo_{variant}_key", "") or None) if owner else None
     except Exception as logo_exc:
         log_exception("event_logo_lookup_failed", logo_exc)
@@ -316,11 +338,22 @@ def process_event_media(store, event, media, force_reindex: bool = False):
     try:
         ensure_collection(event.collection_id)
         # S3Object input (15 MB limit) rather than Bytes (5 MB):
-        # wedding originals routinely exceed 5 MB.
+        # wedding originals routinely exceed 5 MB — and pro bodies
+        # exceed 15 MB too, which used to fail indexing outright.
+        # Original when it fits (best face quality); else the
+        # full-size watermarked derivative when that fits; else the
+        # 900px preview (always far under the limit).
+        if len(data) <= REKOGNITION_S3_MAX_BYTES:
+            index_key = media.s3_key
+        elif media.s3_full_key and \
+                len(full_bytes) <= REKOGNITION_S3_MAX_BYTES:
+            index_key = media.s3_full_key
+        else:
+            index_key = media.s3_preview_key
         resp = get_rekognition_client().index_faces(
             CollectionId=event.collection_id,
             Image={"S3Object": {"Bucket": gallery_s3.bucket_name(),
-                                "Name": media.s3_key}},
+                                "Name": index_key}},
             ExternalImageId=media.id,
             DetectionAttributes=[],
             QualityFilter="AUTO",

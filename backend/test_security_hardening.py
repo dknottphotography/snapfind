@@ -216,8 +216,13 @@ class HardeningTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 400)
         self.assertIn("does not match", resp.get_json()["errors"][0])
         self.assertNotIn(up["key"], self.s3.objects)  # quarantined
-        self.assertEqual(
-            self.store.get_media(up["media_id"]).status, "failed")
+        # Remove-failed behaviour (26 Dec 2026): a permanently
+        # rejected upload's row is deleted outright — filename
+        # survives only in the gallery re-upload notice, never as
+        # a failed tile in the album.
+        self.assertIsNone(self.store.get_media(up["media_id"]))
+        gallery = self.store.get_gallery(self.g["id"])
+        self.assertIn("evil.jpg", gallery.reupload_json)
         self.assertTrue(gallery_s3.magic_matches(
             make_photo_bytes(), "a.jpg"))
         self.assertFalse(gallery_s3.magic_matches(b"<html>", "a.jpg"))

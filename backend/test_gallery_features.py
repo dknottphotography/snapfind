@@ -531,6 +531,28 @@ class GalleryFeaturesTest(unittest.TestCase):
             data[:len(data) // 2], "white")
         self.assertTrue(preview and full)
 
+    def test_thumb_derivative_and_payload_fallback(self):
+        import io as _io
+        from PIL import Image
+        buf = _io.BytesIO()
+        Image.new("RGB", (900, 675), (40, 80, 120)).save(buf, "JPEG")
+        thumb = gallery_s3.make_thumb_derivative(buf.getvalue())
+        with Image.open(_io.BytesIO(thumb)) as img:
+            self.assertLessEqual(max(img.size), 400)
+        self.assertEqual(
+            gallery_s3.thumb_key_for_preview(
+                "previews/galleries/x/abc-p-preview.jpg"),
+            "previews/galleries/x/abc-p-thumb.jpg")
+        keys = gallery_s3.build_keys("a" * 32, "p.jpg", "photo", "slug")
+        self.assertTrue(keys["s3_thumb_key"].endswith("-thumb.jpg"))
+        # Legacy photo (no thumb key): thumb_url falls back to preview.
+        payload = self.mod.gallery_media_payload(self.media[0])
+        self.assertEqual(payload["thumb_url"], payload["display_url"])
+        # With a thumb key: thumb_url presigns the thumb object.
+        self.media[0].s3_thumb_key = "previews/p0-thumb.jpg"
+        payload = self.mod.gallery_media_payload(self.media[0])
+        self.assertIn("p0-thumb.jpg", payload["thumb_url"])
+
     def test_broken_photo_failed_state_fallback_and_reprocess(self):
         import io as _io
         from PIL import Image
