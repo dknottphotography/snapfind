@@ -14,6 +14,9 @@ import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage"
 import BrandingLogo from "../components/BrandingLogo";
 import { IconShare } from "../components/icons";
 import {
+  buildZipBlob, chunkForZip, crc32OfBlob, safeZipSegment, uniqueZipNames,
+} from "../lib/zipDownload";
+import {
   getGalleryPublic,
   unlockGallery,
   getGalleryMedia,
@@ -193,6 +196,7 @@ export default function CoupleGallery() {
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(null);
   const downloadCancelRef = useRef(false);
+  const downloadAbortRef = useRef(null);
   const [viewerZoom, setViewerZoom] = useState(false);
   const viewerTouchXRef = useRef(null);
   const [copied, setCopied] = useState(false);
@@ -428,33 +432,128 @@ export default function CoupleGallery() {
     : downloadMode === "originals"
       ? item.download_original_url || item.download_url
       : item.download_optimized_url || "";
-  const handleDownloadAll = async (kind = "photo") => {
-    const downloadable = media.filter(
+  // Bulk download = ZIP file(s), never one-by-one saves. Files are
+  // fetched from the same presigned URLs single downloads use, so the
+  // photographer's download mode is honoured exactly: "originals" zips
+  // originals, "optimized" zips optimized copies, "off" has no URLs at
+  // all and the buttons stay disabled. Large albums split into part
+  // ZIPs (smaller parts on phones / low-memory devices) so the browser
+  // never has to hold a whole wedding in RAM.
+  const handleDownloadAll = async (kind = "photo", albumItems = null, albumName = "") => {
+    const source = albumItems || media;
+    const downloadable = source.filter(
       (m) => (kind === "video" ? m.media_type === "video" : m.media_type !== "video")
-        && allowedDownloadUrl(m));
+        && m.status !== "failed" && allowedDownloadUrl(m));
     if (!downloadable.length) { showToast("Downloads are off for this gallery"); return; }
     if (downloadingAll) return;
     downloadCancelRef.current = false;
     setDownloadingAll(true);
     countGalleryDownload(slug, getGalleryToken(slug));
-    let started = 0;
-    for (const item of downloadable) {
-      if (downloadCancelRef.current) break;
-      const a = document.createElement("a");
-      a.href = allowedDownloadUrl(item);
-      a.download = item.filename || "";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      started += 1;
-      setDownloadProgress({ done: started, total: downloadable.length, kind });
-      await new Promise((r) => setTimeout(r, 400));
+
+    const lowMemory =
+      (typeof navigator !== "undefined" && navigator.deviceMemory && navigator.deviceMemory <= 4)
+      || window.matchMedia("(pointer: coarse)").matches
+      || window.innerWidth < 768;
+    const MB = 1024 * 1024;
+    const limits = kind === "video"
+      ? { maxCount: lowMemory ? 5 : 20, maxBytes: (lowMemory ? 150 : 500) * MB }
+      : { maxCount: lowMemory ? 30 : 100, maxBytes: (lowMemory ? 150 : 400) * MB };
+    // size_bytes is the original; optimized copies are far smaller, so
+    // estimate generously rather than splitting into needless parts.
+    const estimateBytes = (m) => {
+      const original = Number(m.size_bytes) || 0;
+      if (kind === "video" || downloadMode === "originals") return original || 8 * MB;
+      return original ? Math.max(400 * 1024, original * 0.35) : 2 * MB;
+    };
+    const chunks = chunkForZip(downloadable, { ...limits, estimateBytes });
+    const galleryLabel = safeZipSegment(
+      galleryMeta?.couple_names || galleryMeta?.title || slug || "gallery", "gallery");
+    const baseName = albumName
+      ? `${galleryLabel} - ${safeZipSegment(albumName, "album")}`
+      : `${galleryLabel} - ${kind === "video" ? "videos" : "photos"}`;
+
+    let done = 0;
+    let saved = 0;
+    let failed = 0;
+    try {
+      for (let part = 0; part < chunks.length; part += 1) {
+        if (downloadCancelRef.current) break;
+        const chunk = chunks[part];
+        const entries = new Array(chunk.length).fill(null);
+        let next = 0;
+        const worker = async () => {
+          while (next < chunk.length && !downloadCancelRef.current) {
+            const index = next; next += 1;
+            const item = chunk[index];
+            let blob = null;
+            for (let attempt = 0; attempt < 3 && !blob; attempt += 1) {
+              try {
+                const controller = new AbortController();
+                downloadAbortRef.current = controller;
+                const res = await fetch(allowedDownloadUrl(item),
+                  { signal: controller.signal });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                blob = await res.blob();
+              } catch (err) {
+                if (downloadCancelRef.current) break;
+                if (attempt < 2) await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+              }
+            }
+            if (blob) {
+              const fileName = safeZipSegment(
+                downloadMode === "optimized" && kind !== "video"
+                  ? `${(item.filename || "photo").replace(/\.[^.]+$/, "")}.jpg`
+                  : item.filename || (kind === "video" ? "video.mp4" : "photo.jpg"));
+              // All-photos ZIP keeps albums as folders inside the ZIP.
+              const entryName = albumName
+                ? fileName
+                : `${safeZipSegment((item.folder || "").trim() || "General", "General")}/${fileName}`;
+              entries[index] = { name: entryName, blob, crc: await crc32OfBlob(blob) };
+              saved += 1;
+            } else if (!downloadCancelRef.current) {
+              failed += 1;
+            }
+            done += 1;
+            setDownloadProgress({
+              done, total: downloadable.length, kind,
+              part: part + 1, parts: chunks.length,
+            });
+          }
+        };
+        await Promise.all([worker(), worker(), worker()]);
+        if (downloadCancelRef.current) break;
+        const ready = entries.filter(Boolean);
+        if (!ready.length) continue;
+        const names = uniqueZipNames(ready.map((e) => e.name));
+        ready.forEach((entry, i) => { entry.name = names[i]; });
+        const zip = buildZipBlob(ready);
+        const url = URL.createObjectURL(zip);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = chunks.length > 1
+          ? `${baseName} (part ${part + 1} of ${chunks.length}).zip`
+          : `${baseName}.zip`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        // Let the browser start saving this part before building the next.
+        if (part < chunks.length - 1) await new Promise((r) => setTimeout(r, 800));
+      }
+    } finally {
+      setDownloadingAll(false);
+      setDownloadProgress(null);
+      downloadAbortRef.current = null;
     }
-    setDownloadingAll(false);
-    setDownloadProgress(null);
-    showToast(downloadCancelRef.current
-      ? `Download stopped — ${started} of ${downloadable.length} started`
-      : `${started} download${started === 1 ? "" : "s"} started — if your browser asks, allow multiple downloads`);
+    if (downloadCancelRef.current) {
+      showToast(`Download stopped — ${saved} of ${downloadable.length} photos packed`);
+    } else if (failed) {
+      showToast(`ZIP saved — ${saved} photos inside, ${failed} could not be fetched, try again for those`);
+    } else {
+      showToast(chunks.length > 1
+        ? `${chunks.length} ZIP files saved — ${saved} ${kind === "video" ? "videos" : "photos"} inside`
+        : `ZIP saved — ${saved} ${kind === "video" ? "videos" : "photos"} inside`);
+    }
   };
 
   const downloadItem = (item, original) => {
@@ -1132,6 +1231,32 @@ export default function CoupleGallery() {
                 items={folders.find(([n]) => n === openFolder)?.[1] || []}
                 theme={theme}
                 onOpen={(item, list) => openViewer(item, list)}
+                downloadAction={downloadMode !== "off" ? (
+                  <span className="ml-auto flex items-center gap-2">
+                    <button
+                      onClick={() => handleDownloadAll(
+                        "photo",
+                        folders.find(([n]) => n === openFolder)?.[1] || [],
+                        openFolder)}
+                      disabled={downloadingAll}
+                      className="btn-secondary disabled:opacity-50"
+                      style={{ padding: "8px 16px", fontSize: 13 }}
+                    >
+                      {downloadingAll && downloadProgress
+                        ? `Preparing ZIP ${downloadProgress.done}/${downloadProgress.total}${downloadProgress.parts > 1 ? ` · part ${downloadProgress.part}/${downloadProgress.parts}` : ""}…`
+                        : "Download album as ZIP"}
+                    </button>
+                    {downloadingAll && (
+                      <button
+                        onClick={() => { downloadCancelRef.current = true; downloadAbortRef.current?.abort(); }}
+                        className="btn-secondary"
+                        style={{ padding: "8px 16px", fontSize: 13 }}
+                      >
+                        Stop
+                      </button>
+                    )}
+                  </span>
+                ) : null}
               />
             )}
 
@@ -1163,8 +1288,8 @@ export default function CoupleGallery() {
                   className="btn-primary w-full disabled:opacity-50"
                 >
                   {downloadingAll && downloadProgress?.kind === "photo"
-                    ? `Downloading ${downloadProgress.done}/${downloadProgress.total}…`
-                    : `Download all photos (${photos.length})`}
+                    ? `Preparing ZIP ${downloadProgress.done}/${downloadProgress.total}${downloadProgress.parts > 1 ? ` · part ${downloadProgress.part}/${downloadProgress.parts}` : ""}…`
+                    : `Download all photos as ZIP (${photos.length})`}
                 </button>
                 {videos.length > 0 && (
                   <button
@@ -1173,12 +1298,12 @@ export default function CoupleGallery() {
                     className="btn-secondary w-full disabled:opacity-50"
                   >
                     {downloadingAll && downloadProgress?.kind === "video"
-                      ? `Downloading ${downloadProgress.done}/${downloadProgress.total}…`
-                      : `Download all videos (${videos.length})`}
+                      ? `Preparing ZIP ${downloadProgress.done}/${downloadProgress.total}${downloadProgress.parts > 1 ? ` · part ${downloadProgress.part}/${downloadProgress.parts}` : ""}…`
+                      : `Download all videos as ZIP (${videos.length})`}
                   </button>
                 )}
                 {downloadingAll && (
-                  <button onClick={() => { downloadCancelRef.current = true; }}
+                  <button onClick={() => { downloadCancelRef.current = true; downloadAbortRef.current?.abort(); }}
                     className="btn-secondary w-full">
                     Stop download
                   </button>
@@ -1497,10 +1622,10 @@ function Masonry({ items, theme, onOpen, animateKey = "" }) {
   );
 }
 
-function FolderGrid({ title, items, theme, onOpen, emptyText, animateKey = "" }) {
+function FolderGrid({ title, items, theme, onOpen, emptyText, animateKey = "", downloadAction = null }) {
   return (
     <main className="mt-8">
-      <div className="flex items-baseline gap-3 pb-5">
+      <div className="flex flex-wrap items-center gap-3 pb-5">
         <h2 style={serif} className="text-[30px] leading-tight">
           {title}
         </h2>
@@ -1510,6 +1635,7 @@ function FolderGrid({ title, items, theme, onOpen, emptyText, animateKey = "" })
         >
           {countLabel(items.length, "Item", "Items")}
         </span>
+        {downloadAction}
       </div>
       {items.length === 0 ? (
         <p className="py-16 text-center text-[15px]" style={{ color: theme.muted }}>
