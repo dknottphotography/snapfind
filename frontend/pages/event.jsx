@@ -923,7 +923,7 @@ export default function EventPage() {
                             aria-label={`Open photo ${i + 1} of ${photos.length}`}
                           >
                             <img
-                              src={resolveUrl(photo.url)}
+                              src={resolveUrl(photo.thumb_url || photo.display_url || photo.url)}
                               alt={photo.alt || photo.filename || "Your matched event photo"}
                               className="aspect-[4/3] w-full object-cover object-[center_20%] transition duration-500 group-hover:scale-[1.03]"
                               loading="lazy"

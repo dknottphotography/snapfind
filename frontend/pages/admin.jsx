@@ -291,6 +291,10 @@ export default function AdminPage() {
   const [menuItem, setMenuItem] = useState(null); // tile settings sheet
   const galleryCancelRef = useRef(false);
   const galleryXhrRef = useRef(new Set());
+  const pollInFlightRef = useRef(false);
+  // Grid paging: render 120 tiles at a time (thousands of DOM tiles
+  // jank scrolling); counts/selection/viewer still use the full list.
+  const [gridShown, setGridShown] = useState(120);
   // Standalone galleries: own list + own selection.
   const [galleries, setGalleries] = useState([]);
   const [selectedGalleryId, setSelectedGalleryId] = useState(null);
@@ -577,6 +581,9 @@ export default function AdminPage() {
     matchesQuery(mediaSearch, f));
   const viewerItem =
     viewerIndex != null ? visibleGalleryMedia[viewerIndex] : null;
+  const pagedGalleryMedia = visibleGalleryMedia.slice(0, gridShown);
+  useEffect(() => { setGridShown(120); },
+    [selectedGalleryId, activeFolderFilter, mediaSearch]);
   useEffect(() => { if (viewerIndex != null) preloadViewerNeighbours(visibleGalleryMedia, viewerIndex); }, [viewerIndex, visibleGalleryMedia]);
   useEffect(() => { setViewerMenuOpen(false); }, [viewerIndex]);
   useEffect(() => {
@@ -653,7 +660,10 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
-  const refreshGallery = async (galleryId, silent = false) => {
+  // preserveUrls (poll only): unchanged ready items keep their
+  // existing presigned URLs so tiles do not reload every poll.
+  // Non-poll refreshes (10-min expiry, preview-error) replace URLs.
+  const refreshGallery = async (galleryId, silent = false, preserveUrls = false) => {
     if (demoAdmin || router.query.demo === "1") return;
     const req = ++galleryRequestRef.current;
     if (!silent) setGalleryLoading(true);
@@ -664,7 +674,22 @@ export default function AdminPage() {
       setReuploadFiles(data.reupload_files || data.gallery?.reupload_files || []);
       if (clearBrokenOnRefreshRef.current) { clearBrokenOnRefreshRef.current = false; setBrokenPreviewIds(new Set()); }
       setGalleryMedia((prev) => {
-        const server = data.media || [];
+        let server = data.media || [];
+        if (preserveUrls) {
+          const prevById = new Map(
+            prev.filter((m) => !m.local_preview).map((m) => [m.id, m]));
+          server = server.map((m) => {
+            const old = prevById.get(m.id);
+            // New item or status changed: take the server copy as-is.
+            if (!old || old.status !== "ready" || m.status !== "ready") return m;
+            const merged = { ...m };
+            for (const k of ["thumb_url", "display_url", "url",
+                             "download_url", "clean_url", "preview_url"]) {
+              if (old[k]) merged[k] = old[k]; // else keep server's (was missing)
+            }
+            return merged;
+          });
+        }
         const locals = prev.filter((m) => m.local_preview);
         return locals.length ? [...locals, ...server] : server;
       });
@@ -693,7 +718,12 @@ export default function AdminPage() {
   useEffect(() => {
     if (!selectedGalleryId) return;
     if (!galleryMedia.some((m) => m.status === "processing" || m.status === "uploaded")) return;
-    const t = setInterval(() => refreshGallery(selectedGalleryId, true), 1500);
+    const t = setInterval(() => {
+      if (pollInFlightRef.current) return; // previous poll still running
+      pollInFlightRef.current = true;
+      refreshGallery(selectedGalleryId, true, true)
+        .finally(() => { pollInFlightRef.current = false; });
+    }, 2500);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGalleryId, galleryMedia]);
@@ -1493,11 +1523,18 @@ export default function AdminPage() {
         setGalleryMedia((prev) => prev.filter((m) => !ids.has(m.id)));
       }
     };
+    let lastProgressAt = 0;
     try {
       const data = await uploadGalleryMediaProgress(
         selectedGalleryId,
         files,
-        (p) => setGalleryProgress({ ...p }),
+        (p) => {
+          const now = Date.now();
+          const complete = p.totalBytes > 0 && p.loadedBytes >= p.totalBytes;
+          if (!complete && now - lastProgressAt < 250) return;
+          lastProgressAt = now;
+          setGalleryProgress({ ...p });
+        },
         {
           isCancelled: () => galleryCancelRef.current,
           onXhr: (xhr) => {
@@ -3060,7 +3097,7 @@ label,
                         breakpoints={[[1536, 7], [1280, 6], [1024, 5], [640, 4], [0, 2]]}
                         key={`grid-${diffuseNonce}`}
                         animateKey={`${selectedGalleryId || ""}|${activeFolderFilter}|${detailTab}|${mediaSort}|${diffuseNonce}`}
-                        heights={[...(canEditGallery ? [1.25] : []), ...visibleGalleryMedia.map((m) => (m.status === "failed" || m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? 1.25 : mediaHeightRatio(m, mediaRatios))]}
+                        heights={[...(canEditGallery ? [1.25] : []), ...pagedGalleryMedia.map((m) => (m.status === "failed" || m.status === "processing" || m.status === "uploaded") && !(m.thumb_url || m.display_url || m.url) ? 1.25 : mediaHeightRatio(m, mediaRatios))]}
                         className={`mt-4 rounded-[18px] transition ${addDragOver ? "outline-dashed outline-2 outline-offset-4 outline-[var(--ws-accent)]" : ""}`}
                         onDragEnter={(e) => {
                           if (!canEditGallery || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
@@ -3102,12 +3139,12 @@ label,
                           </span>
                         </button>
                         )}
-                        {visibleGalleryMedia.map((m, mediaIdx) => (
+                        {pagedGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
                             className="group relative overflow-hidden rounded-[10px]"
                           >
-                            {m.media_type !== "video" && ((m.status === "failed" && !(m.display_url || m.url)) || (!(m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
+                            {m.media_type !== "video" && ((m.status === "failed" && !(m.thumb_url || m.display_url || m.url)) || (!(m.thumb_url || m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
                               <div className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-2 rounded-[10px] bg-[#FDF0F0] px-3 text-center">
                                 <span className="text-sm font-bold text-[#B32626]">{m.needs_reupload ? "Please re-upload this photo" : "Preview failed"}</span>
                                 <span className="max-w-full truncate text-xs" style={{ color: "var(--ws-muted)" }}>{m.filename}</span>
@@ -3119,7 +3156,7 @@ label,
                                 </button>
                                 )}
                               </div>
-                            ) : (m.status === "processing" || m.status === "uploaded") && !(m.display_url || m.url) ? (
+                            ) : (m.status === "processing" || m.status === "uploaded") && !(m.thumb_url || m.display_url || m.url) ? (
                               <div
                                 className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-1 rounded-[10px] px-3 text-center"
                                 style={{ backgroundColor: "#FAF7F2" }}
@@ -3164,7 +3201,7 @@ label,
                                 onClick={() => selectMode
                                   ? setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])
                                   : setViewerIndex(mediaIdx)}
-                                src={brokenPreviewIds.has(m.id) && m.clean_url ? m.clean_url : (m.display_url || m.url)}
+                                src={brokenPreviewIds.has(m.id) && m.clean_url ? m.clean_url : (m.thumb_url || m.display_url || m.url)}
                                 alt={m.filename}
                                 width={m.width || undefined}
                                 height={m.height || undefined}
@@ -3233,6 +3270,15 @@ label,
                           </div>
                         ))}
                       </MasonryGrid>
+                      {visibleGalleryMedia.length > pagedGalleryMedia.length && (
+                        <div className="mt-4 text-center">
+                          <button type="button"
+                            onClick={() => setGridShown((n) => n + 120)}
+                            className="min-h-[44px] rounded-full border border-[var(--ws-line)] bg-[var(--ws-card)] px-5 text-sm font-bold">
+                            Show more ({visibleGalleryMedia.length - pagedGalleryMedia.length} remaining)
+                          </button>
+                        </div>
+                      )}
                       </>
                     )}
                     {detailTab !== "insights" && !galleryLoading && visibleGalleryMedia.length === 0 && (

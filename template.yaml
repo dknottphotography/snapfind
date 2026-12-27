@@ -173,9 +173,12 @@ Resources:
       Description: Moments API (Flask on Lambda)
       # API-level throttle (per-account stage limits): bounds brute
       # force / abuse bursts; app-level lockouts are in app.py.
+      # 200 rps / 400 burst for thousands of wedding guests hitting
+      # unlock/media/search at once; the account-level API Gateway
+      # quota may still cap effective throughput below this.
       DefaultRouteSettings:
-        ThrottlingBurstLimit: 200
-        ThrottlingRateLimit: 100
+        ThrottlingBurstLimit: 400
+        ThrottlingRateLimit: 200
       # Per-route throttles for the abuse-prone guest/auth routes
       # (explicit routes on ApiFunction below): a PIN/login/search
       # flood is capped below the stage limit so it cannot 429 every
@@ -185,13 +188,22 @@ Resources:
         "POST /api/auth/login":
           ThrottlingBurstLimit: 10
           ThrottlingRateLimit: 5
+        # Unlock/search: 50 rps / 100 burst — a whole wedding party
+        # unlocking/searching in the same minute is legitimate; PIN
+        # brute force stays bounded by the app-level per-IP + global
+        # fail lockouts, and search by per-IP + per-event caps.
         "POST /api/gallery/{slug}/unlock":
-          ThrottlingBurstLimit: 10
-          ThrottlingRateLimit: 5
+          ThrottlingBurstLimit: 100
+          ThrottlingRateLimit: 50
         "POST /api/events/{slug}/unlock":
-          ThrottlingBurstLimit: 10
-          ThrottlingRateLimit: 5
+          ThrottlingBurstLimit: 100
+          ThrottlingRateLimit: 50
         "POST /api/events/{slug}/search":
+          ThrottlingBurstLimit: 100
+          ThrottlingRateLimit: 50
+        # Bulk ZIP builds are paid Lambda+S3 work; a guest needs a
+        # handful, never a flood (app also caps 30/hr/IP/gallery).
+        "POST /api/gallery/{slug}/zip":
           ThrottlingBurstLimit: 10
           ThrottlingRateLimit: 5
       # AccessLogSettings returns only after ops IAM grants; conditional SAM property breaks deploy.
@@ -240,6 +252,9 @@ Resources:
           EVENT_MEDIA_TABLE: !Ref EventMediaTable
           RATE_LIMIT_TABLE: !Ref RateLimitsTable
           DERIVATIVE_FUNCTION_NAME: !Ref DerivativeFunction
+          # Server-side ZIP objects under exports/ live this long
+          # (bucket lifecycle expires them; presigned links are 1 h).
+          ZIP_EXPORT_TTL_SECONDS: "86400"
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
@@ -376,6 +391,8 @@ Resources:
                 - !Sub "arn:aws:s3:::${BucketName}/previews/*"
                 - !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
                 - !Sub "arn:aws:s3:::${BucketName}/branding/*"
+                # Bulk ZIP job status write/read + presigned download.
+                - !Sub "arn:aws:s3:::${BucketName}/exports/*"
             - Sid: S3ListAppPrefixes
               # list_object_versions (delete purge, Prefix=<exact key>)
               # and list_objects_v2 (event orphan sweep). The prefix
@@ -392,6 +409,7 @@ Resources:
                     - "previews/*"
                     - "snapfind/events/*"
                     - "branding/*"
+                    - "exports/*"
       Events:
         ApiProxy:
           Type: HttpApi
@@ -431,6 +449,12 @@ Resources:
             ApiId: !Ref HttpApi
             Path: /api/events/{slug}/search
             Method: POST
+        GalleryZipRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/gallery/{slug}/zip
+            Method: POST
 
   DerivativeFunction:
     Type: AWS::Serverless::Function
@@ -440,13 +464,16 @@ Resources:
     Properties:
       Description: >-
         Watermarked previews/full copies on S3 upload, DKNOTT Events
-        face indexing, and daily expired-event cleanup.
+        face indexing, daily expired-event cleanup, and server-side
+        bulk ZIP builds for couple galleries.
       CodeUri: backend/
       Handler: derivative_handler.derivative_handler
       MemorySize: 3008
       EphemeralStorage:
         Size: 2048
-      Timeout: 300
+      # 900 s = Lambda max: a full-wedding originals ZIP streams
+      # several GB S3->S3; derivatives/reprocess finish far sooner.
+      Timeout: 900
       # Async failures (S3 notification / daily schedule) that exhaust
       # Lambda retries land in DerivativeDLQ instead of vanishing.
       # NOTE: derivative_handler catches per-record errors and returns
@@ -456,6 +483,7 @@ Resources:
       Environment:
         Variables:
           S3_BUCKET: !Ref BucketName
+          ZIP_EXPORT_TTL_SECONDS: "86400"
           # USERS/GALLERIES: read-only custom-logo lookup for the
           # watermark (Logo settings). No RATE_LIMIT table and no
           # ADMIN_PASSWORD/JWT: admin seeding stays skipped here.
@@ -506,13 +534,19 @@ Resources:
               Resource: !Sub "${UsersTable.Arn}/index/*"
             - Sid: DynamoMedia
               # UpdateItem = field-level status writes (conditional,
-              # never resurrects a deleted record).
+              # never resurrects a deleted record). Query on the
+              # gallery index = bulk ZIP selection re-derived here.
               Effect: Allow
               Action:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt MediaTable.Arn
+            - Sid: DynamoMediaGalleryIndex
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub "${MediaTable.Arn}/index/*"
             - Sid: DynamoEvents
               # GetItem (event lookup), Scan (list_all_events for the
               # daily expiry), DeleteItem (expired event row).
@@ -549,12 +583,26 @@ Resources:
                 - rekognition:DeleteFaces
               Resource: !Sub "arn:aws:rekognition:${AWS::Region}:${AWS::AccountId}:collection/snapfind-*"
             - Sid: S3ReadOriginals
+              # previews/* = optimized copies for bulk ZIP builds.
               Effect: Allow
               Action: s3:GetObject
               Resource:
                 - !Sub "arn:aws:s3:::${BucketName}/originals/*"
+                - !Sub "arn:aws:s3:::${BucketName}/previews/*"
                 - !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
                 - !Sub "arn:aws:s3:::${BucketName}/branding/*"
+            - Sid: S3WriteZipExports
+              # One ZIP object + status JSON per job under exports/,
+              # streamed via multipart (PutObject covers create/part/
+              # complete; Abort + Delete clean up failed builds).
+              Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:PutObjectTagging
+                - s3:AbortMultipartUpload
+                - s3:DeleteObject
+                - s3:DeleteObjectVersion
+              Resource: !Sub "arn:aws:s3:::${BucketName}/exports/*"
             - Sid: S3WriteDerivatives
               # Watermarked preview/full/poster writes carry the
               # moments-tier tag, hence PutObjectTagging.
@@ -581,6 +629,7 @@ Resources:
                 StringLike:
                   s3:prefix:
                     - "snapfind/events/*"
+                    - "exports/*"
       Events:
         # Daily expired-event cleanup (retention default 60 days):
         # derivative_handler dispatches on source=aws.events.

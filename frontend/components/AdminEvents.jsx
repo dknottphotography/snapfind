@@ -1412,8 +1412,8 @@ export default function AdminEvents({ demoMode = false }) {
                     {visibleMedia.map((item) => (
                       <figure key={item.id} className="overflow-hidden rounded-[14px] border border-hairline bg-white">
                         <div className="relative aspect-square w-full bg-blush">
-                          {item.url ? (
-                            <img src={resolveUrl(item.url)} alt={item.filename}
+                          {item.thumb_url || item.url ? (
+                            <img src={resolveUrl(item.thumb_url || item.url)} alt={item.filename}
                               className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
                           ) : (
                             <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs font-semibold text-warmgrey">

@@ -31,6 +31,7 @@ from werkzeug.utils import secure_filename
 
 import events_service
 import gallery_s3
+import zip_export
 from events_service import EventServiceError, SelfieError
 from gallery_s3 import GalleryStorageError
 from config import Config, is_production
@@ -407,8 +408,9 @@ SEARCH_LIMIT = 10         # guest selfie searches…
 SEARCH_WINDOW_SECONDS = 60 * 60  # …per hour per IP per event
 # Per-event global search rate: IP rotation cannot burn the whole
 # search cap / deny real guests in one burst. Generous for a wedding
-# (600/hr = 10/min sustained) on top of the per-IP limit + total cap.
-SEARCH_GLOBAL_LIMIT = int(os.environ.get("EVENT_SEARCH_GLOBAL_PER_HOUR", "600"))
+# (3000/hr = 50/min sustained — thousands of guests searching after
+# the QR announcement) on top of the per-IP limit + total cap.
+SEARCH_GLOBAL_LIMIT = int(os.environ.get("EVENT_SEARCH_GLOBAL_PER_HOUR", "3000"))
 # Generous per-admin quotas (cost/abuse bound, far above studio use).
 MAX_GALLERIES_PER_ADMIN = int(os.environ.get("MAX_GALLERIES_PER_ADMIN", "500"))
 MAX_EVENTS_PER_ADMIN = int(os.environ.get("MAX_EVENTS_PER_ADMIN", "500"))
@@ -843,9 +845,9 @@ def _owner_logo_bytes(user):
     if not user:
         return {}
     return {
-        "white": gallery_s3.get_object_bytes(
+        "white": gallery_s3.get_custom_logo_bytes(
             getattr(user, "wm_logo_white_key", "") or None),
-        "black": gallery_s3.get_object_bytes(
+        "black": gallery_s3.get_custom_logo_bytes(
             getattr(user, "wm_logo_black_key", "") or None),
     }
 
@@ -857,18 +859,21 @@ def _gallery_owner(gallery):
         return None
 
 
-def _generate_derivatives(item):
-    gallery = None
-    try:
-        gallery = store().get_gallery(item.gallery_id)
-    except Exception:
-        pass
-    return gallery_s3.generate_derivatives(
-        item, _owner_logo_bytes(_gallery_owner(gallery)))
+def _generate_derivatives(item, gallery=None, logos=None):
+    # gallery/logos may be hoisted by bulk callers (watermark-all)
+    # so a whole gallery does not re-fetch owner + logos per photo.
+    if logos is None:
+        if gallery is None:
+            try:
+                gallery = store().get_gallery(item.gallery_id)
+            except Exception:
+                gallery = None
+        logos = _owner_logo_bytes(_gallery_owner(gallery))
+    return gallery_s3.generate_derivatives(item, logos)
 
 
 def _share_image_response(preview_key, crop=None, owner=None):
-    logo = gallery_s3.get_object_bytes(
+    logo = gallery_s3.get_custom_logo_bytes(
         getattr(owner, "site_logo_key", "") or None) if owner else None
     data = gallery_s3.share_image_jpeg(
         gallery_s3.get_object_bytes(preview_key), crop=crop, logo_bytes=logo)
@@ -1155,7 +1160,7 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
     """
     media_type = item.media_type or "photo"
     status = item.status or "ready"
-    url = display_url = download_url = ""
+    url = display_url = download_url = thumb_url = ""
     download_original_url = download_optimized_url = ""
     download_mode = "off"
     if media_type == "photo":
@@ -1163,6 +1168,11 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
             full_key = item.s3_full_key or item.s3_preview_key
             url = gallery_s3.presigned_url(full_key) or ""
             display_url = gallery_s3.presigned_url(item.s3_preview_key) or url
+            # 400px grid thumb when present; legacy photos (no
+            # s3_thumb_key) fall back to the 900px preview.
+            thumb_key = getattr(item, "s3_thumb_key", None)
+            thumb_url = (gallery_s3.presigned_url(thumb_key)
+                         if thumb_key else None) or display_url
             download_name = os.path.splitext(item.filename or "photo")[0] + ".jpg"
             mode = "optimized" if admin or gallery is None else (
                 getattr(gallery, "client_download", None) if role == "client"
@@ -1211,6 +1221,7 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
                     and gallery_s3.object_exists(item.s3_preview_key)
                     else ""
                 ) or ""
+            thumb_url = display_url
             if mode != "off" and may_stream:
                 download_optimized_url = url
             if mode == "originals" and may_stream:
@@ -1224,6 +1235,7 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
         "filename": item.filename,
         "url": url,
         "display_url": display_url,
+        "thumb_url": thumb_url,
         "download_url": download_url,
         "download_mode": download_mode,
         "download_original_url": download_original_url,
@@ -1267,6 +1279,7 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
         # photographer only; guests still get no URL until ready.
         if status != "ready" and payload["clean_url"]:
             payload["display_url"] = payload["clean_url"]
+            payload["thumb_url"] = payload["thumb_url"] or payload["clean_url"]
             payload["url"] = payload["url"] or payload["clean_url"]
             payload["preview_fallback"] = "original"
         payload["has_logo"] = bool(getattr(item, "has_logo", False))
@@ -1454,6 +1467,9 @@ def gallery_public(slug):
             "cover_url": None, **lock,
         }, **lock})
     _bump_gallery_counter(gallery, "views")
+    # One media query feeds both count and cover (was two full
+    # list_media_by_gallery scans per PIN-page load).
+    media = _gallery_media(gallery)
     return jsonify({"gallery": {
         "name": gallery.name,
         "slug": gallery.slug,
@@ -1462,10 +1478,10 @@ def gallery_public(slug):
             getattr(gallery, "gallery_date", None), gallery.created_at),
         "theme": getattr(gallery, "theme", "") or "",
         "visitor_form_enabled": bool(getattr(gallery, "visitor_form_enabled", False)),
-        "media_count": _gallery_media_count(gallery),
+        "media_count": _gallery_media_count(gallery, media),
         # Client request: cover/DP photo displays on PIN page and
         # WhatsApp preview (watermarked preview only, never original).
-        "cover_url": _gallery_cover_url(gallery),
+        "cover_url": _gallery_cover_url(gallery, media),
         "site_logo_url": _logo_url(_gallery_owner(gallery), "site"),
         **lock,
     }, **lock})
@@ -1598,7 +1614,9 @@ def gallery_media(slug):
     if not gallery_is_live(gallery):
         return jsonify({"error": "This gallery is currently offline.",
                         "offline": True}), 403
-    limited = _rate_limit_hit_or_429("gallery-media", gallery.slug, 120, 3600)
+    # 600/hr/IP: guests on venue Wi-Fi/NAT share one IP and reload
+    # the grid often; 120/hr locked out a whole wedding hall.
+    limited = _rate_limit_hit_or_429("gallery-media", gallery.slug, 600, 3600)
     if limited:
         return limited
     role = get_gallery_role()
@@ -1609,7 +1627,9 @@ def gallery_media(slug):
         "media": [gallery_media_payload(p, gallery=gallery, role=role)
                   for p in items],
         "gallery": gallery.name, "role": role,
-        "folders": gallery_folders(gallery),
+        # Folders from the already-fetched items — no second
+        # full media query per guest grid load.
+        "folders": gallery_folders(gallery, items),
         "download_mode": (getattr(gallery, "client_download", None)
                           if role == "client" else
                           getattr(gallery, "guest_download", None)) or "optimized",
@@ -1682,6 +1702,137 @@ def gallery_download_count(slug):
         return limited
     _bump_gallery_counter(gallery, "downloads")
     return jsonify({"ok": True})
+
+
+def _zip_status_response(gallery, status, http_status=200):
+    payload = zip_export.public_status(status)
+    if status.get("state") == "ready":
+        zip_key, _ = zip_export.export_keys(gallery.id, status["job_id"])
+        payload["download_url"] = gallery_s3.presigned_url(
+            zip_key, download_filename=status.get("filename") or "gallery.zip",
+            expires=zip_export.PRESIGN_SECONDS) or ""
+        payload["download_expires_in"] = zip_export.PRESIGN_SECONDS
+    resp = jsonify(payload)
+    resp.status_code = http_status
+    return resp
+
+
+@app.post("/api/gallery/<slug>/zip")
+@gallery_token_required
+def gallery_zip_create(slug):
+    """Start (or reattach to) a server-side one-file ZIP build.
+
+    Body: {kind: "photo"|"video", album: "<folder>"|null}. The PIN
+    token's role decides originals vs optimized vs off — the client
+    cannot ask for more than its PIN allows. The build itself runs
+    in DerivativeFunction (async); guests poll the status route."""
+    gallery = store().get_gallery_by_slug(slug.strip().lower())
+    if not gallery:
+        return jsonify({"error": "Gallery not found"}), 404
+    limited = _rate_limit_hit_or_429("gallery-zip", gallery.slug, 30, 3600)
+    if limited:
+        return limited
+    data = _json_body()
+    kind = "video" if _str_value(data, "kind", 10) == "video" else "photo"
+    album = _str_value(data, "album", 80) or None
+    role = get_gallery_role()
+    mode = zip_export.download_mode_for(gallery, role)
+    try:
+        entries = zip_export.select_entries(
+            gallery, _gallery_media(gallery), kind, album, mode)
+    except zip_export.ZipExportError as exc:
+        return _generic_error(exc.status, str(exc), exc.code)
+    if not entries:
+        return _generic_error(
+            404, f"No {'videos' if kind == 'video' else 'photos'} to download.",
+            "zip_empty")
+    if not gallery_s3.configured():
+        return _generic_error(503, "Downloads are unavailable right now.",
+                              "zip_unavailable")
+    job_id = zip_export.job_id_for(gallery.id, role, kind, album, mode, entries)
+    existing = zip_export.read_status(gallery.id, job_id)
+    now = int(time.time())
+    if existing and existing.get("role") == role:
+        state = existing.get("state")
+        fresh = int(existing.get("expires_at") or 0) > now
+        running_fresh = state in ("queued", "running") and \
+            now - int(existing.get("updated_at") or 0) < \
+            zip_export.STALE_RUNNING_SECONDS
+        if (state == "ready" and fresh) or running_fresh:
+            # Same selection already built/building: share it instead
+            # of paying for a second identical ZIP.
+            return _zip_status_response(
+                gallery, existing, 200 if state == "ready" else 202)
+    status = zip_export.new_status(gallery, job_id, role, kind, album,
+                                   mode, entries)
+    try:
+        zip_export.write_status(gallery.id, job_id, status)
+    except Exception as exc:
+        log_exception("zip_export_status_write_failed", exc,
+                      request_id=_request_id(), gallery_id=gallery.id)
+        return _generic_error(503, "Downloads are unavailable right now.",
+                              "zip_unavailable")
+    _bump_gallery_counter(gallery, "downloads")
+    payload = {"gallery_id": gallery.id, "job_id": job_id, "role": role,
+               "kind": kind, "album": album or "", "mode": mode}
+    if os.environ.get("DERIVATIVE_FUNCTION_NAME"):
+        try:
+            import boto3
+            boto3.client(
+                "lambda",
+                region_name=os.environ.get("AWS_REGION", "ap-southeast-2"),
+            ).invoke(
+                FunctionName=os.environ["DERIVATIVE_FUNCTION_NAME"],
+                InvocationType="Event",
+                Payload=json.dumps({"zip_export": payload}).encode())
+        except Exception as exc:
+            log_exception("zip_export_invoke_failed", exc,
+                          request_id=_request_id(), gallery_id=gallery.id)
+            status.update(state="failed",
+                          error="ZIP preparation failed — please try again.",
+                          updated_at=now)
+            try:
+                zip_export.write_status(gallery.id, job_id, status)
+            except Exception:
+                pass
+            return _generic_error(
+                503, "ZIP preparation failed — please try again.",
+                "zip_unavailable")
+        return _zip_status_response(gallery, status, 202)
+    if is_production():
+        return _generic_error(503, "Downloads are unavailable right now.",
+                              "zip_unavailable")
+    # Local/tests only: no worker Lambda, build inline (small galleries).
+    zip_export.build_zip(store(), payload)
+    status = zip_export.read_status(gallery.id, job_id) or status
+    return _zip_status_response(
+        gallery, status, 200 if status.get("state") == "ready" else 502)
+
+
+@app.get("/api/gallery/<slug>/zip/<job_id>")
+@gallery_token_required
+def gallery_zip_status(slug, job_id):
+    gallery = store().get_gallery_by_slug(slug.strip().lower())
+    if not gallery:
+        return jsonify({"error": "Gallery not found"}), 404
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id or ""):
+        return jsonify({"error": "ZIP not found"}), 404
+    limited = _rate_limit_hit_or_429(
+        "gallery-zip-status", gallery.slug, 600, 3600)
+    if limited:
+        return limited
+    status = zip_export.read_status(gallery.id, job_id)
+    # Role must match the creator: a guest PIN must never collect a
+    # client-originals ZIP (and vice versa the link stays private).
+    if not status or status.get("gallery_id") != gallery.id or \
+            status.get("role") != get_gallery_role():
+        return jsonify({"error": "ZIP not found"}), 404
+    if status.get("state") == "ready" and \
+            int(status.get("expires_at") or 0) <= int(time.time()):
+        return _generic_error(
+            410, "This ZIP has expired — tap download to prepare it again.",
+            "zip_expired")
+    return _zip_status_response(gallery, status)
 
 
 @app.get("/api/og/gallery")
@@ -2480,7 +2631,8 @@ def _cleanup_stale_processing(items, delete_record):
             continue
         if created < cutoff:
             if gallery_s3.delete_media(
-                    [item.s3_key, item.s3_preview_key, item.s3_full_key]):
+                    [item.s3_key, item.s3_preview_key, item.s3_full_key,
+                     getattr(item, "s3_thumb_key", None)]):
                 delete_record(item.id)
             # else keep the row; next presign retries the cleanup
 
@@ -2527,6 +2679,9 @@ def presign_gallery_media(gallery_id):
     if _remember_gallery_folder(gallery, folder_name):
         _save_fields("galleries", gallery, "folders_json")
     folder_sub = _folder_sub(folder_name)
+    # Owner (watermark defaults) once per batch, not per file:
+    # a 1000-file presign was 1000 identical get_user calls.
+    owner = _gallery_owner(gallery)
     uploads, errors = [], []
     for entry in files:
         if not isinstance(entry, dict):
@@ -2554,7 +2709,6 @@ def presign_gallery_media(gallery_id):
             errors.append(f"{filename}: unsupported file type.")
             continue
         item_folder = _effective_folder(folder_name, media_type)
-        owner = _gallery_owner(gallery)
         item = GalleryMedia(
             gallery_id=gallery.id, filename=filename, media_type=media_type,
             status="processing", folder=item_folder, size_bytes=size,
@@ -2567,6 +2721,7 @@ def presign_gallery_media(gallery_id):
         item.s3_key = keys["s3_key"]
         item.s3_preview_key = keys["s3_preview_key"]
         item.s3_full_key = keys["s3_full_key"]
+        item.s3_thumb_key = keys.get("s3_thumb_key")
         url = gallery_s3.presigned_put_url(
             item.s3_key, content_type, content_length=size)
         if not url:
@@ -2665,7 +2820,8 @@ def complete_gallery_media(gallery_id):
             if item.status=="ready": item.processing_attempts=0
             _save_fields("media", item, "status", "processing_error",
                          "wm_variant", "poster_status", "has_logo",
-                         "logo_score", "width", "height","processing_attempts")
+                         "logo_score", "width", "height","processing_attempts",
+                         "s3_thumb_key")
         if not getattr(item,"_removed",False): saved.append(item)
     return jsonify({
         "media": [gallery_media_payload(p, admin=True) for p in saved],
@@ -2710,6 +2866,8 @@ def upload_gallery_media(gallery_id):
     if _remember_gallery_folder(gallery, folder_name):
         _save_fields("galleries", gallery, "folders_json")
     folder_sub = _folder_sub(folder_name)
+    owner = _gallery_owner(gallery)
+    owner_logos = _owner_logo_bytes(owner)
     saved, errors = [], []
     for f in files:
         filename = secure_filename(f.filename)
@@ -2727,14 +2885,13 @@ def upload_gallery_media(gallery_id):
             f.stream.seek(0)
         try:
             item_folder = _effective_folder(folder_name, media_type)
-            owner = _gallery_owner(gallery)
             up = gallery_s3.upload_media(
                 f, media_type, gallery.slug,
                 folder_sub=_folder_sub(item_folder),
                 filename=filename, wm_variant=wm_variant,
                 wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
                 wm_position=getattr(owner, "wm_default_position", "left") or "left",
-                logo_bytes=_owner_logo_bytes(owner).get(wm_variant),
+                logo_bytes=owner_logos.get(wm_variant),
             )
         except GalleryStorageError as exc:
             errors.append(f"{f.filename}: {exc}")
@@ -2750,6 +2907,7 @@ def upload_gallery_media(gallery_id):
             status="ready", folder=item_folder, size_bytes=uploaded_size,
             s3_key=up["s3_key"], s3_preview_key=up.get("s3_preview_key"),
             s3_full_key=up.get("s3_full_key"),
+            s3_thumb_key=up.get("s3_thumb_key"),
             wm_variant=up.get("wm_variant") or wm_variant,
             wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
             wm_position=getattr(owner, "wm_default_position", "left") or "left",
@@ -2817,7 +2975,11 @@ def _reprocess_one_sync(item, gallery):
             gallery.slug, _folder_sub(item.folder))
         item.s3_preview_key = item.s3_preview_key or keys["s3_preview_key"]
         item.s3_full_key = item.s3_full_key or keys["s3_full_key"]
-        _save_fields("media", item, "s3_preview_key", "s3_full_key")
+        if not getattr(item, "s3_thumb_key", None):
+            item.s3_thumb_key = gallery_s3.thumb_key_for_preview(
+                item.s3_preview_key)
+        _save_fields("media", item, "s3_preview_key", "s3_full_key",
+                     "s3_thumb_key")
     try:
         variant = _generate_derivatives(item)
     except GalleryStorageError as exc:
@@ -2831,9 +2993,20 @@ def _reprocess_one_sync(item, gallery):
         item.wm_variant = variant
     item.status = "ready";item.processing_error = None;item.processing_attempts=0
     _save_fields("media", item, "status", "processing_error",
-                 "wm_variant", "poster_status", "has_logo", "logo_score", "width", "height","processing_attempts")
+                 "wm_variant", "poster_status", "has_logo", "logo_score", "width", "height","processing_attempts",
+                 "s3_thumb_key")
     return True, None
 
+
+
+def _invoke_derivative_payload(payload):
+    import boto3
+    client = boto3.client(
+        "lambda", region_name=os.environ.get("AWS_REGION", "ap-southeast-2"))
+    client.invoke(
+        FunctionName=os.environ["DERIVATIVE_FUNCTION_NAME"],
+        InvocationType="Event",
+        Payload=json.dumps(payload).encode())
 
 
 def _invoke_derivative(media_ids):
@@ -2877,7 +3050,11 @@ def _queue_reprocess(items, gallery):
                 gallery.slug, _folder_sub(item.folder))
             item.s3_preview_key = item.s3_preview_key or keys["s3_preview_key"]
             item.s3_full_key = item.s3_full_key or keys["s3_full_key"]
-            _save_fields("media", item, "s3_preview_key", "s3_full_key")
+            if not getattr(item, "s3_thumb_key", None):
+                item.s3_thumb_key = gallery_s3.thumb_key_for_preview(
+                    item.s3_preview_key)
+            _save_fields("media", item, "s3_preview_key", "s3_full_key",
+                         "s3_thumb_key")
         queued.append(item)
     if not queued:
         return [], failures, False
@@ -3109,7 +3286,8 @@ def set_media_watermark(media_id):
     item.processing_error = None
     _save_fields("media", item, "status", "processing_error",
                  "wm_variant", "wm_size", "wm_position", "logo_override",
-                 "edit_json", "has_logo", "logo_score", "width", "height")
+                 "edit_json", "has_logo", "logo_score", "width", "height",
+                 "s3_thumb_key")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
 
@@ -3159,7 +3337,8 @@ def set_media_edit(media_id):
     item.processing_error = None
     _save_fields("media", item, "status", "processing_error",
                  "wm_variant", "wm_size", "wm_position", "logo_override",
-                 "edit_json", "has_logo", "logo_score", "width", "height")
+                 "edit_json", "has_logo", "logo_score", "width", "height",
+                 "s3_thumb_key")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
 
@@ -3180,12 +3359,13 @@ def set_gallery_watermark(gallery_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     items = [m for m in _gallery_media(gallery) if m.media_type == "photo"]
+    logos = _owner_logo_bytes(_gallery_owner(gallery))
     updated, errors = 0, []
     for item in items:
         old_size, old_pos = item.wm_size, getattr(item, "wm_position", "left")
         item.wm_size, item.wm_position = size, position
         try:
-            variant = _generate_derivatives(item)
+            variant = _generate_derivatives(item, gallery=gallery, logos=logos)
         except GalleryStorageError as exc:
             item.wm_size, item.wm_position = old_size, old_pos
             errors.append(f"{item.filename}: {exc}")
@@ -3194,7 +3374,8 @@ def set_gallery_watermark(gallery_id):
             item.wm_variant = variant
         item.status = "ready"
         _save_fields("media", item, "status", "wm_variant", "wm_size",
-                     "wm_position", "has_logo", "logo_score", "width", "height")
+                     "wm_position", "has_logo", "logo_score", "width", "height",
+                     "s3_thumb_key")
         updated += 1
     payload = {
         "media": [gallery_media_payload(p, admin=True) for p in items],
@@ -3216,7 +3397,8 @@ def _delete_gallery_media_files(item) -> bool:
     if not gallery_s3.configured():
         return True
     return gallery_s3.delete_media(
-        [item.s3_key, item.s3_preview_key, item.s3_full_key])
+        [item.s3_key, item.s3_preview_key, item.s3_full_key,
+         getattr(item, "s3_thumb_key", None)])
 
 
 # ------------------------------------------------- SnapFind Events
@@ -3766,6 +3948,88 @@ def reindex_event_media(event_id, media_id):
     except GalleryStorageError as exc:
         return jsonify({"error": str(exc)}), 502
     return jsonify({"media": event_media_payload(item)})
+
+
+@app.post("/api/admin/events/<event_id>/media/reindex-failed")
+@admin_required("events")
+def reindex_failed_event_media(event_id):
+    """Bulk-retry face indexing for index_status=failed photos.
+
+    Mirrors gallery reprocess-failed: one small batch per call
+    (body {limit<=50, exclude_ids}), queued to DerivativeFunction
+    when configured (202; admin polls stats/media), inline only
+    as the local/no-Lambda fallback. Rows are claimed
+    failed -> pending before enqueue so a UI loop cannot
+    double-queue (and double-index) the same photo; a failed
+    enqueue reverts the claim. Indexing failure itself stays
+    status=ready + index_status=failed — guests keep the photo,
+    it just does not match searches until reindexed."""
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    if events_service.is_expired(event):
+        return jsonify({"error": "This event has expired and is "
+                                 "being deleted."}), 410
+    limited = _rate_limit_hit_or_429(
+        "event-reindex-bulk", request.current_user.id, 240, 3600)
+    if limited:
+        return limited
+    body = request.get_json(silent=True) or {}
+    try:
+        limit = max(1, min(50, int(body.get("limit") or 25)))
+    except (TypeError, ValueError):
+        limit = 25
+    exclude = {str(x) for x in (body.get("exclude_ids") or [])[:2000]}
+    failed = [m for m in _event_media(event)
+              if m.index_status == "failed"]
+    todo = [m for m in failed if m.id not in exclude]
+    batch = []
+    for item in todo[:limit]:
+        # Explicit value (not _save_fields/getattr): the claim must
+        # compare against the stored "failed", not a mutated copy.
+        if store().update_fields(
+                "event_media", item.id, {"index_status": "pending"},
+                expected={"index_status": "failed"}):
+            item.index_status = "pending"
+            batch.append(item)
+    remaining = len(todo) - len(batch)
+    if not batch:
+        return jsonify({"ok": True, "queued": False, "processed": 0,
+                        "remaining": remaining,
+                        "failed_total": len(failed)}), 200
+    if os.environ.get("DERIVATIVE_FUNCTION_NAME"):
+        try:
+            _invoke_derivative_payload({"reindex_event_media": [
+                {"event_id": event.id, "media_id": m.id} for m in batch]})
+        except Exception as exc:
+            log_exception("event_bulk_reindex_enqueue_failed", exc,
+                          request_id=_request_id(), event_id=event.id)
+            for item in batch:  # revert claim; still retryable
+                if store().update_fields(
+                        "event_media", item.id,
+                        {"index_status": "failed"},
+                        expected={"index_status": "pending"}):
+                    item.index_status = "failed"
+            return jsonify({"error": "Could not queue face indexing "
+                                     "— please retry."}), 502
+        return jsonify({"ok": True, "queued": True,
+                        "processed": len(batch),
+                        "media_ids": [m.id for m in batch],
+                        "remaining": remaining,
+                        "failed_total": len(failed)}), 202
+    failures = []
+    for item in batch:
+        try:
+            events_service.process_event_media(
+                store(), event, item, force_reindex=True)
+        except GalleryStorageError as exc:
+            failures.append({"id": item.id, "filename": item.filename,
+                             "error": str(exc)})
+    return jsonify({"ok": True, "queued": False,
+                    "processed": len(batch), "failures": failures,
+                    "media": [event_media_payload(m) for m in batch],
+                    "remaining": remaining,
+                    "failed_total": len(failed)}), 200
 
 
 @app.delete("/api/admin/event-media/<media_id>")

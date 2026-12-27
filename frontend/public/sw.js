@@ -11,7 +11,7 @@
  * Bump CACHE_VERSION whenever the allowlist assets change; old caches
  * are deleted on activate.
  */
-const CACHE_VERSION = "v3";
+const CACHE_VERSION = "v4";
 const CACHE_NAME = `dknott-pwa-${CACHE_VERSION}`;
 // Vercel cleanUrls serves public/offline.html at /offline;
 // /offline.html itself 404s in production, which would fail precache.
@@ -35,25 +35,31 @@ self.addEventListener("install", (event) => {
     caches
       .open(CACHE_NAME)
       .then(async (cache) => {
-        // Cache only verified responses: no redirects, and the
-        // content type must match the asset (a hijacked/misrouted
-        // response must never become the offline page).
-        for (const url of PRECACHE_URLS) {
-          const response = await fetch(url, { redirect: "error" });
-          if (!response.ok || response.redirected) {
-            throw new Error(`precache rejected: ${url}`);
-          }
-          const type = response.headers.get("content-type") || "";
-          const expected = url.endsWith(".png") ? "image/png"
-            : url.endsWith(".svg") ? "image/svg+xml"
-            : url.endsWith(".js") ? "javascript"
-            : url.endsWith(".webmanifest") ? "json"
-            : "text/html";
-          if (!type.includes(expected)) {
-            throw new Error(`precache wrong type: ${url} ${type}`);
-          }
-          await cache.put(url, response);
-        }
+        // Per-asset precache: one missing/renamed icon must not kill
+        // install. Only the offline page is required; the rest are
+        // best-effort. Cache only verified responses: no redirects,
+        // and the content type must match the asset (a hijacked/
+        // misrouted response must never become the offline page).
+        const results = await Promise.allSettled(
+          PRECACHE_URLS.map(async (url) => {
+            const response = await fetch(url, { redirect: "error" });
+            if (!response.ok || response.redirected) {
+              throw new Error(`precache rejected: ${url}`);
+            }
+            const type = response.headers.get("content-type") || "";
+            const expected = url.endsWith(".png") ? "image/png"
+              : url.endsWith(".svg") ? "image/svg+xml"
+              : url.endsWith(".js") ? "javascript"
+              : url.endsWith(".webmanifest") ? "json"
+              : "text/html";
+            if (!type.includes(expected)) {
+              throw new Error(`precache wrong type: ${url} ${type}`);
+            }
+            await cache.put(url, response);
+          })
+        );
+        const offline = results[PRECACHE_URLS.indexOf(OFFLINE_URL)];
+        if (offline.status === "rejected") throw offline.reason;
       })
       .then(() => self.skipWaiting())
   );

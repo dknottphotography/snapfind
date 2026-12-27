@@ -39,6 +39,8 @@ export default function App({ Component, pageProps }) {
   return (
     <>
       <Head>
+        <title>Dknott</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
         {!isGuestRoute && (
           <link rel="manifest" href="/manifest.webmanifest" />

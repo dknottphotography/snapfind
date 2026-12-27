@@ -278,8 +278,8 @@ function InstallCard({ product }) {
 
   const handleClick = async () => {
     if (promptEvent) {
-      promptEvent.prompt();
       try {
+        await promptEvent.prompt();
         const choice = await promptEvent.userChoice;
         if (choice?.outcome === "accepted") setInstalled(true);
       } catch {

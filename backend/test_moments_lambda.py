@@ -83,6 +83,34 @@ class FakeS3:
         self.tags[Key] = Tagging
         return {}
 
+    # --- multipart (server-side ZIP exports) ---
+    def create_multipart_upload(self, Bucket, Key, ContentType=None,
+                                ContentDisposition=None, Tagging=None):
+        self._multipart = getattr(self, "_multipart", {})
+        upload_id = f"upload-{len(self._multipart) + 1}"
+        self._multipart[upload_id] = {"key": Key, "parts": {},
+                                      "content_type": ContentType}
+        if Tagging:
+            self.tags[Key] = Tagging
+        return {"UploadId": upload_id}
+
+    def upload_part(self, Bucket, Key, UploadId, PartNumber, Body):
+        data = Body.read() if hasattr(Body, "read") else Body
+        self._multipart[UploadId]["parts"][PartNumber] = data
+        return {"ETag": f"etag-{PartNumber}"}
+
+    def complete_multipart_upload(self, Bucket, Key, UploadId,
+                                  MultipartUpload):
+        upload = self._multipart.pop(UploadId)
+        data = b"".join(upload["parts"][p["PartNumber"]]
+                        for p in MultipartUpload["Parts"])
+        self.objects[Key] = (data, upload["content_type"])
+        return {}
+
+    def abort_multipart_upload(self, Bucket, Key, UploadId):
+        self._multipart.pop(UploadId, None)
+        return {}
+
 
 def make_photo_bytes(w=800, h=600, color=(30, 30, 40)):
     from PIL import Image

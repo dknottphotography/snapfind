@@ -14,9 +14,6 @@ import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage"
 import BrandingLogo from "../components/BrandingLogo";
 import { IconShare } from "../components/icons";
 import {
-  buildZipBlob, chunkForZip, crc32OfBlob, safeZipSegment, uniqueZipNames,
-} from "../lib/zipDownload";
-import {
   getGalleryPublic,
   unlockGallery,
   getGalleryMedia,
@@ -26,6 +23,8 @@ import {
   submitGalleryVisitor,
   parseGuestLink,
   countGalleryDownload,
+  startGalleryZip,
+  getGalleryZipStatus,
   galleryShareUrl,
   safeHttpsUrl,
   readPinLockSeconds,
@@ -196,7 +195,6 @@ export default function CoupleGallery() {
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(null);
   const downloadCancelRef = useRef(false);
-  const downloadAbortRef = useRef(null);
   const [viewerZoom, setViewerZoom] = useState(false);
   const viewerTouchXRef = useRef(null);
   const [copied, setCopied] = useState(false);
@@ -427,132 +425,65 @@ export default function CoupleGallery() {
   };
 
   const downloadMode = galleryMeta?.download_mode || media[0]?.download_mode || "optimized";
-  const allowedDownloadUrl = (item) =>
-    downloadMode === "off" ? ""
-    : downloadMode === "originals"
-      ? item.download_original_url || item.download_url
-      : item.download_optimized_url || "";
-  // Bulk download = ZIP file(s), never one-by-one saves. Files are
-  // fetched from the same presigned URLs single downloads use, so the
-  // photographer's download mode is honoured exactly: "originals" zips
-  // originals, "optimized" zips optimized copies, "off" has no URLs at
-  // all and the buttons stay disabled. Large albums split into part
-  // ZIPs (smaller parts on phones / low-memory devices) so the browser
-  // never has to hold a whole wedding in RAM.
+  // Bulk download = ONE server-made ZIP (album / all photos / all
+  // videos), never part files and never one-by-one saves. The backend
+  // streams the files into a single ZIP in cloud storage — the phone
+  // holds nothing in RAM — honouring the PIN role's download mode
+  // (originals / optimized / off) server-side. We poll progress, then
+  // hand the browser the presigned download link. Stopping only stops
+  // polling: the build continues and tapping again reattaches to it.
   const handleDownloadAll = async (kind = "photo", albumItems = null, albumName = "") => {
-    const source = albumItems || media;
-    const downloadable = source.filter(
-      (m) => (kind === "video" ? m.media_type === "video" : m.media_type !== "video")
-        && m.status !== "failed" && allowedDownloadUrl(m));
-    if (!downloadable.length) { showToast("Downloads are off for this gallery"); return; }
+    if (downloadMode === "off") { showToast("Downloads are off for this gallery"); return; }
     if (downloadingAll) return;
+    const token = getGalleryToken(slug);
+    if (!token) { showToast("Please unlock the gallery again"); return; }
     downloadCancelRef.current = false;
     setDownloadingAll(true);
-    countGalleryDownload(slug, getGalleryToken(slug));
-
-    const lowMemory =
-      (typeof navigator !== "undefined" && navigator.deviceMemory && navigator.deviceMemory <= 4)
-      || window.matchMedia("(pointer: coarse)").matches
-      || window.innerWidth < 768;
-    const MB = 1024 * 1024;
-    const limits = kind === "video"
-      ? { maxCount: lowMemory ? 5 : 20, maxBytes: (lowMemory ? 150 : 500) * MB }
-      : { maxCount: lowMemory ? 30 : 100, maxBytes: (lowMemory ? 150 : 400) * MB };
-    // size_bytes is the original; optimized copies are far smaller, so
-    // estimate generously rather than splitting into needless parts.
-    const estimateBytes = (m) => {
-      const original = Number(m.size_bytes) || 0;
-      if (kind === "video" || downloadMode === "originals") return original || 8 * MB;
-      return original ? Math.max(400 * 1024, original * 0.35) : 2 * MB;
-    };
-    const chunks = chunkForZip(downloadable, { ...limits, estimateBytes });
-    const galleryLabel = safeZipSegment(
-      galleryMeta?.couple_names || galleryMeta?.title || slug || "gallery", "gallery");
-    const baseName = albumName
-      ? `${galleryLabel} - ${safeZipSegment(albumName, "album")}`
-      : `${galleryLabel} - ${kind === "video" ? "videos" : "photos"}`;
-
-    let done = 0;
-    let saved = 0;
-    let failed = 0;
+    setDownloadProgress({ done: 0, total: 0, percent: 0, kind });
     try {
-      for (let part = 0; part < chunks.length; part += 1) {
-        if (downloadCancelRef.current) break;
-        const chunk = chunks[part];
-        const entries = new Array(chunk.length).fill(null);
-        let next = 0;
-        const worker = async () => {
-          while (next < chunk.length && !downloadCancelRef.current) {
-            const index = next; next += 1;
-            const item = chunk[index];
-            let blob = null;
-            for (let attempt = 0; attempt < 3 && !blob; attempt += 1) {
-              try {
-                const controller = new AbortController();
-                downloadAbortRef.current = controller;
-                const res = await fetch(allowedDownloadUrl(item),
-                  { signal: controller.signal });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                blob = await res.blob();
-              } catch (err) {
-                if (downloadCancelRef.current) break;
-                if (attempt < 2) await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
-              }
-            }
-            if (blob) {
-              const fileName = safeZipSegment(
-                downloadMode === "optimized" && kind !== "video"
-                  ? `${(item.filename || "photo").replace(/\.[^.]+$/, "")}.jpg`
-                  : item.filename || (kind === "video" ? "video.mp4" : "photo.jpg"));
-              // All-photos ZIP keeps albums as folders inside the ZIP.
-              const entryName = albumName
-                ? fileName
-                : `${safeZipSegment((item.folder || "").trim() || "General", "General")}/${fileName}`;
-              entries[index] = { name: entryName, blob, crc: await crc32OfBlob(blob) };
-              saved += 1;
-            } else if (!downloadCancelRef.current) {
-              failed += 1;
-            }
-            done += 1;
-            setDownloadProgress({
-              done, total: downloadable.length, kind,
-              part: part + 1, parts: chunks.length,
-            });
-          }
-        };
-        await Promise.all([worker(), worker(), worker()]);
-        if (downloadCancelRef.current) break;
-        const ready = entries.filter(Boolean);
-        if (!ready.length) continue;
-        const names = uniqueZipNames(ready.map((e) => e.name));
-        ready.forEach((entry, i) => { entry.name = names[i]; });
-        const zip = buildZipBlob(ready);
-        const url = URL.createObjectURL(zip);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = chunks.length > 1
-          ? `${baseName} (part ${part + 1} of ${chunks.length}).zip`
-          : `${baseName}.zip`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
-        // Let the browser start saving this part before building the next.
-        if (part < chunks.length - 1) await new Promise((r) => setTimeout(r, 800));
+      let job = await startGalleryZip(slug, token, {
+        kind, album: albumName || null,
+      });
+      const deadline = Date.now() + 20 * 60 * 1000;
+      while (job.state === "queued" || job.state === "running") {
+        setDownloadProgress({
+          done: job.done || 0, total: job.total || 0,
+          percent: job.percent || 0, kind,
+        });
+        if (downloadCancelRef.current) {
+          showToast("ZIP keeps preparing — tap download again to get the link");
+          return;
+        }
+        if (Date.now() > deadline) {
+          showToast("ZIP is taking long — tap download again in a few minutes");
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 2000));
+        job = await getGalleryZipStatus(slug, token, job.job_id);
       }
+      if (job.state !== "ready" || !job.download_url) {
+        showToast(job.error || "ZIP preparation failed — please try again");
+        return;
+      }
+      setDownloadProgress({
+        done: job.file_count || job.total || 0, total: job.total || 0,
+        percent: 100, kind,
+      });
+      const a = document.createElement("a");
+      a.href = job.download_url;
+      a.download = job.filename || "";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      const label = kind === "video" ? "videos" : "photos";
+      showToast(job.skipped_count
+        ? `ZIP downloading — ${job.file_count} ${label} inside, ${job.skipped_count} could not be included`
+        : `ZIP downloading — ${job.file_count} ${label} in one file`);
+    } catch (err) {
+      showToast(err.message || "ZIP preparation failed — please try again");
     } finally {
       setDownloadingAll(false);
       setDownloadProgress(null);
-      downloadAbortRef.current = null;
-    }
-    if (downloadCancelRef.current) {
-      showToast(`Download stopped — ${saved} of ${downloadable.length} photos packed`);
-    } else if (failed) {
-      showToast(`ZIP saved — ${saved} photos inside, ${failed} could not be fetched, try again for those`);
-    } else {
-      showToast(chunks.length > 1
-        ? `${chunks.length} ZIP files saved — ${saved} ${kind === "video" ? "videos" : "photos"} inside`
-        : `ZIP saved — ${saved} ${kind === "video" ? "videos" : "photos"} inside`);
     }
   };
 
@@ -1243,12 +1174,12 @@ export default function CoupleGallery() {
                       style={{ padding: "8px 16px", fontSize: 13 }}
                     >
                       {downloadingAll && downloadProgress
-                        ? `Preparing ZIP ${downloadProgress.done}/${downloadProgress.total}${downloadProgress.parts > 1 ? ` · part ${downloadProgress.part}/${downloadProgress.parts}` : ""}…`
+                        ? `Preparing ZIP ${downloadProgress.percent || 0}%${downloadProgress.total ? ` · ${downloadProgress.done}/${downloadProgress.total}` : ""}…`
                         : "Download album as ZIP"}
                     </button>
                     {downloadingAll && (
                       <button
-                        onClick={() => { downloadCancelRef.current = true; downloadAbortRef.current?.abort(); }}
+                        onClick={() => { downloadCancelRef.current = true; }}
                         className="btn-secondary"
                         style={{ padding: "8px 16px", fontSize: 13 }}
                       >
@@ -1288,7 +1219,7 @@ export default function CoupleGallery() {
                   className="btn-primary w-full disabled:opacity-50"
                 >
                   {downloadingAll && downloadProgress?.kind === "photo"
-                    ? `Preparing ZIP ${downloadProgress.done}/${downloadProgress.total}${downloadProgress.parts > 1 ? ` · part ${downloadProgress.part}/${downloadProgress.parts}` : ""}…`
+                    ? `Preparing ZIP ${downloadProgress.percent || 0}%${downloadProgress.total ? ` · ${downloadProgress.done}/${downloadProgress.total}` : ""}…`
                     : `Download all photos as ZIP (${photos.length})`}
                 </button>
                 {videos.length > 0 && (
@@ -1298,12 +1229,12 @@ export default function CoupleGallery() {
                     className="btn-secondary w-full disabled:opacity-50"
                   >
                     {downloadingAll && downloadProgress?.kind === "video"
-                      ? `Preparing ZIP ${downloadProgress.done}/${downloadProgress.total}${downloadProgress.parts > 1 ? ` · part ${downloadProgress.part}/${downloadProgress.parts}` : ""}…`
+                      ? `Preparing ZIP ${downloadProgress.percent || 0}%${downloadProgress.total ? ` · ${downloadProgress.done}/${downloadProgress.total}` : ""}…`
                       : `Download all videos as ZIP (${videos.length})`}
                   </button>
                 )}
                 {downloadingAll && (
-                  <button onClick={() => { downloadCancelRef.current = true; downloadAbortRef.current?.abort(); }}
+                  <button onClick={() => { downloadCancelRef.current = true; }}
                     className="btn-secondary w-full">
                     Stop download
                   </button>
@@ -1593,7 +1524,7 @@ function Masonry({ items, theme, onOpen, animateKey = "" }) {
                 </span>
               ) : (
                 <img
-                  src={item.display_url || item.url}
+                  src={item.thumb_url || item.display_url || item.url}
                   alt={item.filename}
                   width={item.width || undefined}
                   height={item.height || undefined}

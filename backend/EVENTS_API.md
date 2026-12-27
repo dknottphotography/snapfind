@@ -194,6 +194,16 @@ runs processing inline in this call.)
 → `{ "media": media }`. Rebuilds derivatives and re-indexes faces
 (old faces deleted first). Use for `index_status:"failed"`.
 
+### Bulk reindex failed photos
+`POST /api/admin/events/<event_id>/media/reindex-failed` · admin
+body `{ "limit": 25, "exclude_ids": [...] }` (limit ≤ 50) →
+`{ "ok": true, "queued": true, "processed": n, "remaining": n,
+"failed_total": n }` (202 when queued to the derivative Lambda;
+200 with inline results in local/no-Lambda mode). One batch per
+call — loop with `exclude_ids` until `remaining` is 0. Only
+`index_status:"failed"` rows are claimed (failed → pending) and
+reindexed; the photo itself stays `status:"ready"` throughout.
+
 ### Delete one photo
 `DELETE /api/admin/event-media/<media_id>` · admin → `{ "ok": true }`
 Removes its faces, S3 objects and row.
