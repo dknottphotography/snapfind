@@ -349,6 +349,17 @@ class CoupleGallery:
     cover_media_id: str = None
     # WhatsApp DP square crop {zoom,pan_x,pan_y} JSON; "{}" = centred.
     cover_crop_json: str = "{}"
+    # Async delete tombstone: status "deleting" hides the gallery
+    # instantly (guest + admin grid) while DerivativeFunction purges
+    # S3 versions + media rows in parallel batches, then deletes
+    # this row. delete_total/done drive the admin progress banner;
+    # deleting_folders_json tracks folder purges on a live gallery:
+    # [{"folder": name, "total": n, "requested_at": iso}].
+    status: str = "active"  # active | deleting
+    delete_requested_at: str = None
+    delete_total: int = 0
+    delete_done: int = 0
+    deleting_folders_json: str = "[]"
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
 
@@ -465,7 +476,10 @@ class Event:
     # Offline events stay in the studio but guests cannot open/search
     # them (same idea as CoupleGallery.is_online).
     is_online: bool = True
-    status: str = "active"  # active (expiry deletes the row outright)
+    status: str = "active"  # active | deleting (async purge tombstone)
+    delete_requested_at: str = None
+    delete_total: int = 0
+    delete_done: int = 0
     pin_version: int = 0  # bumped on PIN set/clear; guest token "tv"
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
@@ -620,6 +634,14 @@ class MemoryStore:
     def _delete(self, kind, rid):
         self._data[kind].pop(rid, None)
 
+    def delete_many(self, kind, ids):
+        """Batch row delete (async purge): one call for thousands of
+        media rows instead of a DeleteItem round-trip each."""
+        with self._lock:
+            for rid in ids or []:
+                self._data[kind].pop(rid, None)
+        return len(list(ids or []))
+
     def _find(self, kind, attr, value):
         return [r for r in self._data[kind].values() if getattr(r, attr) == value]
 
@@ -640,6 +662,20 @@ class MemoryStore:
             for k, v in fields.items():
                 setattr(record, k, v)
             return True
+
+    def bulk_update_fields(self, kind, ids, fields):
+        """Same fields on many rows (folder-delete tombstone)."""
+        fields = _validated_fields(kind, fields)
+        done = 0
+        with self._lock:
+            for rid in ids or []:
+                record = self._data[kind].get(rid)
+                if record is None:
+                    continue
+                for k, v in fields.items():
+                    setattr(record, k, v)
+                done += 1
+        return done
 
     # users
     def put_user(self, u): return self._put("users", u)
@@ -922,8 +958,60 @@ class DynamoStore:
                 return False
             raise
 
+    def bulk_update_fields(self, kind, ids, fields):
+        """Same fields on many rows, UpdateItem calls 16-wide.
+        Marking a 1,000-photo folder deleting sequentially would
+        itself blow the 29 s API cap this delete redesign removes."""
+        ids = [str(i) for i in (ids or []) if i]
+        if not ids:
+            return 0
+        if len(ids) == 1:
+            return 1 if self.update_fields(kind, ids[0], fields) else 0
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(16, len(ids))) as pool:
+            results = list(pool.map(
+                lambda rid: self.update_fields(kind, rid, fields), ids))
+        return sum(1 for r in results if r)
+
     def _delete(self, kind, rid):
         self._table(kind).delete_item(Key={"id": rid})
+
+    def delete_many(self, kind, ids):
+        """BatchWriteItem deletes: 25/request (DynamoDB cap), chunks
+        sent in parallel. UnprocessedItems are retried with backoff;
+        already-gone rows are a no-op (idempotent purge)."""
+        ids = [str(i) for i in (ids or []) if i]
+        if not ids:
+            return 0
+        table_name = self.table_names[kind]
+        client = self._table(kind).meta.client
+        chunks = [ids[i:i + 25] for i in range(0, len(ids), 25)]
+
+        def _send(chunk):
+            pending = [{"DeleteRequest": {"Key": {"id": rid}}}
+                       for rid in chunk]
+            delay = 0.25
+            for _attempt in range(6):
+                resp = self._retry_throttled(
+                    lambda pending=pending: client.batch_write_item(
+                        RequestItems={table_name: pending}))
+                pending = (resp.get("UnprocessedItems") or {}).get(
+                    table_name) or []
+                if not pending:
+                    return
+                time.sleep(delay)
+                delay *= 2
+            raise RuntimeError(
+                f"batch delete incomplete for {kind}: "
+                f"{len(pending)} unprocessed")
+
+        if len(chunks) == 1:
+            _send(chunks[0])
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(8, len(chunks))) as pool:
+                list(pool.map(_send, chunks))
+        return len(ids)
 
     # users
     def put_user(self, u): return self._put("users", u)

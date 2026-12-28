@@ -14,6 +14,7 @@ import urllib.parse
 
 import events_service
 import gallery_s3
+import purge_service
 import zip_export
 from observability import log_event, log_exception
 from store import get_store
@@ -115,9 +116,20 @@ def derivative_handler(event, context):
         expired = events_service.expire_events(store)
         for summary in expired:
             log_event("info", "events_expiry", summary=str(summary)[:500])
-        return {"expired": expired}
+        # Safety net: finish delete tombstones whose async invoke
+        # was lost (invoke failure / DLQ / deploy mid-delete).
+        purged = purge_service.sweep_deleting(store)
+        for summary in purged:
+            log_event("info", "purge_sweep", summary=str(summary)[:500])
+        return {"expired": expired, "purged": purged}
     # Server-side bulk ZIP queued by the API Lambda (guest Download
     # all/album): streams S3 objects into one exports/ ZIP object.
+    # Async fast delete queued by the API Lambda: tombstone was
+    # already marked + 202 returned; purge S3 versions / DynamoDB
+    # rows / Rekognition here (900 s, parallel batches).
+    purge_payload = (event or {}).get("purge_job")
+    if purge_payload:
+        return purge_service.run_purge_job(store, purge_payload)
     zip_payload = (event or {}).get("zip_export")
     if zip_payload:
         return zip_export.build_zip(store, zip_payload)

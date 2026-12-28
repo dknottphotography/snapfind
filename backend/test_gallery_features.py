@@ -161,7 +161,9 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.assertIsNotNone(self.store.get_gallery(self.g["id"]))
         ok = self.client.delete(f"/api/admin/galleries/{self.g['id']}",
                                 json={"confirm": "Asha Ravi"}, headers=self.h)
-        self.assertEqual(ok.status_code, 200, ok.get_json())
+        # Async delete: 202 accepted (inline purge in tests).
+        self.assertEqual(ok.status_code, 202, ok.get_json())
+        self.assertTrue(ok.get_json()["deleting"])
         self.assertIsNone(self.store.get_gallery(self.g["id"]))
 
     def test_empty_folder_create_upload_target_delete(self):

@@ -112,6 +112,9 @@ def _expiry_datetime(event):
 
 
 def is_expired(event, now: datetime = None) -> bool:
+    # A delete tombstone is guest-dead immediately, same as expiry.
+    if getattr(event, "status", "active") == "deleting":
+        return True
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     return _expiry_datetime(event) <= now
 
@@ -464,29 +467,13 @@ def search_event_faces(event, selfie_bytes: bytes, threshold: float = None):
 
 # ------------------------------------------------------------ delete/expiry
 def _delete_prefix_objects(slug: str):
-    """Sweep orphan objects under the event prefix.
-    Returns (count, ok); ok=False means listing/deleting failed and
-    the caller must keep rows for retry."""
+    """Sweep orphan objects under the event prefix (all versions,
+    parallel 1000-object batches). Returns (count, ok); ok=False
+    means listing/deleting failed and the caller must keep rows
+    for retry."""
     if not gallery_s3.configured():
         return 0, True
-    keys = []
-    try:
-        client = gallery_s3.get_client()
-        token = None
-        while True:
-            kwargs = {"Bucket": gallery_s3.bucket_name(),
-                      "Prefix": event_prefix(slug)}
-            if token:
-                kwargs["ContinuationToken"] = token
-            resp = client.list_objects_v2(**kwargs)
-            keys.extend(o["Key"] for o in resp.get("Contents") or [])
-            if not resp.get("IsTruncated"):
-                break
-            token = resp.get("NextContinuationToken")
-    except Exception:
-        return 0, False
-    ok = gallery_s3.delete_media(keys) if keys else True
-    return len(keys), ok
+    return gallery_s3.delete_prefix_versions(event_prefix(slug))
 
 
 def delete_event_everything(store, event) -> dict:
@@ -516,8 +503,13 @@ def delete_event_everything(store, event) -> dict:
     keys = []
     for item in media:
         keys.extend([item.s3_key, item.s3_preview_key, item.s3_full_key])
-    s3_ok = gallery_s3.delete_media(keys) if keys else True
     orphans, sweep_ok = _delete_prefix_objects(event.slug)
+    # Prefix purge covers the known keys; per-key parallel delete
+    # only mops up legacy keys outside the event prefix.
+    outside = [k for k in keys
+               if not k.startswith(event_prefix(event.slug))]
+    s3_ok = sweep_ok and (not outside or
+                          gallery_s3.delete_media_parallel(outside))
     if not (s3_ok and sweep_ok):
         # Keep every row (tombstone) so admin delete / daily expiry
         # retries instead of orphaning objects with no record.
@@ -527,8 +519,7 @@ def delete_event_everything(store, event) -> dict:
                 "collection_deleted": collection_deleted,
                 "s3_error": "Storage deletion failed.",
                 "deleted": False}
-    for item in media:
-        store.delete_event_media(item.id)
+    store.delete_many("event_media", [item.id for item in media])
     store.delete_event(event.id)
     return {
         "slug": event.slug,

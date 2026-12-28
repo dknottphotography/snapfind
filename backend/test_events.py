@@ -599,7 +599,8 @@ class EventsApiTest(unittest.TestCase):
         self.assertIn(f"snapfind-{ev['slug']}", self.rek.collections)
         resp = self.client.delete(f"/api/admin/events/{ev['id']}",
                                   headers=self.h)
-        self.assertEqual(resp.status_code, 200, resp.get_json())
+        # Async delete: 202 accepted (inline purge in tests).
+        self.assertEqual(resp.status_code, 202, resp.get_json())
         data = resp.get_json()
         self.assertTrue(data["ok"])
         self.assertEqual(data["media_deleted"], 1)
