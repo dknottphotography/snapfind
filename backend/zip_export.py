@@ -467,6 +467,11 @@ def build_zip(store, payload):
     status.setdefault("gallery_id", gallery_id)
     status.setdefault("filename", zip_filename(gallery, kind, album)
                       if gallery else "gallery.zip")
+    # Defensive: never overwrite API status with a role-less shell if
+    # status read is denied/unavailable; polling checks role exactly.
+    status.update(role=role, kind=kind, album=album or "", mode=mode)
+    status.setdefault("created_at", _now())
+    status.setdefault("expires_at", _now() + ZIP_TTL_SECONDS)
 
     def fail(message):
         status.update(state="failed", error=message, updated_at=_now())

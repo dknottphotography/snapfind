@@ -232,6 +232,34 @@ class ZipExportTest(unittest.TestCase):
         eocd = zip_export._end_of_central(1, len(central), 5 * 1024 ** 3)
         self.assertGreater(len(eocd), 22)  # ZIP64 EOCD + locator present
 
+    def test_worker_status_role_survives_unreadable_status(self):
+        # Live 28 Dec: Derivative IAM lacked s3:GetObject exports/*,
+        # read_status returned None, worker overwrote status without
+        # role, polling then returned ZIP not found.
+        self._set_modes("originals", "optimized")
+        gallery = self.store.get_gallery(self.g["id"])
+        entries = zip_export.select_entries(
+            gallery, self.store.list_media_by_gallery(gallery.id),
+            "photo", None, "originals")
+        job_id = zip_export.job_id_for(gallery.id, "client", "photo",
+                                       None, "originals", entries)
+        original = zip_export.read_status
+        zip_export.read_status = lambda *_: None
+        try:
+            result = zip_export.build_zip(self.store, {
+                "gallery_id": gallery.id, "job_id": job_id,
+                "role": "client", "kind": "photo", "album": "",
+                "mode": "originals"})
+        finally:
+            zip_export.read_status = original
+        self.assertEqual(result["state"], "ready")
+        status = zip_export.read_status(gallery.id, job_id)
+        self.assertEqual(status["role"], "client")
+        resp = self.client.get(
+            f"/api/gallery/{self.g['slug']}/zip/{job_id}",
+            headers=self._token("4021"))
+        self.assertEqual(resp.status_code, 200, resp.get_json())
+
 
 if __name__ == "__main__":
     unittest.main()
