@@ -276,7 +276,10 @@ def get_client():
             **creds,
             # SigV4 presigned URLs are required in newer regions and are
             # the safe default everywhere.
-            config=BotoConfig(signature_version="s3v4"),
+            config=BotoConfig(
+                signature_version="s3v4", connect_timeout=3,
+                read_timeout=10,
+                retries={"max_attempts": 3, "mode": "standard"}),
         )
         _client_cache_key = key
     return _client_cache

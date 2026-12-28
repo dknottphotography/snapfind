@@ -259,6 +259,13 @@ async function api(path, { method = "GET", body, formData, product, headers: ext
     throw networkErr;
   }
 
+  // API Gateway returns {"message":"Internal Server Error"} when
+  // the Lambda times out/crashes; one GET retry rides out a cold
+  // start / transient timeout instead of showing 0 photos.
+  if (!res.ok && res.status >= 500 && method === "GET") {
+    await new Promise((r) => setTimeout(r, 900));
+    try { res = await doFetch(); } catch { /* keep first response */ }
+  }
   const text = await res.text();
   let data = null;
   try {
@@ -278,8 +285,10 @@ async function api(path, { method = "GET", body, formData, product, headers: ext
     ) {
       clearAuth(resolvedProduct);
     }
-    const msg =
+    let msg =
       (data && (data.message || data.error)) || `Request failed (${res.status})`;
+    if (msg === "Internal Server Error")
+      msg = "Server busy — please retry in a few seconds.";
     const err = new Error(msg);
     err.status = res.status;
     err.data = data;

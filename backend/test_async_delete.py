@@ -243,6 +243,30 @@ class AsyncDeleteTest(unittest.TestCase):
         self.assertTrue(out[0]["deleted"])
         self.assertIsNone(self.store.get_gallery(g["id"]))
 
+    def test_media_list_cleanup_capped_and_never_500(self):
+        # Regression 28 Dec: many permanent-failed rows made GET
+        # media do unbounded sequential S3 deletes -> Lambda
+        # timeout -> "Internal Server Error", albums 0 photos.
+        g = self._gallery_with_media(3)
+        for i in range(12):
+            self.store.put_media(GalleryMedia(
+                gallery_id=g["id"], filename=f"bad{i}.jpg",
+                status="failed", folder="WEDDING CAM 1",
+                processing_error="Original file is missing from storage",
+                s3_key=f"originals/galleries/x/bad{i}.jpg"))
+        resp = self.client.get(
+            f"/api/admin/galleries/{g['id']}/media", headers=self.h)
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertLessEqual(len(data["removed_filenames"]), 5)
+        self.assertGreaterEqual(len(data["media"]), 3)
+        # delete-status on a live gallery: no deleting, fast path
+        st = self.client.get(
+            f"/api/admin/galleries/{g['id']}/delete-status",
+            headers=self.h)
+        self.assertEqual(st.status_code, 200)
+        self.assertFalse(st.get_json()["deleting"])
+
 
 if __name__ == "__main__":
     unittest.main()

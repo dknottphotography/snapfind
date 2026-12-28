@@ -942,14 +942,22 @@ def _remove_failed_media(gallery,item):
     _remember_reupload(gallery,[item])
     return True
 
-def _cleanup_permanent_failed(gallery,items):
+def _cleanup_permanent_failed(gallery,items,limit=5):
+    # GET media must never do unbounded sequential S3 version
+    # deletes: many permanent-failed rows timed out the 29s API
+    # Lambda -> API Gateway "Internal Server Error" + 0 photos
+    # (28 Dec 2026). Remove a few per load; rest next load/poll.
     kept=[];removed=[]
     for item in items:
-        exhausted=int(getattr(item,"processing_attempts",0) or 0)>=3
+        exhausted=_safe_int(getattr(item,"processing_attempts",0))>=3
         permanent=gallery_s3.is_permanent_error(getattr(item,"processing_error",""))
-        if item.status=="failed" and (permanent or exhausted):
-            if _remove_failed_media(gallery,item):
-                removed.append({"filename":item.filename,"folder":item.folder or ""});continue
+        if item.status=="failed" and (permanent or exhausted) and len(removed)<limit:
+            try:
+                if _remove_failed_media(gallery,item):
+                    removed.append({"filename":item.filename,"folder":item.folder or ""});continue
+            except Exception as exc:
+                log_exception("cleanup_failed_media_error", exc,
+                              request_id=_request_id(), gallery_id=gallery.id)
         kept.append(item)
     return kept,removed
 
@@ -1061,8 +1069,8 @@ def _queue_purge(kind, rid, folder=None):
 
 
 def _delete_progress(total, remaining):
-    total = int(total or 0)
-    remaining = int(remaining or 0)
+    total = _safe_int(total)
+    remaining = _safe_int(remaining)
     done = max(0, total - remaining) if total else 0
     return {"total": total, "done": done, "remaining": remaining,
             "percent": (100 if remaining == 0
@@ -1162,8 +1170,8 @@ def gallery_payload(gallery, access="owner", media=None) -> dict:
         "is_online": bool(getattr(gallery, "is_online", True)),
         "is_live": gallery_is_live(gallery),
         "status": getattr(gallery, "status", "active") or "active",
-        "delete_total": int(getattr(gallery, "delete_total", 0) or 0),
-        "delete_done": int(getattr(gallery, "delete_done", 0) or 0),
+        "delete_total": _safe_int(getattr(gallery, "delete_total", 0)),
+        "delete_done": _safe_int(getattr(gallery, "delete_done", 0)),
         "deleting_folders": _json_list(
             getattr(gallery, "deleting_folders_json", "[]")),
         "gallery_date": _effective_date(
@@ -2216,7 +2224,9 @@ def _accessible_gallery_or_none(gallery_id):
 def list_galleries():
     own = store().list_galleries_by_admin(request.current_user.id)
     seen = {g.id for g in own}
-    out = [gallery_payload(g, "owner") for g in own]
+    out = [gallery_payload(g, "owner",
+                           media=[] if getattr(g, "status", "active") == "deleting" else None)
+           for g in own]
     for g in store().list_all_galleries():
         if g.id in seen:
             continue
@@ -2294,6 +2304,12 @@ def gallery_delete_status(gallery_id):
     if gallery is None:
         return jsonify({"ok": True, "deleted": True,
                         "remaining": 0, "percent": 100})
+    entries = [e for e in _json_list(
+        getattr(gallery, "deleting_folders_json", "[]"))
+        if isinstance(e, dict) and e.get("folder")]
+    if getattr(gallery, "status", "active") != "deleting" and not entries:
+        return jsonify({"ok": True, "deleting": False,
+                        "deleted": False, "folders": []})
     items = _gallery_media(gallery)
     if getattr(gallery, "status", "active") == "deleting":
         progress = _delete_progress(
@@ -2301,10 +2317,7 @@ def gallery_delete_status(gallery_id):
         return jsonify({"ok": True, "deleting": True,
                         "deleted": False, **progress})
     folders = []
-    for entry in _json_list(
-            getattr(gallery, "deleting_folders_json", "[]")):
-        if not isinstance(entry, dict) or not entry.get("folder"):
-            continue
+    for entry in entries:
         remaining = len([m for m in items if m.status == "deleting"
                          and (_effective_folder(m.folder, m.media_type)
                               or "General") == entry["folder"]])
@@ -3043,6 +3056,25 @@ def upload_gallery_media(gallery_id):
     }), (201 if saved else 400)
 
 
+def _safe_media_payloads(items, access):
+    """One corrupt row must not 500 the whole album (0 photos)."""
+    out = []
+    for p in items:
+        try:
+            out.append(gallery_media_payload(
+                p, admin=True, include_clean=access in ("owner", "edit")))
+        except Exception as exc:
+            log_exception("media_payload_failed", exc,
+                          request_id=_request_id(),
+                          media_id=getattr(p, "id", ""))
+            out.append({"id": p.id, "filename": p.filename or "photo",
+                        "media_type": p.media_type or "photo",
+                        "status": p.status or "ready",
+                        "folder": p.folder or "", "url": "",
+                        "display_url": "", "thumb_url": ""})
+    return out
+
+
 @app.get("/api/admin/galleries/<gallery_id>/media")
 @admin_required("moments")
 def list_gallery_media(gallery_id):
@@ -3065,9 +3097,7 @@ def list_gallery_media(gallery_id):
     return jsonify({
         "removed_filenames":[e["filename"] for e in removed],
         "reupload_files":_reupload_entries(gallery) if access in ("owner","edit") else [],
-        "media": [gallery_media_payload(
-            p, admin=True, include_clean=access in ("owner", "edit"))
-            for p in items],
+        "media": _safe_media_payloads(items, access),
         "gallery_url": _gallery_url(gallery),
         "has_passcode": gallery.has_passcode,
         "pin_display": (_owner_pin_display(gallery, "pin_display", "galleries")
