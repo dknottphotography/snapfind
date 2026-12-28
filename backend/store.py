@@ -435,6 +435,7 @@ class GalleryMedia:
     logo_score: float = 0.0
     logo_override: str = ""  # "" auto | "force" always print | "none" never
     processing_error: str = None  # derivative failure reason (status=failed)
+    processing_error_code: str = None  # structured code, e.g. decode_failed
     reprocess_queued_at: str = None  # async reprocess queued (ISO UTC)
     processing_attempts: int = 0
     # Video poster: "" unknown (legacy, HEAD-checked once per payload)
@@ -532,6 +533,9 @@ class EventMedia:
     face_count: int = 0
     face_ids: list = field(default_factory=list)
     index_error: str = None
+    processing_attempts: int = 0  # derivative attempts (worker-incremented)
+    processing_error: str = None  # derivative failure reason (status=failed)
+    processing_error_code: str = None
     size_bytes: int = 0  # declared upload size, for storage quotas
     wm_variant: str = None
     has_logo: bool = False
@@ -955,12 +959,17 @@ class DynamoStore:
             expr += "SET " + ", ".join(sets)
         if removes:
             expr += (" " if expr else "") + "REMOVE " + ", ".join(removes)
+        kwargs = {"Key": {"id": rid}, "UpdateExpression": expr,
+                  "ConditionExpression": condition,
+                  "ExpressionAttributeNames": names}
+        if values:
+            # REMOVE-only updates (all fields None) must omit
+            # ExpressionAttributeValues entirely: passing None/{}
+            # raises ParamValidationError in boto3 (H-01).
+            kwargs["ExpressionAttributeValues"] = values
         try:
-            self._retry_throttled(lambda: self._table(kind).update_item(
-                Key={"id": rid}, UpdateExpression=expr,
-                ConditionExpression=condition,
-                ExpressionAttributeNames=names,
-                ExpressionAttributeValues=values or None))
+            self._retry_throttled(
+                lambda: self._table(kind).update_item(**kwargs))
             return True
         except Exception as exc:
             if _is_conditional_failure(exc):

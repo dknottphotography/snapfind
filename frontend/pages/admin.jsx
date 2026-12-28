@@ -1390,10 +1390,9 @@ export default function AdminPage() {
         if (wmEditingId === m.id) startPreview(data.media);
       }
     } catch (err) {
-      if (err.data?.removed) {
-        setGalleryMedia((prev) => prev.filter((p) => p.id !== m.id));
-        setReuploadFiles(err.data.reupload_files || [{filename:m.filename,folder:m.folder||""}]);
-      } else if (err.data?.media) setGalleryMedia((prev) => prev.map((p) => (p.id === m.id ? err.data.media : p)));
+      // C-01: failed photo + original are kept; tile stays.
+      if (err.data?.reupload_files) setReuploadFiles(err.data.reupload_files);
+      if (err.data?.media) setGalleryMedia((prev) => prev.map((p) => (p.id === m.id ? err.data.media : p)));
       setError(`${m.filename}: ${err.message}`);
     } finally { setReprocessingId(null); }
   };
@@ -1413,8 +1412,6 @@ export default function AdminPage() {
         const data = await reprocessFailedGalleryMedia(selectedGalleryId, folder, exclude);
         const updated = data.media || [];
         if (data.reupload_files) setReuploadFiles(data.reupload_files);
-        const removedNames = new Set(data.removed_filenames || []);
-        if (removedNames.size) setGalleryMedia((prev) => prev.filter((x) => !removedNames.has(x.filename) || x.status === "ready"));
         if (!updated.length) break;
         setGalleryMedia((prev) => prev.map((x) => updated.find((u) => u.id === x.id) || x));
         setBrokenPreviewIds((prev) => {
@@ -1440,32 +1437,35 @@ export default function AdminPage() {
     } finally { setRetryAll(null); }
   };
 
-  // Auto-retry transient failures invisibly: a failed/uploaded
-  // photo whose error can succeed on retry is re-queued without
-  // the photographer tapping anything (max 3 rounds per set,
-  // 45s apart). Permanent failures (missing/corrupt) wait for
-  // the re-upload prompt instead.
-  const autoRetryRef = useRef({ signature: "", rounds: 0, at: 0 });
+  // Auto-retry transient failures invisibly (P-01): per-photo
+  // rounds (never a whole-batch signature that resets when a
+  // sibling finishes), 60s cooldown, max 2 rounds. Fresh
+  // "uploaded" photos are already with the S3-triggered worker
+  // — only stale (>10 min) uploads are re-queued.
+  const autoRetryRef = useRef(new Map()); // id -> {rounds, at}
   useEffect(() => {
     if (!selectedGalleryId || demoAdmin || retryAll || galleryUploading) return;
-    const stuck = galleryMedia.filter((m) =>
-      m.media_type !== "video" && !m.local_preview &&
-      ((m.status === "failed" && m.transient) || m.status === "uploaded"));
-    if (!stuck.length) return;
-    const signature = stuck.map((m) => m.id).sort().join(",");
     const now = Date.now();
-    const state = autoRetryRef.current;
-    if (state.signature !== signature) {
-      autoRetryRef.current = { signature, rounds: 0, at: 0 };
-    }
-    if (autoRetryRef.current.rounds >= 3) {
-      const t2=setTimeout(()=>refreshGallery(selectedGalleryId,true),3000);
-      return ()=>clearTimeout(t2);
-    }
-    if (now - autoRetryRef.current.at < 45000) return;
+    const stuck = galleryMedia.filter((m) => {
+      if (m.media_type === "video" || m.local_preview) return false;
+      if (m.status === "failed") return !!m.transient;
+      if (m.status === "uploaded") {
+        const created = Date.parse(m.created_at || "");
+        return Number.isFinite(created) && now - created > 10 * 60 * 1000;
+      }
+      return false;
+    });
+    const eligible = stuck.filter((m) => {
+      const state = autoRetryRef.current.get(m.id);
+      return !state || (state.rounds < 2 && now - state.at >= 60000);
+    });
+    if (!eligible.length) return;
     const t = setTimeout(() => {
-      autoRetryRef.current.rounds += 1;
-      autoRetryRef.current.at = Date.now();
+      const at = Date.now();
+      eligible.forEach((m) => {
+        const state = autoRetryRef.current.get(m.id) || { rounds: 0, at: 0 };
+        autoRetryRef.current.set(m.id, { rounds: state.rounds + 1, at });
+      });
       handleRetryAllFailed();
     }, 3000);
     return () => clearTimeout(t);
