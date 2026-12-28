@@ -686,7 +686,10 @@ export const galleryCoverUrl = (slug, version) =>
  * caller should keep its previous count).
  */
 const UPLOAD_BATCH_SIZE = 20;
-const UPLOAD_CONCURRENCY = 10;
+// 6 parallel PUTs: 10 large originals saturate a home uplink so
+// some files get no bytes for 30s+ and falsely "stall" (RSR_2013,
+// 28 Dec 2026); aborting+restarting them makes congestion worse.
+const UPLOAD_CONCURRENCY = 6;
 
 function uploadErrorText(err, fallbackName) {
   if (!err) return fallbackName ? `${fallbackName}: upload failed` : "Upload failed";
@@ -708,13 +711,15 @@ function putFileToS3Once(file, upload, report, hooks) {
       xhr.setRequestHeader(name, value);
     }
     if (hooks && hooks.onXhr) hooks.onXhr(xhr);
-    // Stall detection: no progress bytes for 30s -> abort; the
+    // Stall detection: no progress bytes for 90s -> abort; the
     // rejection is transient, so putFileToS3 retries with backoff.
+    // 90s (not 30s): slow/shared uplinks starve individual files.
+    // A fully-sent file waiting on S3's response is never stalled.
     let lastLoaded = 0;
     let lastProgressAt = Date.now();
     let stalled = false;
     const stallTimer = setInterval(() => {
-      if (Date.now() - lastProgressAt >= 30000) {
+      if (lastLoaded < file.size && Date.now() - lastProgressAt >= 90000) {
         stalled = true;
         clearInterval(stallTimer);
         try { xhr.abort(); } catch { /* already done */ }
@@ -731,7 +736,7 @@ function putFileToS3Once(file, upload, report, hooks) {
     xhr.onabort = () => {
       stopStallTimer();
       if (!stalled) { resolve("cancelled"); return; }
-      reportClientError({ type: "s3_upload_stalled", message: "Direct storage upload stalled (no progress for 30s)" });
+      reportClientError({ type: "s3_upload_stalled", message: "Direct storage upload stalled (no progress for 90s)" });
       const err = new Error(`${file.name}: upload stalled — retrying.`);
       err.stalled = true; // no .status -> treated as transient/retryable
       reject(err);

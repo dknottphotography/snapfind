@@ -45,17 +45,31 @@ export function mediaHeightRatio(item, learned) {
 
 export function useLearnedRatios() {
   const [ratios, setRatios] = useState({});
+  const pendingRef = useRef({});
+  const timerRef = useRef(null);
   const learn = (item, event) => {
     const img = event?.currentTarget;
     if (!item?.id || !img?.naturalWidth || !img?.naturalHeight) return;
     // Backend dimensions already give the ratio — learning it again
     // only triggers a pointless re-render/rebalance per tile.
     if (Number(item.width) > 0 && Number(item.height) > 0) return;
-    const ratio = img.naturalHeight / img.naturalWidth;
-    setRatios((prev) =>
-      Math.abs((prev[item.id] || 0) - ratio) < 0.01
-        ? prev
-        : { ...prev, [item.id]: ratio });
+    pendingRef.current[item.id] = img.naturalHeight / img.naturalWidth;
+    // Batch: one state update per 400ms, not one full-grid
+    // re-render/rebalance per image load (upload lag, 28 Dec 2026).
+    if (timerRef.current) return;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      const pending = pendingRef.current;
+      pendingRef.current = {};
+      setRatios((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [id, ratio] of Object.entries(pending)) {
+          if (Math.abs((prev[id] || 0) - ratio) >= 0.01) { next[id] = ratio; changed = true; }
+        }
+        return changed ? next : prev;
+      });
+    }, 400);
   };
   return [ratios, learn];
 }
@@ -82,6 +96,7 @@ export default function MasonryGrid({
   children,
   breakpoints = [[1536, 7], [1280, 6], [1024, 5], [640, 4], [0, 3]],
   heights,
+  animate = true,
   animateKey = "",
   className = "",
   ...rest
@@ -90,10 +105,18 @@ export default function MasonryGrid({
   const [cols, setCols] = useState(fallback);
 
   useIsoLayoutEffect(() => {
-    const update = () => setCols(columnsForWidth(breakpoints, window.innerWidth));
+    let raf = 0;
+    const update = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() =>
+        setCols((prev) => {
+          const next = columnsForWidth(breakpoints, window.innerWidth);
+          return next === prev ? prev : next;
+        }));
+    };
     update();
     window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", update); };
     // breakpoints is a stable literal at every call site
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -118,6 +141,10 @@ export default function MasonryGrid({
 
   const items = Children.toArray(children).map((item) => {
     if (!isValidElement(item)) return item;
+    // No diffusion blur while uploading: animating 60 tiles with a
+    // 34px blur saturates the GPU and makes upload feel stuck.
+    // Mark done so it does not replay when the upload finishes.
+    if (!animate) { diffuse.done.add(item.key); return item; }
     let delay = diffuse.delays.get(item.key);
     if (delay === undefined) {
       delay = Math.min(diffuse.batch, STAGGER_CAP) * STAGGER_MS;

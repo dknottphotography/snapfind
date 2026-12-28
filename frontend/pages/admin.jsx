@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Head from "next/head";
 import { useRouter } from "next/router";
@@ -292,9 +292,9 @@ export default function AdminPage() {
   const galleryCancelRef = useRef(false);
   const galleryXhrRef = useRef(new Set());
   const pollInFlightRef = useRef(false);
-  // Grid paging: render 120 tiles at a time (thousands of DOM tiles
-  // jank scrolling); counts/selection/viewer still use the full list.
-  const [gridShown, setGridShown] = useState(120);
+  // Grid paging: render 60 tiles at a time (thousands of DOM tiles
+  // jank scrolling/uploading); counts/selection/viewer use full list.
+  const [gridShown, setGridShown] = useState(60);
   // Standalone galleries: own list + own selection.
   const [galleries, setGalleries] = useState([]);
   const [selectedGalleryId, setSelectedGalleryId] = useState(null);
@@ -544,19 +544,22 @@ export default function AdminPage() {
     else cmp = String(a.updated_at || a.created_at || "").localeCompare(String(b.updated_at || b.created_at || ""));
     return cmp * dir || String(a.name || "").localeCompare(String(b.name || ""));
   });
-  const folderFilteredMedia =
-    activeFolderFilter === "All"
-      ? galleryMedia
-      : galleryMedia.filter(
-          (m) => (m.folder || "General") === activeFolderFilter
-        );
+  const folderFilteredMedia = useMemo(
+    () =>
+      activeFolderFilter === "All"
+        ? galleryMedia
+        : galleryMedia.filter(
+            (m) => (m.folder || "General") === activeFolderFilter
+          ),
+    [galleryMedia, activeFolderFilter]
+  );
   // Media search matches photo filename or its folder name.
   const failedMedia = [
     ...reuploadFiles.filter((e) => activeFolderFilter === "All" || !e.folder || e.folder === activeFolderFilter)
       .map((e) => ({ filename: e.filename })),
     ...folderFilteredMedia.filter((m) => m.status === "failed" && !m.transient),
   ].filter((e,i,a)=>a.findIndex(x=>x.filename===e.filename)===i);
-  const visibleGalleryMedia = folderFilteredMedia.filter((m) =>
+  const visibleGalleryMedia = useMemo(() => folderFilteredMedia.filter((m) =>
     m.status !== "failed" &&
     (detailTab !== "videos" || m.media_type === "video") &&
     matchesQuery(mediaSearch, m.filename, m.folder || "General"))
@@ -576,13 +579,13 @@ export default function AdminPage() {
         case "type-video": return typeRank(a, "video") - typeRank(b, "video") || name;
         default: return 0;
       }
-    });
+    }), [folderFilteredMedia, detailTab, mediaSearch, mediaSort]);
   const searchedFolders = galleryFoldersPresent.filter((f) =>
     matchesQuery(mediaSearch, f));
   const viewerItem =
     viewerIndex != null ? visibleGalleryMedia[viewerIndex] : null;
   const pagedGalleryMedia = visibleGalleryMedia.slice(0, gridShown);
-  useEffect(() => { setGridShown(120); },
+  useEffect(() => { setGridShown(60); },
     [selectedGalleryId, activeFolderFilter, mediaSearch]);
   useEffect(() => { if (viewerIndex != null) preloadViewerNeighbours(visibleGalleryMedia, viewerIndex); }, [viewerIndex, visibleGalleryMedia]);
   useEffect(() => { setViewerMenuOpen(false); }, [viewerIndex]);
@@ -682,6 +685,11 @@ export default function AdminPage() {
             const old = prevById.get(m.id);
             // New item or status changed: take the server copy as-is.
             if (!old || old.status !== "ready" || m.status !== "ready") return m;
+            // Unchanged ready item: keep the exact same object so
+            // memoised tiles/grid skip re-rendering on every poll.
+            if (old.filename === m.filename && old.folder === m.folder &&
+                old.has_logo === m.has_logo && old.width === m.width &&
+                old.height === m.height && old.size_bytes === m.size_bytes) return old;
             const merged = { ...m };
             for (const k of ["thumb_url", "display_url", "url",
                              "download_url", "clean_url", "preview_url"]) {
@@ -691,7 +699,11 @@ export default function AdminPage() {
           });
         }
         const locals = prev.filter((m) => m.local_preview);
-        return locals.length ? [...locals, ...server] : server;
+        const next = locals.length ? [...locals, ...server] : server;
+        // Nothing actually changed: keep prev array identity so the
+        // whole studio does not re-render on a no-op poll.
+        if (next.length === prev.length && next.every((m, i) => m === prev[i])) return prev;
+        return next;
       });
       setGalleries((prev) =>
         prev.map((g) =>
@@ -715,9 +727,15 @@ export default function AdminPage() {
   };
 
   // Poll while derivatives processing so tiles flip to ready live.
+  // Paused during upload: local tiles are "processing" and polling
+  // the full media list every 2.5s re-rendered the whole studio
+  // mid-upload (lag/stuck UI, 28 Dec 2026). Upload completion and
+  // the post-upload poll flip tiles to ready instead.
+  const hasProcessingMedia = galleryMedia.some(
+    (m) => !m.local_preview && (m.status === "processing" || m.status === "uploaded"));
   useEffect(() => {
-    if (!selectedGalleryId) return;
-    if (!galleryMedia.some((m) => m.status === "processing" || m.status === "uploaded")) return;
+    if (!selectedGalleryId || galleryUploading) return;
+    if (!hasProcessingMedia) return;
     const t = setInterval(() => {
       if (pollInFlightRef.current) return; // previous poll still running
       pollInFlightRef.current = true;
@@ -726,7 +744,7 @@ export default function AdminPage() {
     }, 2500);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedGalleryId, galleryMedia]);
+  }, [selectedGalleryId, hasProcessingMedia, galleryUploading]);
 
   // Presigned preview URLs expire in 1h (clean_url 15m). A long-open
   // admin tab kept dead URLs; diffusion remounts on album switch then
@@ -1500,6 +1518,10 @@ export default function AdminPage() {
     const targetFolder = effectiveGalleryFolder();
     // Instant preview: local object-URL tiles appear in the album
     // immediately, before any upload/processing finishes.
+    // Cap full-res local previews at 24: decoding 60+ originals
+    // (15MB each) as tiles froze the page during upload. The rest
+    // show as filename tiles until their server thumbnail lands.
+    let localPreviewCount = 0;
     const localTiles = files
       .filter((f) => (f.type || "").startsWith("image/"))
       .map((f, i) => ({
@@ -1508,7 +1530,7 @@ export default function AdminPage() {
         media_type: "photo",
         status: "processing",
         folder: targetFolder || "General",
-        display_url: URL.createObjectURL(f),
+        display_url: localPreviewCount++ < 24 ? URL.createObjectURL(f) : "",
         url: "",
         local_preview: true,
         width: 0, height: 0,
@@ -1517,13 +1539,14 @@ export default function AdminPage() {
       setGalleryMedia((prev) => [...localTiles, ...prev]);
     }
     const clearLocalTiles = () => {
-      localTiles.forEach((t) => { try { URL.revokeObjectURL(t.display_url); } catch {} });
+      localTiles.forEach((t) => { if (t.display_url) { try { URL.revokeObjectURL(t.display_url); } catch {} } });
       if (localTiles.length) {
         const ids = new Set(localTiles.map((t) => t.id));
         setGalleryMedia((prev) => prev.filter((m) => !ids.has(m.id)));
       }
     };
     let lastProgressAt = 0;
+    let lastProgressPct = -1;
     try {
       const data = await uploadGalleryMediaProgress(
         selectedGalleryId,
@@ -1531,8 +1554,12 @@ export default function AdminPage() {
         (p) => {
           const now = Date.now();
           const complete = p.totalBytes > 0 && p.loadedBytes >= p.totalBytes;
-          if (!complete && now - lastProgressAt < 250) return;
+          const pct = p.totalBytes > 0 ? Math.round((p.loadedBytes / p.totalBytes) * 100) : 0;
+          // Progress state re-renders the studio: at most ~2x/sec
+          // and only when the visible percent/count actually moves.
+          if (!complete && (now - lastProgressAt < 500 || pct === lastProgressPct)) return;
           lastProgressAt = now;
+          lastProgressPct = pct;
           setGalleryProgress({ ...p });
         },
         {
@@ -1741,9 +1768,11 @@ export default function AdminPage() {
 
         <div className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-16 pt-[88px] sm:px-8 sm:pt-24 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-6 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="group/sidebar relative z-30 min-w-0 lg:sticky lg:top-24 lg:w-[64px] lg:self-start lg:transition-[width] lg:duration-[380ms] lg:[transition-timing-function:cubic-bezier(0.22,0.61,0.21,1)] lg:hover:w-[224px] lg:focus-within:w-[224px]">
+          <aside className="group/sidebar relative z-30 min-w-0 lg:sticky lg:top-24 lg:min-h-[540px] lg:w-[64px] lg:self-start">
             <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-10 items-center justify-end bg-[linear-gradient(90deg,transparent,#FAF7F2)] pr-0.5 text-warmgrey lg:hidden">›</span>
-            <nav aria-label="Studio" className="-mx-4 flex snap-x snap-proximity gap-2 overflow-x-auto scroll-smooth overscroll-x-contain px-4 pb-1 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:w-full lg:snap-none lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory/95 lg:p-2 lg:shadow-soft lg:backdrop-blur lg:transition-shadow lg:duration-[380ms] lg:hover:shadow-float lg:focus-within:shadow-float">
+            {/* Rail expands as an overlay (absolute) so hovering never
+              pushes/reflows the gallery grid — no layout shift. */}
+            <nav aria-label="Studio" className="-mx-4 flex snap-x snap-proximity gap-2 overflow-x-auto scroll-smooth overscroll-x-contain px-4 pb-1 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:absolute lg:left-0 lg:top-0 lg:mx-0 lg:w-[64px] lg:snap-none lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory/95 lg:p-2 lg:shadow-soft lg:backdrop-blur lg:transition-[width,box-shadow] lg:duration-[380ms] lg:[transition-timing-function:cubic-bezier(0.22,0.61,0.21,1)] lg:hover:w-[224px] lg:hover:shadow-float lg:focus-within:w-[224px] lg:focus-within:shadow-float">
               {[
                 {
                   head: "Workspace",
@@ -1817,7 +1846,7 @@ export default function AdminPage() {
                       aria-expanded={item.dialog ? (item.label === "Logo settings" ? logoOpen : settingsOpen) : undefined}
                       className={`flex min-h-[48px] shrink-0 snap-start items-center gap-3 whitespace-nowrap rounded-full border px-4 py-2 text-sm transition duration-200 active:scale-[0.97] lg:w-full lg:snap-align-none lg:shrink lg:rounded-[16px] lg:border-0 lg:px-3 ${
                         item.active
-                          ? "border-wine bg-wine font-semibold text-ivory lg:bg-white lg:text-wine lg:shadow-[inset_0_0_0_1px_#E7DFD6]"
+                          ? "border-wine bg-wine font-semibold text-ivory lg:shadow-soft"
                           : "border-hairline bg-white font-medium text-ink hover:border-[#CFC2B2] lg:bg-transparent lg:hover:bg-white"
                       }`}
                     >
@@ -3094,6 +3123,7 @@ label,
                         </div>
                       )}
                       <MasonryGrid
+                        animate={!galleryUploading}
                         breakpoints={[[1536, 7], [1280, 6], [1024, 5], [640, 4], [0, 2]]}
                         key={`grid-${diffuseNonce}`}
                         animateKey={`${selectedGalleryId || ""}|${activeFolderFilter}|${detailTab}|${mediaSort}|${diffuseNonce}`}
@@ -3142,7 +3172,7 @@ label,
                         {pagedGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
-                            className="group relative overflow-hidden rounded-[10px]"
+                            className="group relative overflow-hidden rounded-[10px] [contain-intrinsic-size:auto_280px] [content-visibility:auto]"
                           >
                             {m.media_type !== "video" && ((m.status === "failed" && !(m.thumb_url || m.display_url || m.url)) || (!(m.thumb_url || m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
                               <div className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-2 rounded-[10px] bg-[#FDF0F0] px-3 text-center">
@@ -3210,6 +3240,7 @@ label,
                                 onError={() => handlePreviewError(m)}
                                 className={`block w-full cursor-pointer bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
                                 loading="lazy"
+                                decoding="async"
                               />
                             )}
                             {selectMode && (
@@ -3273,7 +3304,7 @@ label,
                       {visibleGalleryMedia.length > pagedGalleryMedia.length && (
                         <div className="mt-4 text-center">
                           <button type="button"
-                            onClick={() => setGridShown((n) => n + 120)}
+                            onClick={() => setGridShown((n) => n + 60)}
                             className="min-h-[44px] rounded-full border border-[var(--ws-line)] bg-[var(--ws-card)] px-5 text-sm font-bold">
                             Show more ({visibleGalleryMedia.length - pagedGalleryMedia.length} remaining)
                           </button>
