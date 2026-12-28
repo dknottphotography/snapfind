@@ -112,10 +112,19 @@ function galleryInitials(name) {
   const parts = String(name || "").split(/&|\s+/).filter(Boolean);
   return parts.slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "D";
 }
+// Backend timestamps are naive UTC (no trailing Z); JS would
+// parse them as local time (IST = +5:30), making fresh uploads
+// look 5.5h old. Normalize naive ISO strings to UTC.
+function parseUtcMs(value) {
+  if (!value) return NaN;
+  const str = String(value);
+  const naive = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(str);
+  return Date.parse(naive ? `${str}Z` : str);
+}
 // ve.ai galleries home: relative age under the gallery name.
 function relativeAge(value) {
   if (!value) return "";
-  const t = new Date(value).getTime();
+  const t = parseUtcMs(value);
   if (Number.isNaN(t)) return "";
   const days = Math.floor((Date.now() - t) / 86400000);
   if (days <= 0) return "today";
@@ -1450,7 +1459,7 @@ export default function AdminPage() {
       if (m.media_type === "video" || m.local_preview) return false;
       if (m.status === "failed") return !!m.transient;
       if (m.status === "uploaded") {
-        const created = Date.parse(m.created_at || "");
+        const created = parseUtcMs(m.created_at || "");
         return Number.isFinite(created) && now - created > 10 * 60 * 1000;
       }
       return false;

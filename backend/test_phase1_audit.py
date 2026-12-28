@@ -306,6 +306,29 @@ class Phase1AuditTest(unittest.TestCase):
         self.assertEqual(kept2.processing_attempts, 1)
         self.assertIn(media2.s3_key, self.s3.objects)
 
+    # PR #120 review fixes --------------------------------------
+    def test_review_rate_limit_not_oversize_and_no_such_bucket_raises(self):
+        # Bare "limit" (rate/request limit) is transient, not oversize.
+        for msg in ("Rate limit exceeded", "request limit reached",
+                    "TooManyRequests: limit"):
+            exc = RuntimeError(msg)
+            self.assertEqual(gallery_s3.error_code_for(exc), "transient")
+            self.assertFalse(gallery_s3.is_permanent_error(exc))
+        # Real size limits stay permanent oversize.
+        for msg in ("photo is over the 100 MB limit.",
+                    "video is over the 2 GB limit."):
+            exc = RuntimeError(msg)
+            self.assertEqual(gallery_s3.error_code_for(exc), "oversize")
+            self.assertTrue(gallery_s3.is_permanent_error(exc))
+        # NoSuchBucket = bucket misconfig, must re-raise, not "missing".
+        class Head:
+            def head_object(self, Bucket, Key):
+                raise AwsError("NoSuchBucket", 404)
+        gallery_s3.set_client_for_tests(Head())
+        with self.assertRaises(Exception):
+            gallery_s3.object_exists("originals/x.jpg")
+        gallery_s3.set_client_for_tests(self.s3)
+
 
 if __name__ == "__main__":
     unittest.main()

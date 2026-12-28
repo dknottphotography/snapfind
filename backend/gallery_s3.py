@@ -1433,7 +1433,11 @@ def _is_not_found(exc) -> bool:
     resp = getattr(exc, "response", None) or {}
     code = str((resp.get("Error") or {}).get("Code") or "")
     status = (resp.get("ResponseMetadata") or {}).get("HTTPStatusCode")
-    if code in ("404", "NoSuchKey", "NotFound", "NoSuchBucket") \
+    # NoSuchBucket (also HTTP 404) is a bucket-config error, not a
+    # missing photo: never treat it as not-found, it must re-raise.
+    if code == "NoSuchBucket":
+        return False
+    if code in ("404", "NoSuchKey", "NotFound") \
             or status == 404:
         return True
     msg = str(exc)
@@ -1553,7 +1557,7 @@ def error_code_for(exc) -> str:
         return "too_large_pixels"
     if "content does not match" in msg:
         return "invalid_type"
-    if "limit" in msg:
+    if "mb limit" in msg or "gb limit" in msg:
         return "oversize"
     if "upload rejected" in msg:
         return "upload_rejected"
