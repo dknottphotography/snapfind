@@ -762,7 +762,7 @@ export default function AdminPage() {
           g.id === galleryId
             ? {
                 ...g,
-                media_count: data.media?.length ?? g.media_count,
+                media_count: data.counts?.total ?? data.media?.length ?? g.media_count,
                 has_passcode: data.has_passcode ?? g.has_passcode,
                 gallery_url: data.gallery_url ?? g.gallery_url,
                 cover_media_id: data.cover_media_id ?? g.cover_media_id,
@@ -1492,9 +1492,12 @@ export default function AdminPage() {
       );
       setWmNote(
         scope === "all"
-          ? `Logo set to ${wmSize}% on ${updated.length} photo${updated.length === 1 ? "" : "s"}.`
+          ? `Logo set to ${wmSize}% on ${data.updated ?? updated.length} photo${(data.updated ?? updated.length) === 1 ? "" : "s"}.`
           : `Edit + logo applied to this photo.`
       );
+      // Watermark-all returns one page only; paginated refresh
+      // brings fresh previews for every photo.
+      if (scope === "all") refreshGallery(selectedGalleryId, true);
       if (scope !== "all") {
         editorSnapshotRef.current = { editParams, wmSize, wmPosition, logoOverride };
       }

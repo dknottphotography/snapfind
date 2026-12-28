@@ -436,11 +436,43 @@ export const unlockGallery = (slug, passcode) =>
     body: { passcode },
   });
 
+// Media lists are paginated server-side (200/page, cursor): one
+// full-list response exceeded Lambda's 6 MB payload limit on big
+// galleries -> HTTP 500, albums showing 0 (28 Dec 2026). These
+// helpers auto-load every page and return the same merged shape
+// callers already use, plus separate total `counts`. UI render
+// caps (Show more, 60 tiles) keep the DOM light.
+const MEDIA_PAGE_LIMIT = 200;
+const MEDIA_MAX_PAGES = 100; // 20,000 photos safety bound
+
+async function fetchAllMediaPages(fetchPage) {
+  let cursor = null;
+  let first = null;
+  const media = [];
+  const seen = new Set();
+  for (let page = 0; page < MEDIA_MAX_PAGES; page++) {
+    const data = await fetchPage(cursor);
+    if (!first) first = data;
+    for (const item of data?.media || []) {
+      if (item?.id && seen.has(item.id)) continue; // upload shift
+      if (item?.id) seen.add(item.id);
+      media.push(item);
+    }
+    cursor = data?.pagination?.next_cursor || null;
+    if (!cursor) break;
+  }
+  return { ...(first || {}), media };
+}
+
+const pageQuery = (cursor) =>
+  `?limit=${MEDIA_PAGE_LIMIT}` +
+  (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "");
+
 // Media list — needs the gallery token (NOT the user login token).
-export async function getGalleryMedia(slug, token) {
+async function getGalleryMediaPage(slug, token, cursor) {
   assertNotDemo();
   const res = await fetch(
-    `${API_URL}/api/gallery/${encodeURIComponent(slug)}/media`,
+    `${API_URL}/api/gallery/${encodeURIComponent(slug)}/media${pageQuery(cursor)}`,
     { headers: { Authorization: `Bearer ${token}` } }
   );
   const text = await res.text();
@@ -460,6 +492,9 @@ export async function getGalleryMedia(slug, token) {
   }
   return data;
 }
+
+export const getGalleryMedia = (slug, token) =>
+  fetchAllMediaPages((cursor) => getGalleryMediaPage(slug, token, cursor));
 
 // ---------- admin: couple's galleries ----------
 
@@ -628,7 +663,8 @@ export const setGalleryWatermark = (galleryId, size, position) =>
   });
 
 export const listGalleryMedia = (galleryId) =>
-  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media`);
+  fetchAllMediaPages((cursor) =>
+    api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media${pageQuery(cursor)}`));
 
 export const reprocessGalleryMedia = (mediaId) =>
   api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}/reprocess`, { method: "POST" });
@@ -1362,9 +1398,14 @@ function normalizeAdminEventMedia(raw) {
 }
 
 export async function listEventMedia(eventId) {
-  const data = await api(`/api/admin/events/${encodeURIComponent(eventId)}/media`);
+  const data = await fetchAllMediaPages((cursor) =>
+    api(`/api/admin/events/${encodeURIComponent(eventId)}/media${pageQuery(cursor)}`));
   const list = data.media || data.photos || data.items || [];
-  return { media: list.map(normalizeAdminEventMedia).filter(Boolean), stats: data.stats || null };
+  return {
+    media: list.map(normalizeAdminEventMedia).filter(Boolean),
+    stats: data.stats || null,
+    counts: data.counts || null,
+  };
 }
 
 export const deleteEventMedia = async (mediaId) => {

@@ -13,6 +13,7 @@ videos); a derivative Lambda then builds watermarked previews.
 Local run:
     MOMENTS_DB=memory S3_BUCKET=... python app.py  # http://localhost:5000
 """
+import base64
 import io
 import json
 import os
@@ -902,6 +903,76 @@ def _gallery_media_count(gallery, media=None) -> int:
     return len([m for m in rows if m.status != "processing"])
 
 
+# --- media pagination (28 Dec 2026: full list > Lambda 6 MB sync
+# payload limit -> HTTP 500, albums 0). Every media list endpoint
+# returns ONE page (max 200, presigned URLs only for that page,
+# response well under 1 MB) + separate total counts. Frontend
+# auto-loads following pages via next_cursor; render caps
+# (Show more) stay in the UI. Cursor is an opaque offset into the
+# store's stable sort; clients dedupe by id if uploads shift it.
+MEDIA_PAGE_LIMIT = 200
+
+
+def _page_params():
+    try:
+        limit = int(request.args.get("limit") or MEDIA_PAGE_LIMIT)
+    except (TypeError, ValueError):
+        limit = MEDIA_PAGE_LIMIT
+    limit = max(1, min(MEDIA_PAGE_LIMIT, limit))
+    offset = 0
+    raw = request.args.get("cursor") or ""
+    if raw:
+        try:
+            offset = max(0, int(base64.urlsafe_b64decode(
+                raw.encode() + b"=" * (-len(raw) % 4)).decode()))
+        except Exception:
+            offset = 0
+    return offset, limit
+
+
+def _paginate(items):
+    """(page_items, pagination_dict) for the current request."""
+    offset, limit = _page_params()
+    total = len(items)
+    page = items[offset:offset + limit]
+    next_offset = offset + len(page)
+    next_cursor = None
+    if next_offset < total:
+        next_cursor = base64.urlsafe_b64encode(
+            str(next_offset).encode()).decode().rstrip("=")
+    return page, {
+        "total": total,
+        "limit": limit,
+        "returned": len(page),
+        "next_cursor": next_cursor,
+        "has_more": next_cursor is not None,
+    }
+
+
+def _media_counts(items):
+    """Counts over the FULL list, separate from the page payload,
+    so album chips/totals are right before all pages load."""
+    folder_counts = {}
+    counts = {"total": len(items), "photos": 0, "videos": 0,
+              "ready": 0, "processing": 0, "failed": 0}
+    for m in items:
+        if (getattr(m, "media_type", "photo") or "photo") == "video":
+            counts["videos"] += 1
+        else:
+            counts["photos"] += 1
+        status = getattr(m, "status", "ready") or "ready"
+        if status in ("processing", "uploaded"):
+            counts["processing"] += 1
+        elif status in counts:
+            counts[status] += 1
+        folder = _effective_folder(
+            getattr(m, "folder", ""), getattr(m, "media_type", "photo")) \
+            or "General"
+        folder_counts[folder] = folder_counts.get(folder, 0) + 1
+    counts["folders"] = folder_counts
+    return counts
+
+
 def _reupload_entries(gallery):
     out=[]
     for e in _json_list(getattr(gallery,"reupload_json","[]")):
@@ -1736,9 +1807,12 @@ def gallery_media(slug):
     items = [m for m in _gallery_media(gallery)
              if m.status == "ready"
              or (m.media_type == "video" and m.status == "uploaded")]
+    page, pagination = _paginate(items)
     return jsonify({
         "media": [gallery_media_payload(p, gallery=gallery, role=role)
-                  for p in items],
+                  for p in page],
+        "pagination": pagination,
+        "counts": _media_counts(items),
         "gallery": gallery.name, "role": role,
         # Folders from the already-fetched items — no second
         # full media query per guest grid load.
@@ -2759,9 +2833,13 @@ def reorder_gallery_media(gallery_id):
         item.sort_order = index
         _save_fields("media", item, "sort_order")
         done += 1
+    ordered_items = _gallery_media(gallery)
+    page, pagination = _paginate(ordered_items)
     return jsonify({"ok": True, "ordered": done,
                     "media": [gallery_media_payload(p, admin=True)
-                              for p in _gallery_media(gallery)]})
+                              for p in page],
+                    "pagination": pagination,
+                    "counts": _media_counts(ordered_items)})
 
 
 # ------------------------------------------------- admin: direct-to-S3 upload
@@ -3142,10 +3220,13 @@ def list_gallery_media(gallery_id):
     access = _gallery_access(gallery)
     items = [m for m in items if m.status != "deleting"]
     items,removed=_partition_permanent_failed(gallery,items) if access in ("owner","edit") else (items,[])
+    page, pagination = _paginate(items)
     return jsonify({
         "removed_filenames":[e["filename"] for e in removed],
         "reupload_files":_reupload_entries(gallery) if access in ("owner","edit") else [],
-        "media": _safe_media_payloads(items, access),
+        "media": _safe_media_payloads(page, access),
+        "pagination": pagination,
+        "counts": _media_counts(items),
         "gallery_url": _gallery_url(gallery),
         "has_passcode": gallery.has_passcode,
         "pin_display": (_owner_pin_display(gallery, "pin_display", "galleries")
@@ -3576,7 +3657,9 @@ def set_gallery_watermark(gallery_id):
                      "s3_thumb_key")
         updated += 1
     payload = {
-        "media": [gallery_media_payload(p, admin=True) for p in items],
+        # One page only; frontend refreshes (paginated) for the rest.
+        "media": [gallery_media_payload(p, admin=True)
+                  for p in items[:MEDIA_PAGE_LIMIT]],
         "updated": updated,
         "errors": errors,
     }
@@ -4152,8 +4235,11 @@ def list_event_media(event_id):
     if event is None:
         return jsonify({"error": "Not your event."}), 403
     items = _event_media(event)
+    page, pagination = _paginate(items)
     return jsonify({
-        "media": [event_media_payload(p) for p in items],
+        "media": [event_media_payload(p) for p in page],
+        "pagination": pagination,
+        "counts": _media_counts(items),
         "join_url": _event_url(event),
         "stats": _event_stats(event, items),
     })
@@ -4600,12 +4686,17 @@ def event_search(slug):
                 or item.status != "ready":
             continue
         results.append(event_media_payload(item, match["similarity"]))
+    # Best matches first; cap payload at one page (<1 MB) even if
+    # a guest appears in hundreds of photos.
+    total_matches = len(results)
+    results = results[:MEDIA_PAGE_LIMIT]
     # Audit log (no selfie data, no IP): makes harvesting visible.
     log_event("info", "event_search", event_id=event.id,
               matches=len(results), search_count=new_count)
     return jsonify({
         "matches": results,
-        "count": len(results),
+        "count": total_matches,
+        "returned": len(results),
         "searches_remaining": max(0, event.search_cap - new_count),
     })
 
