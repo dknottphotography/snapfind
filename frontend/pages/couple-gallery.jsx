@@ -1531,7 +1531,7 @@ function Masonry({ items, theme, onOpen, animateKey = "" }) {
                   onLoad={(e) => learnRatio(item, e)}
                   style={{ aspectRatio: `1 / ${mediaHeightRatio(item, ratios)}` }}
                   className="block w-full bg-[#FAF7F2] object-cover transition duration-500 group-hover:scale-[1.02]"
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                 />
               )}
             </button>

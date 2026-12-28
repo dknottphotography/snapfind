@@ -391,7 +391,9 @@ export default function AdminEvents({ demoMode = false }) {
           setNote("Demo upload cancelled.");
         }
       } else {
-        const data = await uploadEventPhotosProgress(eventId, files, setProgress, {
+        let lastProgressAt = 0;
+        const throttledProgress = (p) => { const now = Date.now(); if (p.done >= p.total || now - lastProgressAt >= 500) { lastProgressAt = now; setProgress(p); } };
+        const data = await uploadEventPhotosProgress(eventId, files, throttledProgress, {
           isCancelled: () => cancelRef.current.cancelled,
           onXhr: (xhr) => cancelRef.current.xhrs.add(xhr),
         });
@@ -432,9 +434,11 @@ export default function AdminEvents({ demoMode = false }) {
     const target = selected;
     const heic = files.filter((f) =>
       /\.(heic|heif)$/i.test(f.name) || /heic|heif/i.test(f.type));
-    let photosOnly = files.filter((f) =>
-      ["image/jpeg", "image/png"].includes(f.type)
-    );
+    const isJpegPng = (f) =>
+      ["image/jpeg", "image/png"].includes(f.type) ||
+      ((!f.type || f.type === "application/octet-stream") &&
+        /\.(jpe?g|png)$/i.test(f.name));
+    let photosOnly = files.filter(isJpegPng);
     // Duplicate check: same name+size twice in the batch, or a name
     // already in this event, would double-index the same photo.
     const seen = new Set();
@@ -453,7 +457,7 @@ export default function AdminEvents({ demoMode = false }) {
     if (heic.length)
       skipped.push(`${heic.length} HEIC/HEIF file(s) skipped — face matching needs JPEG/PNG. On iPhone: Settings → Camera → Formats → Most Compatible, or export as JPG.`);
     const other = files.length - heic.length
-      - files.filter((f) => ["image/jpeg", "image/png"].includes(f.type)).length;
+      - files.filter(isJpegPng).length;
     if (other > 0)
       skipped.push(`${other} file(s) skipped — event photos must be JPEG or PNG.`);
     if (duplicates.length)
@@ -864,7 +868,7 @@ export default function AdminEvents({ demoMode = false }) {
                     alt=""
                     onError={(e) => { e.currentTarget.style.display = "none"; }}
                     className="aspect-[4/3] w-14 shrink-0 rounded-[10px] bg-blush object-cover object-[center_18%]"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                   />
                 ) : (
                   <span
@@ -1414,7 +1418,7 @@ export default function AdminEvents({ demoMode = false }) {
                         <div className="relative aspect-square w-full bg-blush">
                           {item.thumb_url || item.url ? (
                             <img src={resolveUrl(item.thumb_url || item.url)} alt={item.filename}
-                              className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+                              className="absolute inset-0 h-full w-full object-cover" loading="lazy" decoding="async" />
                           ) : (
                             <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs font-semibold text-warmgrey">
                               Processing…

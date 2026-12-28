@@ -18,21 +18,46 @@ export default function App({ Component, pageProps }) {
   // auth, gallery or photo responses (see public/sw.js).
   useEffect(() => {
     installGlobalErrorReporting();
+    // WebKit-lite rendering (Mac Dock PWA / iOS Safari): globals.css
+    // drops backdrop/diffusion blur under this class — blur over a
+    // 60-tile photo grid is the main Safari scroll/upload jank.
+    try {
+      const ua = navigator.userAgent || "";
+      const ios = /iP(hone|ad|od)/.test(ua) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const safari = /Safari\//.test(ua) && !/Chrome\/|Chromium\/|CriOS\/|FxiOS\/|EdgiOS\//.test(ua);
+      document.documentElement.classList.toggle("webkit-lite", ios || safari);
+    } catch { /* cosmetic only */ }
   }, []);
 
   useEffect(() => {
     if (isGuestRoute) return;
     if (!("serviceWorker" in navigator)) return;
+    let registration = null;
     const register = () => {
-      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
-        /* install support is progressive enhancement — site works without it */
-      });
+      // updateViaCache:"none": a resumed Mac/iOS PWA must not keep
+      // serving a stale worker/bundle after a deploy.
+      navigator.serviceWorker
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .then((reg) => { registration = reg; reg.update().catch(() => {}); })
+        .catch(() => {
+          /* install support is progressive enhancement — site works without it */
+        });
     };
+    const checkForUpdate = () => {
+      if (document.visibilityState === "visible") registration?.update().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", checkForUpdate);
+    window.addEventListener("focus", checkForUpdate);
     if (document.readyState === "complete") register();
     else {
       window.addEventListener("load", register, { once: true });
       return () => window.removeEventListener("load", register);
     }
+    return () => {
+      document.removeEventListener("visibilitychange", checkForUpdate);
+      window.removeEventListener("focus", checkForUpdate);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isGuestRoute]);
 
