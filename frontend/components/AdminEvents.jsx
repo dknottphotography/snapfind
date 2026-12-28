@@ -124,6 +124,7 @@ export default function AdminEvents({ demoMode = false }) {
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [eventSearch, setEventSearch] = useState("");
   const [mediaSearch, setMediaSearch] = useState("");
+  const [mediaShown, setMediaShown] = useState(60);
   const [shareOpen, setShareOpen] = useState(false);
   // Upload queue (H4): batches dropped during an upload queue up for
   // their event instead of vanishing; cancel + retry included.
@@ -170,6 +171,8 @@ export default function AdminEvents({ demoMode = false }) {
     matchesQuery(eventSearch, ev.name, ev.slug, ev.date));
   const visibleMedia = media.filter((item) =>
     matchesQuery(mediaSearch, item.filename));
+  // Render cap: thousands of tiles lag Safari/Mac PWA; Show more.
+  const pagedMedia = visibleMedia.slice(0, mediaShown);
 
   const shareUrl = useMemo(
     () => (selected && !demo
@@ -189,6 +192,7 @@ export default function AdminEvents({ demoMode = false }) {
   const selectEvent = (ev) => {
     setSelectedId(ev.id);
     setMediaSearch("");
+    setMediaShown(60);
     // Mobile stacks create+list above the detail: bring the event
     // the admin just tapped into view instead of leaving them at
     // the list wondering if the tap worked.
@@ -1453,7 +1457,7 @@ export default function AdminEvents({ demoMode = false }) {
                 </div>
                 {media.length > 0 && (
                   <SearchBar className="mt-4 max-w-md" id="event-media-search"
-                    value={mediaSearch} onChange={setMediaSearch} shortcut={false}
+                    value={mediaSearch} onChange={(v) => { setMediaSearch(v); setMediaShown(60); }} shortcut={false}
                     placeholder="Search photos by filename…"
                     resultCount={visibleMedia.length} totalCount={media.length} />
                 )}
@@ -1472,7 +1476,7 @@ export default function AdminEvents({ demoMode = false }) {
                 )}
                 {media.length > 0 && (
                   <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
-                    {visibleMedia.map((item) => (
+                    {pagedMedia.map((item) => (
                       <figure key={item.id} className="overflow-hidden rounded-[14px] border border-hairline bg-white">
                         <div className="relative aspect-square w-full bg-blush">
                           {item.thumb_url || item.url ? (
@@ -1534,6 +1538,13 @@ export default function AdminEvents({ demoMode = false }) {
                       </figure>
                     ))}
                   </div>
+                )}
+                {visibleMedia.length > pagedMedia.length && (
+                  <button type="button"
+                    onClick={() => setMediaShown((n) => n + 60)}
+                    className="mt-5 inline-flex min-h-[44px] items-center rounded-full border border-hairline bg-white px-5 text-sm font-semibold text-wine">
+                    Show more ({visibleMedia.length - pagedMedia.length} remaining)
+                  </button>
                 )}
               </div>
 
