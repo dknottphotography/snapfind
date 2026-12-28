@@ -31,6 +31,7 @@ from werkzeug.utils import secure_filename
 
 import events_service
 import gallery_s3
+import purge_service
 import zip_export
 from events_service import EventServiceError, SelfieError
 from gallery_s3 import GalleryStorageError
@@ -1024,8 +1025,54 @@ def _save_fields(kind, record, *fields, expected=None):
         expected=expected)
 
 
+def _now_iso():
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+
+
+def _queue_purge(kind, rid, folder=None):
+    """Hand a delete tombstone to DerivativeFunction (900 s,
+    parallel batches) and return (queued, inline_result).
+
+    The API already marked the tombstone + returns 202, so the
+    admin UI removes the item instantly. Without
+    DERIVATIVE_FUNCTION_NAME (local/tests) the purge runs inline
+    so behaviour stays testable. An invoke failure keeps the
+    tombstone: repeat DELETE re-queues (idempotent) and the daily
+    sweep finishes it — never a half-deleted live gallery."""
+    payload = {"kind": kind, "id": str(rid)}
+    if folder:
+        payload["folder"] = folder
+    if not os.environ.get("DERIVATIVE_FUNCTION_NAME"):
+        return False, purge_service.run_purge_job(store(), payload)
+    try:
+        import boto3
+        boto3.client(
+            "lambda",
+            region_name=os.environ.get("AWS_REGION", "ap-southeast-2"),
+        ).invoke(
+            FunctionName=os.environ["DERIVATIVE_FUNCTION_NAME"],
+            InvocationType="Event",
+            Payload=json.dumps({"purge_job": payload}).encode())
+        return True, None
+    except Exception as exc:
+        log_exception("purge_invoke_failed", exc,
+                      request_id=_request_id(), kind=kind, id=str(rid))
+        return False, None
+
+
+def _delete_progress(total, remaining):
+    total = int(total or 0)
+    remaining = int(remaining or 0)
+    done = max(0, total - remaining) if total else 0
+    return {"total": total, "done": done, "remaining": remaining,
+            "percent": (100 if remaining == 0
+                        else int(done * 100 / total) if total else 0)}
+
+
 def gallery_is_live(gallery) -> bool:
-    """Online and not past expiry date (YYYY-MM-DD, inclusive)."""
+    """Online, not past expiry, and not a delete tombstone."""
+    if getattr(gallery, "status", "active") == "deleting":
+        return False
     if not getattr(gallery, "is_online", True):
         return False
     expiry = (getattr(gallery, "expiry_date", None) or "").strip()
@@ -1093,6 +1140,9 @@ def gallery_payload(gallery, access="owner", media=None) -> dict:
     except Exception as exc:
         log_exception("gallery_media_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
         media = []
+    # Folder-delete tombstones are already gone from the admin's
+    # view: no folder chip, count, or cover from a deleting photo.
+    media = [m for m in media if m.status != "deleting"]
     return {
         "id": gallery.id,
         "name": gallery.name,
@@ -1111,6 +1161,11 @@ def gallery_payload(gallery, access="owner", media=None) -> dict:
         "guest_download": getattr(gallery, "guest_download", None) or "optimized",
         "is_online": bool(getattr(gallery, "is_online", True)),
         "is_live": gallery_is_live(gallery),
+        "status": getattr(gallery, "status", "active") or "active",
+        "delete_total": int(getattr(gallery, "delete_total", 0) or 0),
+        "delete_done": int(getattr(gallery, "delete_done", 0) or 0),
+        "deleting_folders": _json_list(
+            getattr(gallery, "deleting_folders_json", "[]")),
         "gallery_date": _effective_date(
             getattr(gallery, "gallery_date", None), gallery.created_at),
         "expiry_date": getattr(gallery, "expiry_date", None),
@@ -2198,23 +2253,65 @@ def create_gallery():
 @app.delete("/api/admin/galleries/<gallery_id>")
 @admin_required("moments")
 def delete_gallery(gallery_id):
+    """Async fast delete: tombstone + 202 in milliseconds, purge in
+    DerivativeFunction. Idempotent: repeat DELETE while deleting
+    re-queues; DELETE after purge finished is already-deleted."""
     gallery = store().get_gallery(str(gallery_id))
-    if gallery is None or gallery.admin_id != request.current_user.id:
+    if gallery is None:
+        return jsonify({"ok": True, "deleted": True,
+                        "already_deleted": True}), 200
+    if gallery.admin_id != request.current_user.id:
         return jsonify({"error": "Only the gallery owner can delete it."}), 403
     if _str_value(_json_body(), "confirm", 120) != gallery.name:
         return jsonify({"error": "Type the gallery name exactly to delete it."}), 400
-    failed = 0
-    for item in _gallery_media(gallery):
-        if _delete_gallery_media_files(item):
-            store().delete_media(item.id)
-        else:
-            failed += 1  # row kept so delete can be retried
-    if failed:
-        return jsonify({"ok": False, "error": "Some files could not "
-                        "be deleted from storage yet; please retry.",
-                        "failed": failed}), 502
-    store().delete_gallery(gallery.id)
-    return jsonify({"ok": True})
+    items = _gallery_media(gallery)
+    first = getattr(gallery, "status", "active") != "deleting"
+    total = max(int(getattr(gallery, "delete_total", 0) or 0), len(items))
+    gallery.status = "deleting"
+    gallery.is_online = False
+    if first:
+        gallery.pin_version = int(
+            getattr(gallery, "pin_version", 0) or 0) + 1
+        gallery.delete_requested_at = _now_iso()
+    gallery.delete_total = total
+    gallery.delete_done = max(0, total - len(items))
+    _save_fields("galleries", gallery, "status", "is_online",
+                 "pin_version", "delete_requested_at",
+                 "delete_total", "delete_done")
+    queued, inline = _queue_purge("gallery", gallery.id)
+    progress = _delete_progress(total, 0 if inline and inline.get("deleted")
+                                else len(items))
+    return jsonify({"ok": True, "deleting": True, "queued": queued,
+                    "deleted": bool(inline and inline.get("deleted")),
+                    "gallery_id": gallery.id, **progress}), 202
+
+
+@app.get("/api/admin/galleries/<gallery_id>/delete-status")
+@admin_required("moments")
+def gallery_delete_status(gallery_id):
+    """Progress for the admin banner; 404-gone means purge done."""
+    gallery = _accessible_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"ok": True, "deleted": True,
+                        "remaining": 0, "percent": 100})
+    items = _gallery_media(gallery)
+    if getattr(gallery, "status", "active") == "deleting":
+        progress = _delete_progress(
+            getattr(gallery, "delete_total", 0) or len(items), len(items))
+        return jsonify({"ok": True, "deleting": True,
+                        "deleted": False, **progress})
+    folders = []
+    for entry in _json_list(
+            getattr(gallery, "deleting_folders_json", "[]")):
+        if not isinstance(entry, dict) or not entry.get("folder"):
+            continue
+        remaining = len([m for m in items if m.status == "deleting"
+                         and (_effective_folder(m.folder, m.media_type)
+                              or "General") == entry["folder"]])
+        folders.append({"folder": entry["folder"],
+                        **_delete_progress(entry.get("total"), remaining)})
+    return jsonify({"ok": True, "deleting": bool(folders),
+                    "deleted": False, "folders": folders})
 
 
 @app.post("/api/admin/galleries/<gallery_id>/unlock-reset")
@@ -2365,6 +2462,8 @@ def update_gallery_settings(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
+    if getattr(gallery, "status", "active") == "deleting":
+        return jsonify({"error": "This gallery is being deleted."}), 410
     data = _json_body()
     _before = {f: getattr(gallery, f, None) for f in (
         "name", "client_download", "guest_download", "is_online",
@@ -2475,6 +2574,9 @@ def create_gallery_folder(gallery_id):
 @app.delete("/api/admin/galleries/<gallery_id>/folder")
 @admin_required("moments")
 def delete_gallery_folder(gallery_id):
+    """Async fast folder delete: media rows tombstoned
+    (status=deleting, hidden instantly), 202 returned, purge in
+    DerivativeFunction. Idempotent repeat re-queues."""
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
@@ -2484,24 +2586,39 @@ def delete_gallery_folder(gallery_id):
         return jsonify({"error": "Type the folder name exactly to delete it."}), 400
     items = [m for m in _gallery_media(gallery)
              if (_effective_folder(m.folder, m.media_type) or "General") == folder]
+    entries = [e for e in _json_list(
+        getattr(gallery, "deleting_folders_json", "[]"))
+        if isinstance(e, dict) and e.get("folder")]
+    previous = next((e for e in entries if e["folder"] == folder), None)
+    total = max(int((previous or {}).get("total") or 0), len(items))
+    entries = [e for e in entries if e["folder"] != folder]
+    if items:
+        entries.append({"folder": folder, "total": total,
+                        "requested_at": (previous or {}).get(
+                            "requested_at") or _now_iso()})
+    gallery.deleting_folders_json = json.dumps(entries)
     gallery.folders_json = json.dumps(
         [f for f in gallery_stored_folders(gallery)
          if f.lower() != folder.lower()])
-    failed = 0
-    for item in items:
-        if _delete_gallery_media_files(item):
-            if gallery.cover_media_id == item.id:
-                gallery.cover_media_id = None
-            store().delete_media(item.id)
-        else:
-            failed += 1
-    _save_fields("galleries", gallery, "folders_json", "cover_media_id")
-    if failed:
-        return jsonify({"ok": False, "error": "Some files could not "
-                        "be deleted from storage yet; please retry.",
-                        "failed": failed, "folder": folder}), 502
-    return jsonify({"ok": True, "deleted": len(items), "folder": folder,
-                    "folders": gallery_folders(gallery)})
+    if gallery.cover_media_id in {m.id for m in items}:
+        gallery.cover_media_id = None
+    _save_fields("galleries", gallery, "deleting_folders_json",
+                 "folders_json", "cover_media_id")
+    # Parallel tombstone writes: 1,000 sequential UpdateItems would
+    # itself blow the API cap this redesign removes.
+    store().bulk_update_fields(
+        "media", [m.id for m in items if m.status != "deleting"],
+        {"status": "deleting"})
+    queued, inline = (False, {"deleted": True}) if not items else \
+        _queue_purge("folder", gallery.id, folder)
+    remaining = 0 if inline and inline.get("deleted") else len(items)
+    return jsonify({"ok": True, "deleting": True, "queued": queued,
+                    "deleted": len(items), "folder": folder,
+                    "folders": gallery_folders(
+                        gallery,
+                        [m for m in _gallery_media(gallery)
+                         if m.status != "deleting"]),
+                    **_delete_progress(total, remaining)}), 202
 
 
 @app.post("/api/admin/galleries/<gallery_id>/media/bulk")
@@ -2656,6 +2773,8 @@ def presign_gallery_media(gallery_id):
     gallery = _own_gallery_or_none(gallery_id)
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
+    if getattr(gallery, "status", "active") == "deleting":
+        return jsonify({"error": "This gallery is being deleted."}), 410
     if not gallery_s3.configured():
         return jsonify({"error": "S3 storage is not configured (S3_BUCKET)."}), 503
     data = _json_body()
@@ -2939,6 +3058,7 @@ def list_gallery_media(gallery_id):
         log_exception("media_list_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
         return jsonify({"error": "Photos are busy loading — please retry in a few seconds."}), 503
     access = _gallery_access(gallery)
+    items = [m for m in items if m.status != "deleting"]
     removed=[]
     if access in ("owner","edit"):
         items,removed=_cleanup_permanent_failed(gallery,items)
@@ -3489,6 +3609,8 @@ def event_payload(event, media=None) -> dict:
         "cover_url": _event_cover_url(event, media),
         "is_online": bool(getattr(event, "is_online", True)),
         "status": event.status,
+        "delete_total": int(getattr(event, "delete_total", 0) or 0),
+        "delete_done": int(getattr(event, "delete_done", 0) or 0),
         "created_at": event.created_at,
         "stats": _event_stats(event, media),
     }
@@ -3708,17 +3830,54 @@ def reset_event_lockout(event_id):
 @app.delete("/api/events/<event_id>")
 @admin_required("events")
 def delete_event(event_id):
+    """Async fast delete: tombstone + 202, DerivativeFunction
+    purges Rekognition collection, S3 versions and rows in
+    parallel batches. Idempotent repeat re-queues."""
+    event = store().get_event(str(event_id))
+    if event is None:
+        return jsonify({"ok": True, "deleted": True,
+                        "already_deleted": True}), 200
+    if event.admin_id != request.current_user.id:
+        return jsonify({"error": "Not your event."}), 403
+    items = _event_media(event)
+    first = getattr(event, "status", "active") != "deleting"
+    total = max(int(getattr(event, "delete_total", 0) or 0), len(items))
+    event.status = "deleting"
+    event.is_online = False
+    if first:
+        event.pin_version = int(
+            getattr(event, "pin_version", 0) or 0) + 1
+        event.delete_requested_at = _now_iso()
+    event.delete_total = total
+    event.delete_done = max(0, total - len(items))
+    _save_fields("events", event, "status", "is_online", "pin_version",
+                 "delete_requested_at", "delete_total", "delete_done")
+    queued, inline = _queue_purge("event", event.id)
+    remaining = 0 if inline and inline.get("deleted") else len(items)
+    return jsonify({"ok": True, "deleting": True, "queued": queued,
+                    "deleted": bool(inline and inline.get("deleted")),
+                    "event_id": event.id, "slug": event.slug,
+                    "media_deleted": (inline or {}).get("media_deleted", 0),
+                    "collection_deleted": bool(
+                        (inline or {}).get("collection_deleted")),
+                    **_delete_progress(total, remaining)}), 202
+
+
+@app.get("/api/admin/events/<event_id>/delete-status")
+@app.get("/api/events/<event_id>/delete-status")
+@admin_required("events")
+def event_delete_status(event_id):
     event = _own_event_or_none(event_id)
     if event is None:
-        return jsonify({"error": "Not your event."}), 403
-    summary = events_service.delete_event_everything(store(), event)
-    if not summary.get("deleted", True):
-        # Face collection or storage could not be deleted; rows kept
-        # for retry (never orphaned silently).
-        return jsonify({"ok": False,
-                        "error": "Could not delete everything yet; "
-                                 "please retry.", **summary}), 502
-    return jsonify({"ok": True, **summary})
+        return jsonify({"ok": True, "deleted": True,
+                        "remaining": 0, "percent": 100})
+    remaining = len(_event_media(event))
+    return jsonify({"ok": True,
+                    "deleting": getattr(event, "status", "") == "deleting",
+                    "deleted": False,
+                    **_delete_progress(
+                        getattr(event, "delete_total", 0) or remaining,
+                        remaining)})
 
 
 @app.get("/api/admin/events/<event_id>/stats")

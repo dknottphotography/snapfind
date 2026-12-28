@@ -8,6 +8,7 @@ import { IconCopy, IconDownload, IconLock, IconRefresh, IconShare } from "./icon
 import {
   createEvent,
   deleteEvent,
+  eventDeleteStatus,
   deleteEventMedia,
   listEventMedia,
   listEvents,
@@ -74,6 +75,30 @@ export default function AdminEvents({ demoMode = false }) {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [selectedId, setSelectedId] = useState(null);
+  // Async delete progress: event leaves the list instantly, banner
+  // polls delete-status until the background purge finishes.
+  const [deleteJobs, setDeleteJobs] = useState([]);
+  const deleteJobsRef = useRef([]);
+  deleteJobsRef.current = deleteJobs;
+  useEffect(() => {
+    if (!deleteJobs.length || demo) return undefined;
+    const timer = setInterval(async () => {
+      for (const job of deleteJobsRef.current) {
+        try {
+          const st = await eventDeleteStatus(job.eventId);
+          if (st.deleted) {
+            setDeleteJobs((prev) => prev.filter((j) => j.key !== job.key));
+            setNote(`Deleted event "${job.label}".`);
+          } else {
+            setDeleteJobs((prev) => prev.map((j) => j.key === job.key
+              ? { ...j, total: st.total, done: st.done, percent: st.percent } : j));
+          }
+        } catch { /* keep polling; purge continues server-side */ }
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deleteJobs.length > 0, demo]);
 
   // Create form.
   const [name, setName] = useState("");
@@ -140,7 +165,8 @@ export default function AdminEvents({ demoMode = false }) {
     }
     if (!selected) settingsForRef.current = null;
   }, [selected]);
-  const filteredEvents = events.filter((ev) =>
+  const liveEvents = events.filter((ev) => ev.status !== "deleting");
+  const filteredEvents = liveEvents.filter((ev) =>
     matchesQuery(eventSearch, ev.name, ev.slug, ev.date));
   const visibleMedia = media.filter((item) =>
     matchesQuery(mediaSearch, item.filename));
@@ -186,10 +212,15 @@ export default function AdminEvents({ demoMode = false }) {
       const data = await listEvents();
       setDemo(false);
       setEvents(data.events);
+      const jobs = data.events.filter((e) => e.status === "deleting")
+        .map((e) => ({ key: `event:${e.id}`, eventId: e.id, label: e.name,
+          total: e.delete_total || 0, done: e.delete_done || 0, percent: 0 }));
+      if (jobs.length) setDeleteJobs(jobs);
+      const live = data.events.filter((e) => e.status !== "deleting");
       setSelectedId((prev) =>
-        prev && data.events.some((e) => e.id === prev)
+        prev && live.some((e) => e.id === prev)
           ? prev
-          : data.events[0]?.id || null
+          : live[0]?.id || null
       );
     } catch (err) {
       if (isApiUnreachable(err)) {
@@ -503,12 +534,24 @@ export default function AdminEvents({ demoMode = false }) {
     if (!selected) return;
     setError("");
     setNote("");
+    const deletingEvent = selected;
     try {
-      if (!demo) await deleteEvent(selected.id);
-      const rest = events.filter((ev) => ev.id !== selected.id);
+      const d = demo ? null : await deleteEvent(deletingEvent.id);
+      // Instant remove: purge continues in the background.
+      const rest = events.filter((ev) => ev.id !== deletingEvent.id);
       setEvents(rest);
-      setSelectedId(rest[0]?.id || null);
-      setNote(demo ? "Demo event removed locally." : "Event deleted.");
+      const liveRest = rest.filter((ev) => ev.status !== "deleting");
+      setSelectedId(liveRest[0]?.id || null);
+      if (demo) setNote("Demo event removed locally.");
+      else if (d.deleted) setNote("Event deleted.");
+      else {
+        setDeleteJobs((prev) => [...prev.filter(
+          (j) => j.key !== `event:${deletingEvent.id}`),
+          { key: `event:${deletingEvent.id}`, eventId: deletingEvent.id,
+            label: deletingEvent.name, total: d.total || 0,
+            done: d.done || 0, percent: d.percent || 0 }]);
+        setNote(`Deleting event "${deletingEvent.name}" in the background…`);
+      }
     } catch (err) {
       throw err;
     }
@@ -660,10 +703,10 @@ export default function AdminEvents({ demoMode = false }) {
   };
 
   const totals = {
-    events: events.length,
-    photos: events.reduce((s, e) => s + (e.photo_count || 0), 0),
-    searches: events.reduce((s, e) => s + (e.searches || 0), 0),
-    pinProtected: events.filter((e) => e.pin_required).length,
+    events: liveEvents.length,
+    photos: liveEvents.reduce((s, e) => s + (e.photo_count || 0), 0),
+    searches: liveEvents.reduce((s, e) => s + (e.searches || 0), 0),
+    pinProtected: liveEvents.filter((e) => e.pin_required).length,
   };
 
   return (
@@ -722,6 +765,22 @@ export default function AdminEvents({ demoMode = false }) {
       {note && (
         <div className="mt-5 rounded-[14px] bg-sage px-4 py-3 text-sm font-medium text-ink" role="status">
           {note}
+        </div>
+      )}
+      {deleteJobs.length > 0 && (
+        <div role="status" className="mt-4 space-y-2">
+          {deleteJobs.map((job) => (
+            <div key={job.key} className="rounded-[14px] border border-hairline bg-white px-4 py-3 shadow-soft">
+              <div className="flex items-center justify-between gap-3 text-sm font-semibold text-ink">
+                <span className="min-w-0 truncate">Deleting event “{job.label}”…</span>
+                <span className="shrink-0 text-warmgrey">{job.total ? `${job.done || 0}/${job.total} · ${job.percent || 0}%` : "working"}</span>
+              </div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-[rgba(82,19,36,0.12)]">
+                <div className="h-full rounded-full bg-wine transition-all duration-500" style={{ width: `${Math.max(4, job.percent || 0)}%` }} />
+              </div>
+              <p className="mt-1.5 text-xs text-warmgrey">Already removed from your studio and guest QR. You can keep working.</p>
+            </div>
+          ))}
         </div>
       )}
 
@@ -837,15 +896,15 @@ export default function AdminEvents({ demoMode = false }) {
           <p className="eyebrow eyebrow-grey mt-8">Your events</p>
           <SearchBar className="mt-3" id="event-search" value={eventSearch}
             onChange={setEventSearch} placeholder="Search name or link…"
-            resultCount={filteredEvents.length} totalCount={events.length} />
+            resultCount={filteredEvents.length} totalCount={liveEvents.length} />
           <div className="mt-3 space-y-1">
             {loading && <p className="text-sm text-warmgrey">Loading events…</p>}
-            {!loading && events.length > 0 && filteredEvents.length === 0 && (
+            {!loading && liveEvents.length > 0 && filteredEvents.length === 0 && (
               <p className="text-sm leading-relaxed text-warmgrey">
                 No event matches “{eventSearch}”.
               </p>
             )}
-            {!loading && events.length === 0 && (
+            {!loading && liveEvents.length === 0 && (
               <p className="text-sm leading-relaxed text-warmgrey">
                 No events yet. Create the first one above — guests join with
                 its QR code.

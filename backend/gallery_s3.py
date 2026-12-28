@@ -1015,6 +1015,146 @@ def delete_media(keys) -> bool:
     return ok
 
 
+def _delete_version_entries(client, entries, workers=16) -> bool:
+    """DeleteObjects in 1000-entry chunks, chunks in parallel.
+    entries: [{"Key": k, "VersionId": v}, ...]. True only when S3
+    reports no per-object errors."""
+    if not entries:
+        return True
+    chunks = [entries[i:i + 1000] for i in range(0, len(entries), 1000)]
+
+    def _send(chunk):
+        resp = client.delete_objects(
+            Bucket=bucket_name(),
+            Delete={"Objects": chunk, "Quiet": True})
+        return not resp.get("Errors")
+
+    try:
+        if len(chunks) == 1:
+            return _send(chunks[0])
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(workers, len(chunks))) as pool:
+            return all(pool.map(_send, chunks))
+    except Exception:
+        return False
+
+
+def delete_media_parallel(keys, workers=16) -> bool:
+    """Fast version-purging delete for thousands of keys.
+
+    delete_media() lists versions key-by-key sequentially: a
+    1,000-photo gallery is ~4,000 keys = ~4,000 list calls before
+    any delete, which timed out the 29 s API Lambda. Here version
+    listing runs `workers`-wide and deletes go out as parallel
+    1000-object DeleteObjects batches. Same guarantee: every
+    version + delete marker purged, False on any failure so the
+    caller keeps the tombstone row and retries (idempotent)."""
+    keys = sorted({k for k in (keys or []) if k})
+    if not keys:
+        return True
+    if not configured():
+        return False
+    try:
+        client = get_client()
+    except Exception:
+        return False
+
+    def _versions_for(key):
+        found = []
+        paginator = client.get_paginator("list_object_versions")
+        for page in paginator.paginate(Bucket=bucket_name(), Prefix=key):
+            for entry in (page.get("Versions") or []) + \
+                    (page.get("DeleteMarkers") or []):
+                if entry.get("Key") == key and entry.get("VersionId"):
+                    found.append({"Key": key,
+                                  "VersionId": entry["VersionId"]})
+        return found
+
+    entries, ok = [], True
+    try:
+        if len(keys) == 1:
+            entries = _versions_for(keys[0])
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(
+                    max_workers=min(workers, len(keys))) as pool:
+                for found in pool.map(_versions_for, keys):
+                    entries.extend(found)
+    except Exception:
+        ok = False
+    if entries and not _delete_version_entries(client, entries, workers):
+        ok = False
+    # Keys with no version rows (unversioned/local fakes): plain
+    # delete so nothing is left behind; already-gone is fine.
+    versioned = {e["Key"] for e in entries}
+    plain = [k for k in keys if k not in versioned]
+    if plain:
+        def _plain(key):
+            client.delete_object(Bucket=bucket_name(), Key=key)
+            return True
+        try:
+            if len(plain) == 1:
+                _plain(plain[0])
+            else:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(
+                        max_workers=min(workers, len(plain))) as pool:
+                    list(pool.map(_plain, plain))
+        except Exception:
+            ok = False
+    return ok
+
+
+def delete_prefix_versions(prefix, workers=16):
+    """Purge EVERY version/marker under a prefix in paginated
+    1000-object batches. Returns (objects_purged, ok). This is the
+    gallery/event fast path: one paginated listing per prefix
+    instead of one list call per photo key, and it also sweeps
+    orphans (failed derivatives, ZIP exports) with no media row."""
+    if not prefix:
+        return 0, True
+    if not configured():
+        return 0, False
+    try:
+        client = get_client()
+    except Exception:
+        return 0, False
+    entries = []
+    try:
+        paginator = client.get_paginator("list_object_versions")
+        for page in paginator.paginate(Bucket=bucket_name(), Prefix=prefix):
+            for entry in (page.get("Versions") or []) + \
+                    (page.get("DeleteMarkers") or []):
+                if entry.get("Key") and entry.get("VersionId"):
+                    entries.append({"Key": entry["Key"],
+                                    "VersionId": entry["VersionId"]})
+    except Exception:
+        return 0, False
+    if not entries:
+        # No versions visible (unversioned bucket / local fake):
+        # fall back to listing current objects and deleting them.
+        try:
+            keys, token = [], None
+            while True:
+                kwargs = {"Bucket": bucket_name(), "Prefix": prefix}
+                if token:
+                    kwargs["ContinuationToken"] = token
+                resp = client.list_objects_v2(**kwargs)
+                keys.extend(o["Key"] for o in resp.get("Contents") or [])
+                if not resp.get("IsTruncated"):
+                    break
+                token = resp.get("NextContinuationToken")
+        except Exception:
+            # Version listing already succeeded and was empty: in a
+            # versioned bucket that proves nothing is stored here.
+            return 0, True
+        if not keys:
+            return 0, True
+        return len(keys), delete_media_parallel(keys, workers)
+    ok = _delete_version_entries(client, entries, workers)
+    return len({e["Key"] for e in entries}), ok
+
+
 # ------------------------------------------------------- share preview image
 # Custom-logo bytes cached per warm container, keyed by S3 key.
 # Logo keys are versioned (branding/<uid>/<kind>-v<N>.png), so a

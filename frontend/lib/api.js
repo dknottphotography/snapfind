@@ -233,7 +233,9 @@ async function api(path, { method = "GET", body, formData, product, headers: ext
   try {
     try { res = await doFetch(); }
     catch (firstErr) {
-      const retryable = method === "GET" || (method === "DELETE" && /gallery-media|event-media|logo-settings/.test(path));
+      // Gallery/folder/event deletes are idempotent tombstones
+      // (202 + async purge; repeat re-queues), so retry is safe.
+      const retryable = method === "GET" || method === "DELETE";
       if (!retryable) throw firstErr;
       await new Promise((r) => setTimeout(r, 800));
       res = await doFetch();
@@ -461,6 +463,9 @@ export const deleteGallery = (galleryId, confirm) =>
   api(`/api/admin/galleries/${encodeURIComponent(galleryId)}`, {
     method: "DELETE", body: { confirm },
   });
+
+export const galleryDeleteStatus = (galleryId) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/delete-status`);
 
 export const setGalleryPasscode = (galleryId, passcode, extra = {}) =>
   api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/passcode`, {
@@ -1065,6 +1070,8 @@ function normalizeEvent(raw) {
     photos_indexed: e.stats?.photos_indexed ?? null,
     faces: e.stats?.faces ?? null,
     status: e.status || null,
+    delete_total: e.delete_total || 0,
+    delete_done: e.delete_done || 0,
     // PIN lockout state from the public status endpoint (refresh
     // must re-render the countdown, server-authoritative).
     locked: !!(e.locked ?? raw.locked),
@@ -1173,6 +1180,9 @@ export const resetGalleryLockout = (galleryId) =>
 
 export const deleteEvent = (eventId) =>
   api(`/api/admin/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
+
+export const eventDeleteStatus = (eventId) =>
+  api(`/api/admin/events/${encodeURIComponent(eventId)}/delete-status`);
 
 export async function updateEvent(eventId, fields) {
   const data = await api(`/api/admin/events/${encodeURIComponent(eventId)}`, {

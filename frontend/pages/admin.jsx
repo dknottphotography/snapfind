@@ -23,6 +23,7 @@ import {
   listGalleries,
   createGallery,
   deleteGallery,
+  galleryDeleteStatus,
   setGalleryPasscode,
   setGalleryCover,
   renameGallery,
@@ -280,6 +281,41 @@ export default function AdminPage() {
   const [selectedMedia, setSelectedMedia] = useState([]);
   const [bulkFolder, setBulkFolder] = useState("");
   const [deleteGalleryConfirm, setDeleteGalleryConfirm] = useState(null);
+  // Async delete progress: item leaves the grid instantly, banner
+  // polls delete-status until the background purge finishes.
+  const [deleteJobs, setDeleteJobs] = useState([]);
+  const deleteJobsRef = useRef([]);
+  deleteJobsRef.current = deleteJobs;
+  const addDeleteJob = (job) => setDeleteJobs((prev) =>
+    [...prev.filter((j) => j.key !== job.key), job]);
+  useEffect(() => {
+    if (!deleteJobs.length || demoAdmin) return undefined;
+    const timer = setInterval(async () => {
+      for (const job of deleteJobsRef.current) {
+        try {
+          const st = await galleryDeleteStatus(job.galleryId);
+          if (job.folder) {
+            const entry = (st.folders || []).find((f) => f.folder === job.folder);
+            if (!entry || entry.remaining === 0) {
+              setDeleteJobs((prev) => prev.filter((j) => j.key !== job.key));
+              showAdminToast(`Deleted album ${job.folder}.`);
+            } else {
+              setDeleteJobs((prev) => prev.map((j) => j.key === job.key
+                ? { ...j, total: entry.total, done: entry.done, percent: entry.percent } : j));
+            }
+          } else if (st.deleted) {
+            setDeleteJobs((prev) => prev.filter((j) => j.key !== job.key));
+            showAdminToast(`Deleted gallery "${job.label}".`);
+          } else {
+            setDeleteJobs((prev) => prev.map((j) => j.key === job.key
+              ? { ...j, total: st.total, done: st.done, percent: st.percent } : j));
+          }
+        } catch { /* keep polling; purge continues server-side */ }
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deleteJobs.length > 0, demoAdmin]);
   const [newFolderName, setNewFolderName] = useState("");
   const [folderCreating, setFolderCreating] = useState(false);
   const [previewSrc, setPreviewSrc] = useState("");
@@ -532,7 +568,8 @@ export default function AdminPage() {
   const uploadAlbumLabel =
     activeFolderFilter === "All" ? "General (unfiled)" : activeFolderFilter;
   const gallerySearchActive = gallerySearch.trim().length > 0;
-  const filteredGalleries = galleries.filter((g) =>
+  const liveGalleries = galleries.filter((g) => g.status !== "deleting");
+  const filteredGalleries = liveGalleries.filter((g) =>
     matchesQuery(gallerySearch, g.name, g.slug, g.pin_display,
       g.guest_pin_display));
   const sortedGalleries = [...filteredGalleries].sort((a, b) => {
@@ -641,9 +678,22 @@ export default function AdminPage() {
       const data = await listGalleries();
       const list = data.galleries || [];
       setGalleries(list);
-      if (list.length > 0) {
+      // Refresh mid-purge: restore progress banners.
+      const jobs = [];
+      for (const g of list) {
+        if (g.status === "deleting") jobs.push({
+          key: `gallery:${g.id}`, galleryId: g.id, label: g.name,
+          total: g.delete_total || 0, done: g.delete_done || 0, percent: 0 });
+        for (const f of g.deleting_folders || []) jobs.push({
+          key: `folder:${g.id}:${f.folder}`, galleryId: g.id,
+          folder: f.folder, label: f.folder,
+          total: f.total || 0, done: 0, percent: 0 });
+      }
+      if (jobs.length) setDeleteJobs(jobs);
+      const live = list.filter((g) => g.status !== "deleting");
+      if (live.length > 0) {
         setSelectedGalleryId((prev) =>
-          prev && list.some((g) => g.id === prev) ? prev : list[0].id
+          prev && live.some((g) => g.id === prev) ? prev : live[0].id
         );
       } else {
         setSelectedGalleryId(null);
@@ -872,15 +922,25 @@ export default function AdminPage() {
     if (deleteGalleryConfirm?.confirm !== selectedGallery.name) return;
     setDeleteGalleryConfirm((c) => ({ ...c, busy: true, error: "" }));
     setError("");
+    const deletingGallery = selectedGallery;
     try {
-      await deleteGallery(selectedGallery.id, deleteGalleryConfirm.confirm);
+      const d = await deleteGallery(deletingGallery.id, deleteGalleryConfirm.confirm);
       setSavedPin({ galleryId: null, pin: "" });
-      const rest = galleries.filter((g) => g.id !== selectedGallery.id);
+      // Instant remove: purge continues in the background.
+      const rest = galleries.filter((g) => g.id !== deletingGallery.id);
       setGalleries(rest);
-      setSelectedGalleryId(rest.length > 0 ? rest[0].id : null);
+      const liveRest = rest.filter((g) => g.status !== "deleting");
+      setSelectedGalleryId(liveRest.length > 0 ? liveRest[0].id : null);
       setGalleryMedia([]);
       setDeleteGalleryConfirm(null);
-      showAdminToast(`Deleted gallery "${selectedGallery.name}".`);
+      if (d.deleted) {
+        showAdminToast(`Deleted gallery "${deletingGallery.name}".`);
+      } else {
+        addDeleteJob({ key: `gallery:${deletingGallery.id}`,
+          galleryId: deletingGallery.id, label: deletingGallery.name,
+          total: d.total || 0, done: d.done || 0, percent: d.percent || 0 });
+        showAdminToast(`Deleting gallery "${deletingGallery.name}" in the background…`);
+      }
     } catch (err) {
       setDeleteGalleryConfirm((c) => ({ ...c, busy: false, error: err.message }));
       setError(err.message);
@@ -1773,11 +1833,14 @@ export default function AdminPage() {
 
         <div className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-16 pt-[88px] sm:px-8 sm:pt-24 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-6 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="group/sidebar relative z-30 min-w-0 lg:sticky lg:top-24 lg:min-h-[540px] lg:w-[64px] lg:self-start">
+          <aside className="relative z-30 min-w-0 lg:sticky lg:top-24 lg:min-h-[540px] lg:w-[64px] lg:shrink-0 lg:self-start">
             <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-10 items-center justify-end bg-[linear-gradient(90deg,transparent,#FAF7F2)] pr-0.5 text-warmgrey lg:hidden">›</span>
-            {/* Rail expands as an overlay (absolute) so hovering never
-              pushes/reflows the gallery grid — no layout shift. */}
-            <nav aria-label="Studio" className="-mx-4 flex snap-x snap-proximity gap-2 overflow-x-auto scroll-smooth overscroll-x-contain px-4 pb-1 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:absolute lg:left-0 lg:top-0 lg:mx-0 lg:w-[64px] lg:snap-none lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory/95 lg:p-2 lg:shadow-soft lg:backdrop-blur lg:transition-[width,box-shadow] lg:duration-[380ms] lg:[transition-timing-function:cubic-bezier(0.22,0.61,0.21,1)] lg:hover:w-[224px] lg:hover:shadow-float lg:focus-within:w-[224px] lg:focus-within:shadow-float">
+            {/* Fixed 64px rail: no hover expansion, transition or
+              backdrop — it cannot stick, overlay or reflow the grid
+              while uploads saturate the main thread. Labels are
+              native title tooltips on desktop; chips keep labels
+              on mobile. Pointer events pause during upload. */}
+            <nav aria-label="Studio" aria-disabled={galleryUploading || undefined} className={`-mx-4 flex snap-x snap-proximity gap-2 overflow-x-auto px-4 pb-1 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:w-[64px] lg:snap-none lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory lg:p-2 lg:shadow-soft ${galleryUploading ? "pointer-events-none" : ""}`}>
               {[
                 {
                   head: "Workspace",
@@ -1836,7 +1899,7 @@ export default function AdminPage() {
                 },
               ].map((group) => (
                 <div key={group.head} className="contents lg:block lg:pb-3">
-                  <p className="hidden whitespace-nowrap px-3 pb-1.5 pt-2 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey opacity-0 transition-[opacity,transform] duration-300 lg:block lg:-translate-x-1 group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100 group-hover/sidebar:delay-75 group-focus-within/sidebar:translate-x-0 group-focus-within/sidebar:opacity-100 group-focus-within/sidebar:delay-75">
+                  <p className="hidden">
                     {group.head}
                   </p>
                   {group.items.map((item) => (
@@ -1849,27 +1912,27 @@ export default function AdminPage() {
                       aria-current={item.active && !item.dialog ? "page" : undefined}
                       aria-haspopup={item.dialog ? "dialog" : undefined}
                       aria-expanded={item.dialog ? (item.label === "Logo settings" ? logoOpen : settingsOpen) : undefined}
-                      className={`flex min-h-[48px] shrink-0 snap-start items-center gap-3 whitespace-nowrap rounded-full border px-4 py-2 text-sm transition duration-200 active:scale-[0.97] lg:w-full lg:snap-align-none lg:shrink lg:rounded-[16px] lg:border-0 lg:px-3 ${
+                      className={`flex min-h-[48px] shrink-0 snap-start items-center gap-3 whitespace-nowrap rounded-full border px-4 py-2 text-sm lg:w-full lg:justify-center lg:gap-0 lg:snap-align-none lg:shrink lg:rounded-[16px] lg:border-0 lg:px-0 ${
                         item.active
                           ? "border-wine bg-wine font-semibold text-ivory lg:shadow-soft"
                           : "border-hairline bg-white font-medium text-ink hover:border-[#CFC2B2] lg:bg-transparent lg:hover:bg-white"
                       }`}
                     >
                       <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center">{item.icon}</span>
-                      <span className="transition-[opacity,transform] duration-300 lg:-translate-x-1.5 lg:opacity-0 group-hover/sidebar:lg:translate-x-0 group-hover/sidebar:lg:opacity-100 group-hover/sidebar:lg:delay-100 group-focus-within/sidebar:lg:translate-x-0 group-focus-within/sidebar:lg:opacity-100 group-focus-within/sidebar:lg:delay-100">{item.label}</span>
+                      <span className="lg:hidden">{item.label}</span>
                     </button>
                   ))}
                 </div>
               ))}
               <div className="contents lg:block lg:border-t lg:border-hairline lg:pt-3">
-                <p className="hidden whitespace-nowrap px-3 pb-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-warmgrey opacity-0 transition-[opacity,transform] duration-300 lg:block lg:-translate-x-1 group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100 group-hover/sidebar:delay-75 group-focus-within/sidebar:translate-x-0 group-focus-within/sidebar:opacity-100 group-focus-within/sidebar:delay-75">
+                <p className="hidden">
                   Account
                 </p>
-                <div className="flex shrink-0 items-center gap-2 px-1 lg:gap-3 lg:px-2 lg:pb-2" title={me?.email || me?.name || "Account"}>
+                <div className="flex shrink-0 items-center gap-2 px-1 lg:justify-center lg:gap-0 lg:px-0 lg:pb-2" title={me?.email || me?.name || "Account"}>
                   <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-wine text-sm font-bold text-ivory">
                     {(me?.name || "D").trim().charAt(0).toUpperCase()}
                   </span>
-                  <span className="min-w-0 whitespace-nowrap text-sm text-warmgrey transition-[opacity,transform] duration-300 lg:-translate-x-1.5 lg:opacity-0 group-hover/sidebar:lg:translate-x-0 group-hover/sidebar:lg:opacity-100 group-hover/sidebar:lg:delay-100 group-focus-within/sidebar:lg:translate-x-0 group-focus-within/sidebar:lg:opacity-100 group-focus-within/sidebar:lg:delay-100">
+                  <span className="min-w-0 whitespace-nowrap text-sm text-warmgrey lg:hidden">
                     <span className="block truncate font-semibold text-ink">{me?.name}</span>
                     {me?.email ? <span className="block max-w-[150px] truncate text-[13px]">{me.email}</span> : null}
                   </span>
@@ -1930,12 +1993,12 @@ export default function AdminPage() {
             {tab === "gallery" && (
               <div className="mt-6 grid grid-cols-2 gap-2.5 sm:mt-8 sm:gap-4 xl:grid-cols-4">
                 {[
-                  [galleries.length, "Galleries"],
+                  [liveGalleries.length, "Galleries"],
                   [
-                    galleries.reduce((sum, g) => sum + (g.media_count || 0), 0),
+                    liveGalleries.reduce((sum, g) => sum + (g.media_count || 0), 0),
                     "Photos & videos",
                   ],
-                  [galleries.filter((g) => g.has_passcode).length, "PINs set"],
+                  [liveGalleries.filter((g) => g.has_passcode).length, "PINs set"],
                   [galleryMedia.length, "In selected gallery"],
                 ].map(([n, label]) => (
                   <div key={label} className="card min-w-0 px-4 py-4 sm:p-5">
@@ -1956,6 +2019,23 @@ export default function AdminPage() {
             </div>
           )}
 
+          {deleteJobs.length > 0 && (
+            <div role="status" className="mt-4 space-y-2">
+              {deleteJobs.map((job) => (
+                <div key={job.key} className="rounded-[14px] border border-hairline bg-white px-4 py-3 shadow-soft">
+                  <div className="flex items-center justify-between gap-3 text-sm font-semibold text-ink">
+                    <span className="min-w-0 truncate">Deleting {job.folder ? `album “${job.label}”` : `gallery “${job.label}”`}…</span>
+                    <span className="shrink-0 text-warmgrey">{job.total ? `${job.done || 0}/${job.total} · ${job.percent || 0}%` : "working"}</span>
+                  </div>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-[rgba(82,19,36,0.12)]">
+                    <div className="h-full rounded-full bg-wine transition-all duration-500" style={{ width: `${Math.max(4, job.percent || 0)}%` }} />
+                  </div>
+                  <p className="mt-1.5 text-xs text-warmgrey">Already removed from your studio and guest link. You can keep working.</p>
+                </div>
+              ))}
+            </div>
+          )}
+
           {tab === "gallery" && (
           <div className="mt-7 sm:mt-8">
             {/* ------- YOUR GALLERIES: long full-width rows ------- */}
@@ -1968,7 +2048,7 @@ export default function AdminPage() {
                   </p>
                 </div>
                 <span className="rounded-full border border-hairline bg-white px-3 py-1 text-xs font-bold text-warmgrey">
-                  {galleries.length} {galleries.length === 1 ? "gallery" : "galleries"}
+                  {liveGalleries.length} {liveGalleries.length === 1 ? "gallery" : "galleries"}
                 </span>
               </div>
 
@@ -2923,12 +3003,20 @@ label,
                                   const d = demoAdmin
                                     ? { folder: folderDelete.name, deleted: albumItems(folderDelete.name).length, folders: galleryFoldersPresent.filter((f) => f !== folderDelete.name) }
                                     : await deleteGalleryFolder(selectedGalleryId, folderDelete.name, folderDelete.confirm);
-                                  if (demoAdmin) setGalleryMedia((ms) => ms.filter((m) => (m.folder || "General") !== folderDelete.name));
+                                  // Instant remove; purge in background.
+                                  setGalleryMedia((ms) => ms.filter((m) => (m.folder || "General") !== folderDelete.name));
                                   setFolderDelete(null);
                                   if (d.folders) setGalleries((gs) => gs.map((g) => g.id === selectedGalleryId ? { ...g, folders: d.folders } : g));
                                   setGalleryFolderFilter("All");
-                                  showAdminToast(`Deleted album ${d.folder} (${d.deleted} file(s)).`);
-                                  refreshGallery(selectedGalleryId);
+                                  if (demoAdmin || d.remaining === 0) {
+                                    showAdminToast(`Deleted album ${d.folder} (${d.deleted} file(s)).`);
+                                  } else {
+                                    addDeleteJob({ key: `folder:${selectedGalleryId}:${d.folder}`,
+                                      galleryId: selectedGalleryId, folder: d.folder, label: d.folder,
+                                      total: d.total || d.deleted || 0, done: d.done || 0, percent: d.percent || 0 });
+                                    showAdminToast(`Deleting album ${d.folder} in the background…`);
+                                  }
+                                  if (!demoAdmin) refreshGallery(selectedGalleryId);
                                 } catch (e) {
                                   setFolderDelete((fd) => fd && { ...fd, busy: false, error: e.message });
                                 }

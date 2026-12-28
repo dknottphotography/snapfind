@@ -519,14 +519,22 @@ Resources:
         - Statement:
             - Sid: DynamoLogoLookup
               # Logo settings: gallery -> owner -> custom watermark
-              # logo keys. Read-only; Query is the users email-index
-              # (Events owner -> Moments account, same email).
+              # logo keys (users read-only; Query is the users
+              # email-index). Galleries also Update/Delete/Scan for
+              # the async delete purge: progress writes, tombstone
+              # row deleted last, daily sweep list_all_galleries.
               Effect: Allow
               Action:
                 - dynamodb:GetItem
-              Resource:
-                - !GetAtt GalleriesTable.Arn
-                - !GetAtt UsersTable.Arn
+              Resource: !GetAtt UsersTable.Arn
+            - Sid: DynamoGalleriesPurge
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Scan
+              Resource: !GetAtt GalleriesTable.Arn
             - Sid: DynamoLogoLookupEmailIndex
               Effect: Allow
               Action:
@@ -541,6 +549,8 @@ Resources:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
                 - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:BatchWriteItem
               Resource: !GetAtt MediaTable.Arn
             - Sid: DynamoMediaGalleryIndex
               Effect: Allow
@@ -554,7 +564,9 @@ Resources:
               Action:
                 - dynamodb:GetItem
                 - dynamodb:Scan
+                - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
+                - dynamodb:BatchWriteItem
               Resource: !GetAtt EventsTable.Arn
             - Sid: DynamoEventMedia
               Effect: Allow
@@ -616,13 +628,21 @@ Resources:
               Resource:
                 - !Sub "arn:aws:s3:::${BucketName}/previews/*"
                 - !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
-            - Sid: S3DeleteExpiredEventObjects
+            - Sid: S3DeletePurgeObjects
+              # Async delete purge: gallery originals/previews,
+              # event objects, ZIP exports — versions included.
               Effect: Allow
               Action:
                 - s3:DeleteObject
                 - s3:DeleteObjectVersion
-              Resource: !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
-            - Sid: S3ListEventPrefix
+              Resource:
+                - !Sub "arn:aws:s3:::${BucketName}/originals/*"
+                - !Sub "arn:aws:s3:::${BucketName}/previews/*"
+                - !Sub "arn:aws:s3:::${BucketName}/snapfind/events/*"
+                - !Sub "arn:aws:s3:::${BucketName}/exports/*"
+            - Sid: S3ListPurgePrefixes
+              # list_object_versions by prefix = one paginated
+              # listing per gallery/event prefix, not per photo.
               Effect: Allow
               Action:
                 - s3:ListBucket
@@ -631,6 +651,8 @@ Resources:
               Condition:
                 StringLike:
                   s3:prefix:
+                    - "originals/*"
+                    - "previews/*"
                     - "snapfind/events/*"
                     - "exports/*"
       Events:
