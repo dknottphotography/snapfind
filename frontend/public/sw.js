@@ -11,7 +11,7 @@
  * Bump CACHE_VERSION whenever the allowlist assets change; old caches
  * are deleted on activate.
  */
-const CACHE_VERSION = "v4";
+const CACHE_VERSION = "v5";
 const CACHE_NAME = `dknott-pwa-${CACHE_VERSION}`;
 // Vercel cleanUrls serves public/offline.html at /offline;
 // /offline.html itself 404s in production, which would fail precache.

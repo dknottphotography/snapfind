@@ -926,7 +926,7 @@ export default function EventPage() {
                               src={resolveUrl(photo.thumb_url || photo.display_url || photo.url)}
                               alt={photo.alt || photo.filename || "Your matched event photo"}
                               className="aspect-[4/3] w-full object-cover object-[center_20%] transition duration-500 group-hover:scale-[1.03]"
-                              loading="lazy"
+                              loading="lazy" decoding="async"
                             />
                             <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-sage px-2.5 py-1 text-[11px] font-bold text-ink">
                               <span className="text-success">

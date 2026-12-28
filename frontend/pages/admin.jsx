@@ -38,6 +38,8 @@ import {
   updateMe,
   DEFAULT_CONTACT_NUMBER,
   uploadGalleryMediaProgress,
+  isIOSLike,
+  isWebKitLike,
   listUsers,
   updateUser,
   bulkGalleryMedia,
@@ -1530,7 +1532,7 @@ export default function AdminPage() {
         media_type: "photo",
         status: "processing",
         folder: targetFolder || "General",
-        display_url: localPreviewCount++ < 24 ? URL.createObjectURL(f) : "",
+        display_url: localPreviewCount++ < (isIOSLike() ? 6 : isWebKitLike() ? 12 : 24) ? URL.createObjectURL(f) : "",
         url: "",
         local_preview: true,
         width: 0, height: 0,
@@ -1610,7 +1612,10 @@ export default function AdminPage() {
 
   // Queue: drops/picks during an upload wait their turn, never vanish.
   const handleGalleryFiles = (files) => {
-    const arr = [...(files || [])];
+    const all = [...(files || [])];
+    const heic = all.filter((f) => /\.(heic|heif)$/i.test(f.name) || /heic|heif/i.test(f.type || ""));
+    const arr = all.filter((f) => !heic.includes(f));
+    if (heic.length) setError(`${heic.length} HEIC/HEIF file(s) skipped — export as JPG first (iPhone: Settings → Camera → Formats → Most Compatible).`);
     if (!arr.length || !canEditGallery) return;
     if (demoBlocked("uploading")) return;
     uploadQueueRef.current.push(arr);
@@ -3172,7 +3177,7 @@ label,
                         {pagedGalleryMedia.map((m, mediaIdx) => (
                           <div
                             key={m.id}
-                            className="group relative overflow-hidden rounded-[10px] [contain-intrinsic-size:auto_280px] [content-visibility:auto]"
+                            className={`group relative overflow-hidden rounded-[10px] ${isWebKitLike() ? "" : "[contain-intrinsic-size:auto_280px] [content-visibility:auto]"}`}
                           >
                             {m.media_type !== "video" && ((m.status === "failed" && !(m.thumb_url || m.display_url || m.url)) || (!(m.thumb_url || m.display_url || m.url) && m.status !== "processing" && m.status !== "uploaded")) ? (
                               <div className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-2 rounded-[10px] bg-[#FDF0F0] px-3 text-center">
@@ -3268,7 +3273,7 @@ label,
                               <span
                                 aria-hidden="true"
                                 className="absolute bottom-2 left-2 flex h-7 w-7 items-center justify-center rounded-full text-[11px] text-white"
-                                style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
+                                style={{ backgroundColor: "rgba(23,18,20,0.72)" }}
                               >
                                 ▶
                               </span>
@@ -3294,7 +3299,7 @@ label,
                               aria-label={`Settings for ${m.filename}`}
                               title="Photo settings"
                               className="absolute right-3 top-3 hidden h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:opacity-90 focus-visible:opacity-100 sm:flex sm:opacity-0 sm:group-hover:opacity-100"
-                              style={{ backgroundColor: "rgba(23,18,20,0.55)", backdropFilter: "blur(6px)" }}
+                              style={{ backgroundColor: "rgba(23,18,20,0.72)" }}
                             >
                               ⋯
                             </button>

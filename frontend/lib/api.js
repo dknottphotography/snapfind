@@ -167,6 +167,25 @@ export function productForPath(path) {
 
 // ---------- core request helper ----------
 
+// Safari/WebKit (Mac Dock PWA + iOS): fewer parallel large PUTs and
+// a longer stall window. WebKit reports upload progress sparsely and
+// a Mac/iPhone uplink shared by 6 originals can leave one file with
+// no progress event long enough to look dead; aborting/restarting
+// then makes congestion and memory pressure worse.
+export function isWebKitLike() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const ios = /iP(hone|ad|od)/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const safari = /Safari\//.test(ua) && !/Chrome\/|Chromium\/|CriOS\/|FxiOS\/|EdgiOS\//.test(ua);
+  return ios || safari;
+}
+export function isIOSLike() {
+  if (typeof navigator === "undefined") return false;
+  return /iP(hone|ad|od)/.test(navigator.userAgent || "") ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 async function api(path, { method = "GET", body, formData, product, headers: extraHeaders } = {}) {
   assertNotDemo();
   const resolvedProduct = product || productForPath(path);
@@ -196,12 +215,29 @@ async function api(path, { method = "GET", body, formData, product, headers: ext
       : `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 18)}`;
   headers["X-Request-Id"] = requestId;
   let res;
+  // Safari can leave a cross-origin fetch pending far beyond the
+  // API's own limit (sleep/wake, PWA resume, flaky Wi-Fi), which
+  // looked like delete/upload buttons hanging forever. Bound every
+  // request; retry once only for idempotent GET/DELETE.
+  const timeoutMs = method === "DELETE" ? 45000 : method === "GET" ? 30000 : 60000;
+  const doFetch = async () => {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      return await fetch(`${API_URL}${path}`, {
+        method, headers, body: payload,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } finally { if (timer) clearTimeout(timer); }
+  };
   try {
-    res = await fetch(`${API_URL}${path}`, {
-      method,
-      headers,
-      body: payload,
-    });
+    try { res = await doFetch(); }
+    catch (firstErr) {
+      const retryable = method === "GET" || (method === "DELETE" && /gallery-media|event-media|logo-settings/.test(path));
+      if (!retryable) throw firstErr;
+      await new Promise((r) => setTimeout(r, 800));
+      res = await doFetch();
+    }
   } catch (networkErr) {
     // Offline / DNS / gateway unreachable: report once (deduped in
     // errorReporting), then preserve the original failure for the UI.
@@ -214,6 +250,10 @@ async function api(path, { method = "GET", body, formData, product, headers: ext
       });
     }
     networkErr.requestId = requestId;
+    if (networkErr?.name === "AbortError") {
+      const err = new Error("Connection timed out — check your internet and try again.");
+      err.requestId = requestId; err.code = "timeout"; throw err;
+    }
     throw networkErr;
   }
 
@@ -464,10 +504,21 @@ export const setAlbumCover = (galleryId, folder, mediaId) =>
 export const albumDownloadList = (galleryId, folder) =>
   api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/folder/download?folder=${encodeURIComponent(folder)}`);
 
-export const bulkGalleryMedia = (galleryId, action, mediaIds, folder) =>
-  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media/bulk`, {
-    method: "POST", body: { action, media_ids: mediaIds, folder },
-  });
+// Chunk bulk delete/move (10/call): one 500-id call deletes S3 objects
+// sequentially inside a 29s API Lambda and times out on Safari,
+// leaving the UI unsure what was deleted. 25/call stays bounded.
+export async function bulkGalleryMedia(galleryId, action, mediaIds, folder) {
+  const ids = [...(mediaIds || [])];
+  let done = 0;
+  for (let i = 0; i < ids.length; i += 10) {
+    const data = await api(
+      `/api/admin/galleries/${encodeURIComponent(galleryId)}/media/bulk`,
+      { method: "POST", body: { action, media_ids: ids.slice(i, i + 10), folder } }
+    );
+    done += data?.done ?? Math.min(10, ids.length - i);
+  }
+  return { ok: true, done };
+}
 
 export const reorderGalleryMedia = (galleryId, mediaIds) =>
   api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media/order`, {
@@ -574,8 +625,10 @@ export const reprocessFailedGalleryMedia = (galleryId, folder, excludeIds) =>
     body: { folder: folder || "All", limit: 25, exclude_ids: excludeIds || [] },
   });
 
-export const deleteGalleryMedia = (mediaId) =>
-  api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}`, { method: "DELETE" });
+export const deleteGalleryMedia = async (mediaId) => {
+  try { return await api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}`, { method: "DELETE" }); }
+  catch (err) { if (err?.status === 404) return { ok: true, already_deleted: true }; throw err; }
+};
 
 // WhatsApp/copy share link on the pretty site domain: /g/<slug>
 // (events /e/<slug>) is rewritten by Vercel (frontend/vercel.json) to
@@ -685,11 +738,11 @@ export const galleryCoverUrl = (slug, version) =>
  * gallery_media_count is null when no batch completed (count unknown,
  * caller should keep its previous count).
  */
-const UPLOAD_BATCH_SIZE = 20;
+const uploadBatchSize = () => (isWebKitLike() ? 6 : 20); // presigned URLs must not expire in queue
 // 6 parallel PUTs: 10 large originals saturate a home uplink so
 // some files get no bytes for 30s+ and falsely "stall" (RSR_2013,
 // 28 Dec 2026); aborting+restarting them makes congestion worse.
-const UPLOAD_CONCURRENCY = 6;
+const uploadConcurrency = () => (isWebKitLike() ? 3 : 6);
 
 function uploadErrorText(err, fallbackName) {
   if (!err) return fallbackName ? `${fallbackName}: upload failed` : "Upload failed";
@@ -719,24 +772,36 @@ function putFileToS3Once(file, upload, report, hooks) {
     let lastProgressAt = Date.now();
     let stalled = false;
     const stallTimer = setInterval(() => {
-      if (lastLoaded < file.size && Date.now() - lastProgressAt >= 90000) {
+      if (lastLoaded < file.size && Date.now() - lastProgressAt >= (isWebKitLike() ? 180000 : 90000)) {
         stalled = true;
         clearInterval(stallTimer);
         try { xhr.abort(); } catch { /* already done */ }
       }
     }, 5000);
-    const stopStallTimer = () => clearInterval(stallTimer);
+    const stopStallTimer = () => { clearInterval(stallTimer); if (responseTimer) clearTimeout(responseTimer); document.removeEventListener?.("visibilitychange", onVisible); };
+    const onVisible = () => { if (document.visibilityState === "visible") lastProgressAt = Date.now(); };
+    document.addEventListener?.("visibilitychange", onVisible);
+    // Response-wait guard: fully sent but S3 reply lost (iOS
+    // sleep/wake, network switch) must not hang forever; retry is
+    // safe via If-None-Match 412 = already landed.
+    let responseTimer = null;
+    const armResponseTimer = () => {
+      if (responseTimer) return;
+      responseTimer = setTimeout(() => { stalled = true; try { xhr.abort(); } catch {} }, 120000);
+    };
     xhr.upload.onprogress = (e) => {
       if (e.loaded > lastLoaded) {
         lastLoaded = e.loaded;
         lastProgressAt = Date.now();
       }
+      if (e.loaded >= file.size) armResponseTimer();
       report(file, e.loaded, e.lengthComputable ? e.total : file.size);
     };
+    xhr.upload.onload = () => armResponseTimer();
     xhr.onabort = () => {
       stopStallTimer();
       if (!stalled) { resolve("cancelled"); return; }
-      reportClientError({ type: "s3_upload_stalled", message: "Direct storage upload stalled (no progress for 90s)" });
+      reportClientError({ type: "s3_upload_stalled", message: "Direct storage upload stalled (no progress)" });
       const err = new Error(`${file.name}: upload stalled — retrying.`);
       err.stalled = true; // no .status -> treated as transient/retryable
       reject(err);
@@ -836,9 +901,9 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
     ...(cancelled ? { cancelled: true } : {}),
   });
 
-  for (let start = 0; start < list.length; start += UPLOAD_BATCH_SIZE) {
+  for (let start = 0; start < list.length; start += uploadBatchSize()) {
     if (isCancelled()) return result(true);
-    const batch = list.slice(start, start + UPLOAD_BATCH_SIZE);
+    const batch = list.slice(start, start + uploadBatchSize());
 
     let presign;
     try {
@@ -909,7 +974,7 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
     };
     await Promise.all(
       Array.from(
-        { length: Math.min(UPLOAD_CONCURRENCY, jobs.length) },
+        { length: Math.min(uploadConcurrency(), jobs.length) },
         () => worker()
       )
     );
@@ -1166,9 +1231,9 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
       });
   };
 
-  for (let start = 0; start < list.length; start += UPLOAD_BATCH_SIZE) {
+  for (let start = 0; start < list.length; start += uploadBatchSize()) {
     if (isCancelled()) return { uploaded, errors, cancelled: true };
-    const batch = list.slice(start, start + UPLOAD_BATCH_SIZE);
+    const batch = list.slice(start, start + uploadBatchSize());
     let presign;
     try {
       presign = await api(
@@ -1227,7 +1292,7 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
       }
     };
     await Promise.all(
-      Array.from({ length: Math.min(UPLOAD_CONCURRENCY, jobs.length) }, () =>
+      Array.from({ length: Math.min(uploadConcurrency(), jobs.length) }, () =>
         worker()
       )
     );
@@ -1236,10 +1301,15 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
     // files are saved instead of orphaned in the bucket.
     if (uploadedIds.length) {
       try {
-        await api(
-          `/api/admin/events/${encodeURIComponent(eventId)}/media/complete`,
-          { method: "POST", body: { media_ids: uploadedIds } }
-        );
+        let lastErr = null;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          try {
+            await api(`/api/admin/events/${encodeURIComponent(eventId)}/media/complete`,
+              { method: "POST", body: { media_ids: uploadedIds } });
+            lastErr = null; break;
+          } catch (e) { lastErr = e; if (attempt < 3) await sleep(800 * 2 ** attempt); }
+        }
+        if (lastErr) throw lastErr;
       } catch (err) {
         errors.push(
           `${uploadedIds.length} file(s) reached storage but could not be registered (${err.message}). Refresh before re-uploading.`
@@ -1278,8 +1348,10 @@ export async function listEventMedia(eventId) {
   return { media: list.map(normalizeAdminEventMedia).filter(Boolean), stats: data.stats || null };
 }
 
-export const deleteEventMedia = (mediaId) =>
-  api(`/api/admin/event-media/${encodeURIComponent(mediaId)}`, { method: "DELETE" });
+export const deleteEventMedia = async (mediaId) => {
+  try { return await api(`/api/admin/event-media/${encodeURIComponent(mediaId)}`, { method: "DELETE" }); }
+  catch (err) { if (err?.status === 404) return { ok: true, already_deleted: true }; throw err; }
+};
 
 export async function reindexEventMedia(eventId, mediaId) {
   const data = await api(

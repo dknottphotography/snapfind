@@ -309,3 +309,19 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; backgr
     scroll-behavior: auto !important;
   }
 }
+
+/* WebKit-lite (Mac Dock PWA + iOS Safari, class set in _app.jsx):
+   backdrop blur + 34px diffusion blur over photo grids saturate
+   Safari's compositor and make scroll/upload/delete feel stuck.
+   Keep the motion, drop the blur. */
+html.webkit-lite .animate-diffuse {
+  animation-name: moments-fade;
+  animation-duration: 0.45s;
+}
+html.webkit-lite [class*="backdrop-blur"],
+html.webkit-lite .backdrop-blur {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.webkit-lite .glow-peach,
+html.webkit-lite .glow-lavender { filter: blur(40px); }
