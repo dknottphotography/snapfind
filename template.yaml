@@ -595,8 +595,11 @@ Resources:
               # One ZIP object + status JSON per job under exports/,
               # streamed via multipart (PutObject covers create/part/
               # complete; Abort + Delete clean up failed builds).
+              # GetObject is required to read the API-written status;
+              # without it role was lost and polling said ZIP not found.
               Effect: Allow
               Action:
+                - s3:GetObject
                 - s3:PutObject
                 - s3:PutObjectTagging
                 - s3:AbortMultipartUpload
