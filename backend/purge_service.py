@@ -207,6 +207,69 @@ def purge_event(store, event_id) -> dict:
             "collection_deleted": collection_deleted}
 
 
+def purge_failed_media(store, gallery_id, media_ids) -> dict:
+    """Purge permanent/exhausted failed rows queued by media GET.
+
+    GET must never delete inline (28 Dec: even 5 sequential S3
+    version-deletes + gallery updates timed out the 29 s API
+    Lambda -> Server busy, albums 0). Here (900 s) all keys go in
+    parallel, rows via BatchWriteItem, re-upload notice written
+    once. Re-verifies each row still belongs to the gallery and is
+    still permanent/exhausted failed, so a stale/duplicate job can
+    never delete a recovered photo."""
+    gallery = store.get_gallery(str(gallery_id))
+    if gallery is None:
+        return {"kind": "failed_media", "id": str(gallery_id),
+                "deleted": True, "already_gone": True}
+    wanted = {str(i) for i in (media_ids or []) if i}
+    items = []
+    for m in store.list_media_by_gallery(gallery.id):
+        if wanted and m.id not in wanted:
+            continue
+        exhausted = int(getattr(m, "processing_attempts", 0) or 0) >= 3
+        if m.status == "failed" and (exhausted or
+                gallery_s3.is_permanent_error(
+                    getattr(m, "processing_error", ""))):
+            items.append(m)
+    if items and gallery_s3.configured():
+        if not gallery_s3.delete_media_parallel(
+                _media_keys(items), _WORKERS):
+            log_event("error", "failed_media_purge_incomplete",
+                      gallery_id=gallery.id, count=len(items))
+            return {"kind": "failed_media", "id": gallery.id,
+                    "deleted": False, "media_remaining": len(items),
+                    "error": "Storage deletion incomplete; will retry."}
+    store.delete_many("media", [m.id for m in items])
+    if items:
+        try:
+            entries = json.loads(
+                getattr(gallery, "reupload_json", "[]") or "[]")
+            if not isinstance(entries, list):
+                entries = []
+        except Exception:
+            entries = []
+        seen = {(e.get("filename"), e.get("folder") or "")
+                for e in entries if isinstance(e, dict)}
+        for m in items:
+            e = {"filename": m.filename or "photo",
+                 "folder": m.folder or ""}
+            if (e["filename"], e["folder"]) not in seen:
+                entries.append(e)
+                seen.add((e["filename"], e["folder"]))
+        fields = {"reupload_json": json.dumps(entries[-500:])}
+        if gallery.cover_media_id in {m.id for m in items}:
+            fields["cover_media_id"] = None
+        try:
+            store.update_fields("galleries", gallery.id, fields)
+        except Exception:
+            pass
+    log_event("info", "failed_media_purged", gallery_id=gallery.id,
+              media_deleted=len(items))
+    return {"kind": "failed_media", "id": gallery.id,
+            "deleted": True, "media_deleted": len(items),
+            "removed_filenames": [m.filename for m in items]}
+
+
 def run_purge_job(store, payload) -> dict:
     """DerivativeFunction dispatch: {"purge_job": {kind, id, folder}}."""
     payload = payload or {}
@@ -220,6 +283,9 @@ def run_purge_job(store, payload) -> dict:
                 store, rid, str(payload.get("folder") or ""))
         if kind == "event":
             return purge_event(store, rid)
+        if kind == "failed_media":
+            return purge_failed_media(
+                store, rid, payload.get("media_ids") or [])
     except Exception as exc:
         # Tombstone row survives: repeat DELETE / daily sweep retries.
         log_exception("purge_job_failed", exc, kind=kind, id=rid)

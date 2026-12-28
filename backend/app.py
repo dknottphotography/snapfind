@@ -942,24 +942,72 @@ def _remove_failed_media(gallery,item):
     _remember_reupload(gallery,[item])
     return True
 
-def _cleanup_permanent_failed(gallery,items,limit=5):
-    # GET media must never do unbounded sequential S3 version
-    # deletes: many permanent-failed rows timed out the 29s API
-    # Lambda -> API Gateway "Internal Server Error" + 0 photos
-    # (28 Dec 2026). Remove a few per load; rest next load/poll.
-    kept=[];removed=[]
-    for item in items:
-        exhausted=_safe_int(getattr(item,"processing_attempts",0))>=3
-        permanent=gallery_s3.is_permanent_error(getattr(item,"processing_error",""))
-        if item.status=="failed" and (permanent or exhausted) and len(removed)<limit:
-            try:
-                if _remove_failed_media(gallery,item):
-                    removed.append({"filename":item.filename,"folder":item.folder or ""});continue
-            except Exception as exc:
-                log_exception("cleanup_failed_media_error", exc,
-                              request_id=_request_id(), gallery_id=gallery.id)
-        kept.append(item)
-    return kept,removed
+def _is_permanent_failed(item):
+    return item.status == "failed" and (
+        _safe_int(getattr(item, "processing_attempts", 0)) >= 3
+        or gallery_s3.is_permanent_error(
+            getattr(item, "processing_error", "")))
+
+
+_failed_purge_queued_at = {}
+
+
+def _queue_failed_purge(gallery, failed):
+    """Queue permanent-failed purge in DerivativeFunction; NEVER
+    delete in a GET/POST request (28 Dec: capped-5 inline cleanup
+    still timed out -> Server busy, albums 0). Rows are excluded
+    from the response immediately; filename joins the re-upload
+    notice when the worker lands (seconds). Throttled per gallery
+    per warm container so 2.5 s polling cannot spam invokes.
+    Returns (queued, inline_result); inline only with no Lambda
+    configured (local/tests)."""
+    if not failed:
+        return False, None
+    if not os.environ.get("DERIVATIVE_FUNCTION_NAME"):
+        return False, purge_service.run_purge_job(store(), {
+            "kind": "failed_media", "id": gallery.id,
+            "media_ids": [m.id for m in failed]})
+    now = time.time()
+    if now - _failed_purge_queued_at.get(gallery.id, 0) < 60:
+        return True, None
+    _failed_purge_queued_at[gallery.id] = now
+    try:
+        import boto3
+        from botocore.config import Config as _BotoConfig
+        boto3.client(
+            "lambda",
+            region_name=os.environ.get("AWS_REGION", "ap-southeast-2"),
+            config=_BotoConfig(connect_timeout=2, read_timeout=5,
+                               retries={"max_attempts": 1}),
+        ).invoke(
+            FunctionName=os.environ["DERIVATIVE_FUNCTION_NAME"],
+            InvocationType="Event",
+            Payload=json.dumps({"purge_job": {
+                "kind": "failed_media", "id": gallery.id,
+                "media_ids": [m.id for m in failed[:500]]}}).encode())
+        return True, None
+    except Exception as exc:
+        _failed_purge_queued_at.pop(gallery.id, None)
+        log_exception("failed_purge_invoke_failed", exc,
+                      request_id=_request_id(), gallery_id=gallery.id)
+        return False, None
+
+
+def _partition_permanent_failed(gallery, items, queue=True):
+    """(kept, removed_entries): permanent-failed rows leave the
+    response now; their S3/DB purge happens async. removed_entries
+    only when the purge already ran inline (local/tests)."""
+    failed = [m for m in items if _is_permanent_failed(m)]
+    if not failed:
+        return items, []
+    kept = [m for m in items if not _is_permanent_failed(m)]
+    removed = []
+    if queue:
+        _queued, inline = _queue_failed_purge(gallery, failed)
+        if inline and inline.get("deleted"):
+            removed = [{"filename": m.filename,
+                        "folder": m.folder or ""} for m in failed]
+    return kept, removed
 
 
 DOWNLOAD_MODES = ("originals", "optimized", "off")
@@ -1246,8 +1294,10 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
                 # the preview only, never the full-size URL.
                 url = display_url
             if mode != "off":
-                download_optimized_url = gallery_s3.presigned_url(
-                    full_key, download_filename=download_name) or url
+                # Slim: no second presign of the same full key just
+                # for Content-Disposition (5 URLs/photo -> 4 admin,
+                # 3 guest); download_url reuses url below.
+                download_optimized_url = url
             if mode == "originals":
                 # Only when photographer explicitly allowed originals
                 # for this role; optimized guests never receive this URL.
@@ -3091,9 +3141,7 @@ def list_gallery_media(gallery_id):
         return jsonify({"error": "Photos are busy loading — please retry in a few seconds."}), 503
     access = _gallery_access(gallery)
     items = [m for m in items if m.status != "deleting"]
-    removed=[]
-    if access in ("owner","edit"):
-        items,removed=_cleanup_permanent_failed(gallery,items)
+    items,removed=_partition_permanent_failed(gallery,items) if access in ("owner","edit") else (items,[])
     return jsonify({
         "removed_filenames":[e["filename"] for e in removed],
         "reupload_files":_reupload_entries(gallery) if access in ("owner","edit") else [],
@@ -3325,7 +3373,7 @@ def reprocess_failed_gallery_media(gallery_id):
     except Exception as exc:
         log_exception("reprocess_media_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
         return jsonify({"error": "Photos are busy — please retry in a few seconds."}), 503
-    all_media,removed=_cleanup_permanent_failed(gallery,all_media)
+    all_media,removed=_partition_permanent_failed(gallery,all_media)
     failed = [m for m in all_media
               if (m.status in ("failed", "uploaded")
                   or (m.status == "processing"

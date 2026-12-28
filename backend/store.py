@@ -838,7 +838,16 @@ class DynamoStore:
             if self._resource is None:
                 import boto3
 
-                kwargs = {"region_name": os.environ.get("AWS_REGION", "ap-southeast-2")}
+                from botocore.config import Config as _BotoConfig
+                kwargs = {"region_name": os.environ.get("AWS_REGION", "ap-southeast-2"),
+                          # Default boto read timeout is 60 s: one
+                          # slow Query could eat the whole 29 s API
+                          # cap -> gateway Server busy. Fail fast;
+                          # throttle retry above handles transients.
+                          "config": _BotoConfig(
+                              connect_timeout=3, read_timeout=10,
+                              retries={"max_attempts": 2,
+                                       "mode": "standard"})}
                 endpoint = os.environ.get("DYNAMODB_ENDPOINT", "").strip()
                 if endpoint:
                     kwargs["endpoint_url"] = endpoint

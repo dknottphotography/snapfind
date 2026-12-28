@@ -237,7 +237,9 @@ Resources:
       Description: Moments API (Flask) behind API Gateway HTTP API
       CodeUri: backend/
       Handler: lambda_handler.handler
-      MemorySize: 2048
+      # 3008 = account cap (4096 rejected 26 Dec); more CPU for
+      # 378-5000-photo media payloads inside the 29 s HTTP cap.
+      MemorySize: 3008
       # HTTP API integrations cap at 30s; stay just under it. File bytes
       # never pass through here (browser PUTs straight to S3 via
       # presigned URLs), so this only covers JSON + presigning.
