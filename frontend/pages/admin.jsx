@@ -2086,26 +2086,25 @@ label,
               <form onSubmit={handleCreateGallery}
                 className="relative mt-3 overflow-hidden rounded-[24px] border px-5 py-5 shadow-soft sm:px-7 sm:py-6"
                 style={{
-                  backgroundColor: wsTheme.ground || "#521324",
-                  backgroundImage: wsTheme.gradient || "linear-gradient(115deg,#3D0D1B 0%,#521324 52%,#7A1E38 100%)",
-                  borderColor: "var(--ws-line)", color: "var(--ws-text)",
-                  transition: "background-color .45s ease, color .45s ease",
-                  "--ws-text": wsTheme.text, "--ws-muted": wsTheme.muted, "--ws-line": wsTheme.line,
-                  "--ws-card": wsTheme.card, "--ws-accent": wsTheme.accent,
-                  "--ws-on-accent": wsTheme.onAccent || wsTheme.ground,
-                  "--ws-btn": wsTheme.buttonGradient || wsTheme.accent,
-                  "--ws-soft": wsTheme.dark ? "rgba(255,255,255,0.14)" : "rgba(23,18,20,0.07)",
+                  backgroundColor: "#FAF7F2",
+                  backgroundImage: "linear-gradient(115deg,#FAF7F2 0%,#F6EFE6 100%)",
+                  borderColor: "#E7DFD6", color: "#171214",
+                  "--ws-text": "#171214", "--ws-muted": "#6F6259", "--ws-line": "#E7DFD6",
+                  "--ws-card": "#FFFFFF", "--ws-accent": "#521324",
+                  "--ws-on-accent": "#FAF7F2",
+                  "--ws-btn": "linear-gradient(115deg,#3D0D1B 0%,#521324 52%,#7A1E38 100%)",
+                  "--ws-soft": "rgba(82,19,36,0.07)",
                 }}>
                 <span aria-hidden="true" className="pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full border" style={{ borderColor: "var(--ws-line)" }} />
                 <span aria-hidden="true" className="pointer-events-none absolute -right-2 -top-8 h-32 w-32 rounded-full border" style={{ borderColor: "var(--ws-line)" }} />
                 <span aria-hidden="true" className="pointer-events-none absolute bottom-0 right-24 hidden h-24 w-24 translate-y-1/2 rounded-full sm:block"
-                  style={{ background: `radial-gradient(circle, ${wsTheme.accent}66, transparent 70%)` }} />
+                  style={{ background: "radial-gradient(circle, rgba(82,19,36,0.18), transparent 70%)" }} />
                 <span className="relative flex items-start gap-4">
                   <span aria-hidden="true" className="mt-1 hidden h-12 w-12 shrink-0 items-center justify-center rounded-full border sm:flex" style={{ borderColor: "var(--ws-line)", backgroundColor: "var(--ws-soft)", color: "var(--ws-text)" }}>
                     <IconPlus size={20} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[10.5px] font-bold uppercase tracking-[0.22em]" style={{ color: wsTheme.dark ? "var(--ws-muted)" : "var(--ws-accent)" }}>New story</span>
+                    <span className="block text-[10.5px] font-bold uppercase tracking-[0.22em]" style={{ color: "var(--ws-accent)" }}>New story</span>
                     <span className="mt-1 block font-serif text-[26px] leading-none sm:text-[30px]" style={{ color: "var(--ws-text)" }}>Create Gallery</span>
                     <span className="mt-1.5 block text-[13px] leading-snug" style={{ color: "var(--ws-muted)" }}>
                       One name is all it takes — albums, PIN and sharing come next.
