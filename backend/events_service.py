@@ -377,11 +377,13 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         media.face_ids = []
     # Field-level, conditional on the row still existing: a photo
     # deleted mid-processing is never resurrected.
+    media.quarantined = False
     store.update_fields("event_media", media.id, {
         "status": media.status, "index_status": media.index_status,
         "index_error": media.index_error, "face_count": media.face_count,
         "face_ids": media.face_ids, "wm_variant": media.wm_variant,
         "has_logo": media.has_logo, "logo_score": media.logo_score,
+        "quarantined": False,
     })
     return media
 
@@ -431,11 +433,14 @@ def process_event_object(store, key: str) -> dict:
                               media_id=media.id)
             raise
         try:
+            code = gallery_s3.error_code_for(exc)
             store.update_fields("event_media", media.id, {
                 "status": "failed",
                 "processing_attempts": attempts,
                 "processing_error": str(exc)[:300],
-                "processing_error_code": gallery_s3.error_code_for(exc),
+                "processing_error_code": code,
+                "quarantined": code in (
+                    "invalid_type", "upload_rejected"),
                 "index_status": "failed",
                 "index_error": "Photo processing failed; "
                                "original kept — please retry or "

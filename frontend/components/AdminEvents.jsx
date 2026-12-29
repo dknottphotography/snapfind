@@ -17,6 +17,8 @@ import {
   resolveUrl,
   updateEvent,
   uploadEventPhotosProgress,
+  filterEventUploadFiles,
+  EVENT_UPLOAD_ACCEPT,
   eventShareUrl,
   listEventUsers,
   createEventUser,
@@ -467,13 +469,8 @@ export default function AdminEvents({ demoMode = false }) {
   const handleFiles = (files) => {
     if (!selected || !files?.length) return;
     const target = selected;
-    const heic = files.filter((f) =>
-      /\.(heic|heif)$/i.test(f.name) || /heic|heif/i.test(f.type));
-    const isJpegPng = (f) =>
-      ["image/jpeg", "image/png"].includes(f.type) ||
-      ((!f.type || f.type === "application/octet-stream") &&
-        /\.(jpe?g|png)$/i.test(f.name));
-    let photosOnly = files.filter(isJpegPng);
+    const filtered = filterEventUploadFiles(files);
+    let photosOnly = filtered.accepted;
     // Duplicate check: same name+size twice in the batch, or a name
     // already in this event, would double-index the same photo.
     const seen = new Set();
@@ -488,13 +485,7 @@ export default function AdminEvents({ demoMode = false }) {
       seen.add(key);
       return true;
     });
-    const skipped = [];
-    if (heic.length)
-      skipped.push(`${heic.length} HEIC/HEIF file(s) skipped — face matching needs JPEG/PNG. On iPhone: Settings → Camera → Formats → Most Compatible, or export as JPG.`);
-    const other = files.length - heic.length
-      - files.filter(isJpegPng).length;
-    if (other > 0)
-      skipped.push(`${other} file(s) skipped — event photos must be JPEG or PNG.`);
+    const skipped = filtered.message ? [filtered.message] : [];
     if (duplicates.length)
       skipped.push(`${duplicates.length} duplicate(s) skipped (${duplicates.slice(0, 3).join(", ")}${duplicates.length > 3 ? "…" : ""}).`);
     if (skipped.length) setError(skipped.join(" "));
@@ -1367,7 +1358,8 @@ export default function AdminEvents({ demoMode = false }) {
                     key={dropzoneKey}
                     onFiles={handleFiles}
                     uploading={uploading}
-                    accept="image/jpeg,image/png,.heic,.heif"
+                    accept={EVENT_UPLOAD_ACCEPT}
+                    validateFiles={filterEventUploadFiles}
                     label={uploading
                       ? `Uploading to ${uploadEventName} — drop more to queue`
                       : "Drop event photos here or click to browse"}

@@ -794,6 +794,109 @@ const uploadBatchSize = () => (isWebKitLike() ? 6 : 20); // presigned URLs must 
 // 28 Dec 2026); aborting+restarting them makes congestion worse.
 const uploadConcurrency = () => (isWebKitLike() ? 3 : 6);
 
+// M-10: one pre-queue format policy for every uploader. Backend
+// allowlist/magic-byte checks remain authoritative.
+export const GALLERY_UPLOAD_ACCEPT =
+  ".jpg,.jpeg,.png,.webp,.gif,.mp4,.mov,.webm,.m4v," +
+  "image/jpeg,image/png,image/webp,image/gif," +
+  "video/mp4,video/quicktime,video/webm,video/x-m4v";
+export const EVENT_UPLOAD_ACCEPT =
+  ".jpg,.jpeg,.png,.heic,.heif,.cr2,.cr3,.nef,.arw,.dng,.raf,.orf,.rw2," +
+  "image/jpeg,image/png,image/heic,image/heif";
+const GALLERY_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif"]);
+const GALLERY_VIDEO_EXTS = new Set(["mp4", "mov", "webm", "m4v"]);
+const EVENT_IMAGE_EXTS = new Set(["jpg", "jpeg", "png"]);
+const HEIC_EXTS = new Set(["heic", "heif", "hif"]);
+const RAW_EXTS = new Set([
+  "cr2", "cr3", "nef", "nrw", "arw", "dng", "raf", "orf", "rw2",
+  "pef", "srw", "x3f", "iiq", "3fr", "erf", "kdc", "dcr", "mos", "mrw",
+]);
+const fileExtension = (file) => {
+  const name = String(file?.name || "");
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
+};
+
+export function filterUploadFiles(files, kind = "gallery") {
+  const accepted = [];
+  const skipped = [];
+  for (const file of [...(files || [])]) {
+    const ext = fileExtension(file);
+    const type = String(file?.type || "").toLowerCase();
+    if (HEIC_EXTS.has(ext) || /heic|heif/.test(type)) {
+      skipped.push({ file, reason: "heic" });
+    } else if (RAW_EXTS.has(ext)) {
+      skipped.push({ file, reason: "raw" });
+    } else if (kind === "event") {
+      if (EVENT_IMAGE_EXTS.has(ext)) accepted.push(file);
+      else skipped.push({ file, reason: "unsupported" });
+    } else if (GALLERY_IMAGE_EXTS.has(ext) || GALLERY_VIDEO_EXTS.has(ext)) {
+      accepted.push(file);
+    } else {
+      skipped.push({ file, reason: "unsupported" });
+    }
+  }
+  const count = (reason) => skipped.filter((x) => x.reason === reason).length;
+  const messages = [];
+  if (count("heic")) messages.push(
+    `${count("heic")} HEIC/HEIF file(s) skipped — export as JPG first` +
+    (kind === "event"
+      ? " (face matching needs JPEG/PNG)."
+      : " (iPhone: Settings → Camera → Formats → Most Compatible)."));
+  if (count("raw")) messages.push(
+    `${count("raw")} RAW file(s) skipped — export as JPG first.`);
+  if (count("unsupported")) messages.push(
+    kind === "event"
+      ? `${count("unsupported")} file(s) skipped — event photos must be JPEG or PNG.`
+      : `${count("unsupported")} unsupported file(s) skipped — use JPG, PNG, WebP, GIF, MP4, MOV, WebM or M4V.`);
+  return { accepted, skipped, message: messages.join(" ") };
+}
+export const filterGalleryUploadFiles = (files) =>
+  filterUploadFiles(files, "gallery");
+export const filterEventUploadFiles = (files) =>
+  filterUploadFiles(files, "event");
+
+export const isTransientUploadError = (err) => {
+  const status = err?.status || 0;
+  return !status || status === 429 || status >= 500;
+};
+const retryDelayMs = (attempt) =>
+  800 * 2 ** attempt + Math.floor(Math.random() * 251);
+
+export function matchUploadJobs(batch, uploads, errors) {
+  const jobs = [];
+  const used = new Set();
+  for (const upload of uploads || []) {
+    const idx = upload?.client_index;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= batch.length ||
+        used.has(idx)) {
+      errors.push(
+        `${upload?.filename || "File"}: upload matching failed — ` +
+        "please retry this file.");
+      continue;
+    }
+    used.add(idx);
+    jobs.push({ file: batch[idx], upload });
+  }
+  return jobs;
+}
+
+export async function completeUploadWithRetry(path, mediaIds) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      return await api(path, {
+        method: "POST", body: { media_ids: mediaIds },
+      });
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientUploadError(err) || attempt === 3) throw err;
+      await sleep(retryDelayMs(attempt));
+    }
+  }
+  throw lastErr;
+}
+
 function uploadErrorText(err, fallbackName) {
   if (!err) return fallbackName ? `${fallbackName}: upload failed` : "Upload failed";
   if (typeof err === "string") return err;
@@ -897,32 +1000,54 @@ function putFileToS3Once(file, upload, report, hooks) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Resumable-enough upload: transient network/5xx/429 PUT failures
-// retry with backoff (same presigned URL, If-None-Match makes a
-// replay after a lost success response return 412 = ok above).
-// Permanent 4xx (bad type/size/signature) fail immediately.
-async function putFileToS3(file, upload, report, hooks) {
-  let lastErr = null;
-  for (let attempt = 0; attempt < 4; attempt++) {
+// retry with jittered backoff (same presigned URL, If-None-Match
+// makes a replay after a lost success response return 412 = ok).
+// M-11: one 403 (expired URL after sleep) refreshes the same media
+// record once. Other permanent 4xx fail immediately.
+export async function putFileToS3(file, upload, report, hooks, refreshUpload) {
+  let current = upload;
+  let refreshed = false;
+  let attempt = 0;
+  while (true) {
     if (hooks && hooks.isCancelled && hooks.isCancelled()) return "cancelled";
     try {
-      return await putFileToS3Once(file, upload, report, hooks);
+      return await putFileToS3Once(file, current, report, hooks);
     } catch (err) {
-      lastErr = err;
-      const status = err.status || 0;
-      const transient = !status || status === 429 || status >= 500;
-      if (!transient || attempt === 3) throw err;
-      await sleep(800 * 2 ** attempt);
+      if (err?.status === 403 && refreshUpload && !refreshed) {
+        refreshed = true;
+        let fresh;
+        try {
+          fresh = await refreshUpload(current);
+        } catch (refreshErr) {
+          const wrapped = new Error(
+            `${file.name}: upload link expired and could not be refreshed` +
+            ` (${refreshErr.message || "please retry"}).`);
+          wrapped.status = refreshErr.status || err.status;
+          throw wrapped;
+        }
+        if (!fresh?.upload_url ||
+            (fresh.media_id && current.media_id &&
+             fresh.media_id !== current.media_id)) {
+          throw new Error(
+            `${file.name}: upload link refresh failed — please retry.`);
+        }
+        current = { ...current, ...fresh };
+        continue;
+      }
+      if (!isTransientUploadError(err) || attempt === 3) throw err;
+      await sleep(retryDelayMs(attempt));
+      attempt += 1;
     }
   }
-  throw lastErr;
 }
 
 export async function uploadGalleryMediaProgress(galleryId, files, onProgress, hooks, folder) {
   assertNotDemo();
-  const list = [...files];
+  const filtered = filterGalleryUploadFiles(files);
+  const list = filtered.accepted;
   const allMedia = [];
   let mediaCount = null;
-  const errors = [];
+  const errors = filtered.message ? [filtered.message] : [];
   let done = 0;
   const totalBytes = list.reduce((sum, f) => sum + (f.size || 0), 0);
   let completedBytes = 0;
@@ -963,10 +1088,11 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
           method: "POST",
           body: {
             folder: folder || "",
-            files: batch.map((f) => ({
+            files: batch.map((f, client_index) => ({
               filename: f.name,
               content_type: f.type || "application/octet-stream",
               size: f.size,
+              client_index,
             })),
           },
         }
@@ -981,19 +1107,12 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
     }
     for (const err of presign.errors || []) errors.push(uploadErrorText(err));
 
-    // Match each presigned URL back to its file. Filenames can repeat,
-    // so consume matching files in order; fall back to the first
-    // unmatched file if the backend normalised a name.
-    const unmatched = [...batch];
-    const jobs = (presign.uploads || []).map((upload) => {
-      let idx = unmatched.findIndex((f) => f.name === upload.filename);
-      if (idx === -1) idx = 0;
-      const [file] = unmatched.splice(idx, 1);
-      return { file, upload };
-    });
-    // Files the backend refused at presign time count as done.
-    done += unmatched.length;
-    if (unmatched.length) report(batch[batch.length - 1], null);
+    // H-03: exact client_index only. Duplicate/normalized names
+    // can never put one file's bytes under another file's record.
+    const jobs = matchUploadJobs(batch, presign.uploads, errors);
+    const notQueued = batch.length - jobs.length;
+    done += notQueued;
+    if (notQueued) report(batch[batch.length - 1], null);
 
     const uploadedIds = [];
     let cancelled = false;
@@ -1007,7 +1126,15 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
         const { file, upload } = jobs[nextJob++];
         if (!file) continue;
         try {
-          const outcome = await putFileToS3(file, upload, report, hooks);
+          const outcome = await putFileToS3(
+            file, upload, report, hooks, async (current) => {
+              const data = await api(
+                `/api/admin/galleries/${encodeURIComponent(galleryId)}` +
+                `/media/${encodeURIComponent(current.media_id)}/refresh-upload`,
+                { method: "POST",
+                  body: { client_index: current.client_index } });
+              return data.upload || data;
+            });
           if (outcome === "cancelled") {
             cancelled = true;
           } else {
@@ -1033,26 +1160,16 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
     // Register whatever reached S3 — even after a cancel, so finished
     // files are saved instead of orphaned in the bucket.
     if (uploadedIds.length) {
-      let lastErr = null;
-      for (let attempt = 0; attempt < 4; attempt++) {
-        try {
-          const data = await api(
-            `/api/admin/galleries/${encodeURIComponent(galleryId)}/media/complete`,
-            { method: "POST", body: { media_ids: uploadedIds } }
-          );
-          allMedia.push(...(data.media || []));
-          if (data.gallery_media_count != null) {
-            mediaCount = data.gallery_media_count;
-          }
-          for (const err of data.errors || []) errors.push(uploadErrorText(err));
-          lastErr = null;
-          break;
-        } catch (err) {
-          lastErr = err;
-          if (attempt < 3) await sleep(800 * 2 ** attempt);
+      try {
+        const data = await completeUploadWithRetry(
+          `/api/admin/galleries/${encodeURIComponent(galleryId)}/media/complete`,
+          uploadedIds);
+        allMedia.push(...(data.media || []));
+        if (data.gallery_media_count != null) {
+          mediaCount = data.gallery_media_count;
         }
-      }
-      if (lastErr) {
+        for (const err of data.errors || []) errors.push(uploadErrorText(err));
+      } catch (lastErr) {
         errors.push(
           `${uploadedIds.length} file(s) reached storage but could not be registered (${lastErr.message}). Refresh the gallery before re-uploading.`
         );
@@ -1265,8 +1382,9 @@ export const updateEventUser = (id, fields) =>
 export async function uploadEventPhotosProgress(eventId, files, onProgress, hooks) {
   assertNotDemo();
   const isCancelled = () => !!(hooks && hooks.isCancelled && hooks.isCancelled());
-  const list = [...files];
-  const errors = [];
+  const filtered = filterEventUploadFiles(files);
+  const list = filtered.accepted;
+  const errors = filtered.message ? [filtered.message] : [];
   let uploaded = 0;
   let done = 0;
   const totalBytes = list.reduce((sum, f) => sum + (f.size || 0), 0);
@@ -1296,10 +1414,11 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
         {
           method: "POST",
           body: {
-            files: batch.map((f) => ({
+            files: batch.map((f, client_index) => ({
               filename: f.name,
               content_type: f.type || "application/octet-stream",
               size: f.size,
+              client_index,
             })),
           },
         }
@@ -1311,16 +1430,11 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
     }
     for (const err of presign.errors || []) errors.push(uploadErrorText(err));
 
-    const uploads = presign.uploads || presign.urls || [];
-    const unmatched = [...batch];
-    const jobs = uploads.map((upload) => {
-      let idx = unmatched.findIndex((f) => f.name === upload.filename);
-      if (idx === -1) idx = 0;
-      const [file] = unmatched.splice(idx, 1);
-      return { file, upload };
-    });
-    done += unmatched.length;
-    if (unmatched.length) report(batch[batch.length - 1], null);
+    const jobs = matchUploadJobs(
+      batch, presign.uploads || presign.urls || [], errors);
+    const notQueued = batch.length - jobs.length;
+    done += notQueued;
+    if (notQueued) report(batch[batch.length - 1], null);
 
     const uploadedIds = [];
     let cancelled = false;
@@ -1331,7 +1445,15 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
         const { file, upload } = jobs[nextJob++];
         if (!file) continue;
         try {
-          const outcome = await putFileToS3(file, upload, report, hooks);
+          const outcome = await putFileToS3(
+            file, upload, report, hooks, async (current) => {
+              const data = await api(
+                `/api/admin/events/${encodeURIComponent(eventId)}` +
+                `/media/${encodeURIComponent(current.media_id)}/refresh-upload`,
+                { method: "POST",
+                  body: { client_index: current.client_index } });
+              return data.upload || data;
+            });
           if (outcome === "cancelled") cancelled = true;
           else {
             uploaded += 1;
@@ -1356,15 +1478,9 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
     // files are saved instead of orphaned in the bucket.
     if (uploadedIds.length) {
       try {
-        let lastErr = null;
-        for (let attempt = 0; attempt < 4; attempt++) {
-          try {
-            await api(`/api/admin/events/${encodeURIComponent(eventId)}/media/complete`,
-              { method: "POST", body: { media_ids: uploadedIds } });
-            lastErr = null; break;
-          } catch (e) { lastErr = e; if (attempt < 3) await sleep(800 * 2 ** attempt); }
-        }
-        if (lastErr) throw lastErr;
+        await completeUploadWithRetry(
+          `/api/admin/events/${encodeURIComponent(eventId)}/media/complete`,
+          uploadedIds);
       } catch (err) {
         errors.push(
           `${uploadedIds.length} file(s) reached storage but could not be registered (${err.message}). Refresh before re-uploading.`

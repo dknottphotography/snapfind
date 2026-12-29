@@ -39,6 +39,8 @@ import {
   updateMe,
   DEFAULT_CONTACT_NUMBER,
   uploadGalleryMediaProgress,
+  filterGalleryUploadFiles,
+  GALLERY_UPLOAD_ACCEPT,
   isIOSLike,
   isWebKitLike,
   listUsers,
@@ -771,7 +773,7 @@ export default function AdminPage() {
           g.id === galleryId
             ? {
                 ...g,
-                media_count: data.counts?.total ?? data.media?.length ?? g.media_count,
+                media_count: data.counts?.deliverable ?? g.media_count,
                 has_passcode: data.has_passcode ?? g.has_passcode,
                 gallery_url: data.gallery_url ?? g.gallery_url,
                 cover_media_id: data.cover_media_id ?? g.cover_media_id,
@@ -1466,7 +1468,10 @@ export default function AdminPage() {
     });
     const eligible = stuck.filter((m) => {
       const state = autoRetryRef.current.get(m.id);
-      return !state || (state.rounds < 2 && now - state.at >= 60000);
+      const jitter = [...String(m.id)].reduce(
+        (sum, ch) => sum + ch.charCodeAt(0), 0) % 15001;
+      return !state || (state.rounds < 2 &&
+        now - state.at >= 60000 + jitter);
     });
     if (!eligible.length) return;
     const t = setTimeout(() => {
@@ -1684,10 +1689,9 @@ export default function AdminPage() {
 
   // Queue: drops/picks during an upload wait their turn, never vanish.
   const handleGalleryFiles = (files) => {
-    const all = [...(files || [])];
-    const heic = all.filter((f) => /\.(heic|heif)$/i.test(f.name) || /heic|heif/i.test(f.type || ""));
-    const arr = all.filter((f) => !heic.includes(f));
-    if (heic.length) setError(`${heic.length} HEIC/HEIF file(s) skipped — export as JPG first (iPhone: Settings → Camera → Formats → Most Compatible).`);
+    const filtered = filterGalleryUploadFiles(files || []);
+    const arr = filtered.accepted;
+    if (filtered.message) setError(filtered.message);
     if (!arr.length || !canEditGallery) return;
     if (demoBlocked("uploading")) return;
     uploadQueueRef.current.push(arr);
@@ -3435,7 +3439,7 @@ label,
                         )}
                       </div>
                     )}
-                    <input ref={uploadInputRef} type="file" multiple accept="image/*,video/*" className="hidden"
+                    <input ref={uploadInputRef} type="file" multiple accept={GALLERY_UPLOAD_ACCEPT} className="hidden"
                       aria-hidden="true" tabIndex={-1}
                       onChange={(e) => { handleGalleryFiles(e.target.files); e.target.value = ""; }} />
                     {detailTab !== "insights" && canEditGallery && (galleryUploading || galleryNote) && (

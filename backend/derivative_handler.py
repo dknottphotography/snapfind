@@ -35,10 +35,12 @@ def _mark_failed(store, item, exc, attempts):
             log_exception("failed_cover_clear_failed", cover_exc,
                           media_id=item.id)
     try:
+        code = gallery_s3.error_code_for(exc)
         store.update_fields("media", item.id, {
             "status": "failed",
             "processing_error": str(exc)[:300],
-            "processing_error_code": gallery_s3.error_code_for(exc),
+            "processing_error_code": code,
+            "quarantined": code in ("invalid_type", "upload_rejected"),
             "reprocess_queued_at": None,
             "processing_attempts": attempts})
     except Exception as store_exc:
@@ -102,6 +104,7 @@ def _process_gallery_media(store, item, force=False):
             "status": "ready",
             "processing_error": None,
             "processing_error_code": None,
+            "quarantined": False,
             "reprocess_queued_at": None,
             "processing_attempts": 0,
             "has_logo": bool(getattr(item, "has_logo", False)),
