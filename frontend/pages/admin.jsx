@@ -9,7 +9,7 @@ import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchB
 import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
-import DuplicateWarningDialog from "../components/DuplicateWarningDialog";
+import DuplicateReportDialog from "../components/DuplicateWarningDialog";
 import { qrPngDataUrl } from "../lib/qrcode";
 import CoverImage from "../components/CoverImage";
 import DpCropEditor, { DpCropPreview } from "../components/DpCrop";
@@ -32,6 +32,8 @@ import {
   setGalleryWatermark,
   listGalleryMedia,
   dismissGalleryReupload,
+  getGalleryDuplicates,
+  dismissGalleryDuplicateGroup,
   deleteGalleryMedia,
   reprocessGalleryMedia,
   reprocessFailedGalleryMedia,
@@ -337,7 +339,13 @@ export default function AdminPage() {
   const [previewStatus, setPreviewStatus] = useState("idle"); // loading|ready|error
   const [previewNote, setPreviewNote] = useState("");
   const [confirmDialog, setConfirmDialog] = useState(null);
-  const [duplicateDialog, setDuplicateDialog] = useState(null);
+  const [duplicateReport, setDuplicateReport] = useState(null);
+  const [duplicateReportOpen, setDuplicateReportOpen] = useState(false);
+  const [duplicateReportLoading, setDuplicateReportLoading] = useState(false);
+  const [duplicateReportError, setDuplicateReportError] = useState("");
+  const [duplicateBusyKey, setDuplicateBusyKey] = useState("");
+  const duplicateReportGalleryRef = useRef(null);
+  const duplicatePollCountRef = useRef(0);
   const previewQueueRef = useRef([]);
   const wmEditingIdRef = useRef(null);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -909,6 +917,86 @@ export default function AdminPage() {
     if (tab === "gallery" && selectedGalleryId) refreshGallery(selectedGalleryId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, selectedGalleryId]);
+
+
+  const refreshDuplicateReport = async (galleryId = selectedGalleryId, quiet = false) => {
+    if (!galleryId || demoAdmin || router.query.demo === "1" || !canEditGallery) {
+      if (!canEditGallery) setDuplicateReport(null);
+      return null;
+    }
+    duplicateReportGalleryRef.current = galleryId;
+    if (!quiet) setDuplicateReportLoading(true);
+    try {
+      const data = await getGalleryDuplicates(galleryId, 20, 0);
+      if (duplicateReportGalleryRef.current !== galleryId) return null;
+      setDuplicateReport(data);
+      setDuplicateReportError("");
+      return data;
+    } catch (err) {
+      if (duplicateReportGalleryRef.current === galleryId && !quiet) {
+        setDuplicateReportError(err.message || "Could not load duplicate report.");
+      }
+      return null;
+    } finally {
+      if (duplicateReportGalleryRef.current === galleryId) {
+        setDuplicateReportLoading(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    duplicatePollCountRef.current = 0;
+    setDuplicateReport(null);
+    setDuplicateReportOpen(false);
+    setDuplicateReportError("");
+    if (tab === "gallery" && selectedGalleryId && canEditGallery) {
+      refreshDuplicateReport(selectedGalleryId, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, selectedGalleryId, canEditGallery]);
+
+  useEffect(() => {
+    if (!selectedGalleryId || !duplicateReport || duplicateReport.complete) return undefined;
+    if (duplicatePollCountRef.current >= 30) return undefined;
+    const timer = setTimeout(() => {
+      duplicatePollCountRef.current += 1;
+      refreshDuplicateReport(selectedGalleryId, true);
+    }, 3000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGalleryId, duplicateReport]);
+
+  const handleKeepDuplicateGroup = async (group) => {
+    if (!selectedGalleryId || duplicateBusyKey) return;
+    setDuplicateBusyKey(`keep:${group.signature}`);
+    setDuplicateReportError("");
+    try {
+      const data = await dismissGalleryDuplicateGroup(
+        selectedGalleryId, group.signature);
+      setDuplicateReport(data);
+      showAdminToast("Kept both — this duplicate group will not show again unless another copy joins it.");
+    } catch (err) {
+      setDuplicateReportError(err.message || "Could not keep both.");
+    } finally {
+      setDuplicateBusyKey("");
+    }
+  };
+
+  const handleDeleteDuplicateCopy = async (group, media) => {
+    if (!selectedGalleryId || duplicateBusyKey) return;
+    setDuplicateBusyKey(`delete:${media.id}`);
+    setDuplicateReportError("");
+    try {
+      await deleteGalleryItemNow(media);
+      const data = await getGalleryDuplicates(selectedGalleryId, 20, 0);
+      setDuplicateReport(data);
+      showAdminToast(`Deleted duplicate copy ${media.filename}.`);
+    } catch (err) {
+      setDuplicateReportError(err.message || "Could not delete that copy.");
+    } finally {
+      setDuplicateBusyKey("");
+    }
+  };
 
   const demoBlocked = (what) => {
     if (!demoAdmin) return false;
@@ -1681,23 +1769,13 @@ export default function AdminPage() {
           const pct = p.totalBytes > 0 ? Math.round((p.loadedBytes / p.totalBytes) * 100) : 0;
           // Progress state re-renders the studio: at most ~2x/sec
           // and only when the visible percent/count actually moves.
-          if (!complete && (now - lastProgressAt < 500 ||
-              (p.phase !== "checking-duplicates" && pct === lastProgressPct))) return;
+          if (!complete && (now - lastProgressAt < 500 || pct === lastProgressPct)) return;
           lastProgressAt = now;
           lastProgressPct = pct;
           setGalleryProgress({ ...p });
         },
         {
           isCancelled: () => galleryCancelRef.current,
-          onDuplicateWarning: (matches, grouped) => new Promise((resolve) => {
-            setDuplicateDialog({
-              matches, ...grouped,
-              onDecision: (decision) => {
-                setDuplicateDialog(null);
-                resolve(decision);
-              },
-            });
-          }),
           onXhr: (xhr) => {
             galleryXhrRef.current.add(xhr);
             xhr.addEventListener("loadend", () =>
@@ -1730,8 +1808,10 @@ export default function AdminPage() {
           ? `Upload stopped — ${savedCount} of ${files.length} saved.`
           : errs.length
             ? `Saved ${savedCount} of ${files.length}. ${errs[0]}`
-            : `Uploaded ${savedCount} file${savedCount === 1 ? "" : "s"}${targetFolder ? ` in the ${targetFolder} folder` : ""}.`
+            : `Uploaded ${savedCount} file${savedCount === 1 ? "" : "s"}${targetFolder ? ` in the ${targetFolder} folder` : ""}. Duplicates will be reported here after processing.`
       );
+      duplicatePollCountRef.current = 0;
+      setTimeout(() => refreshDuplicateReport(selectedGalleryId, true), 1500);
     } catch (err) {
       clearLocalTiles();
       setError(err.message);
@@ -3279,6 +3359,32 @@ label,
                               onClick={() => setAddAlbumMenuOpen(false)}>Cancel</button>
                           </div>
                         )}
+                      {canEditGallery && duplicateReport && (duplicateReport.group_count > 0 || !duplicateReport.complete) && (
+                        <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[rgba(82,19,36,0.22)] bg-peach px-4 py-3 text-sm text-wine">
+                          <span>
+                            <strong>
+                              {duplicateReport.group_count > 0
+                                ? `Duplicates found: ${duplicateReport.exact_group_count} exact group${duplicateReport.exact_group_count === 1 ? "" : "s"}, ${duplicateReport.similar_group_count} similar`
+                                : "Checking duplicates in background"}
+                            </strong>
+                            {!duplicateReport.complete && (
+                              <span className="block text-[12px] font-medium">
+                                {duplicateReport.checked}/{duplicateReport.total} photos checked
+                              </span>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDuplicateReportOpen(true);
+                              refreshDuplicateReport(selectedGalleryId);
+                            }}
+                            className="inline-flex min-h-[44px] items-center rounded-full bg-wine px-4 text-[12px] font-bold text-white"
+                          >
+                            Review duplicates
+                          </button>
+                        </div>
+                      )}
                       {failedMedia.length > 0 && (
                         <div role="alert" className="relative mt-4 rounded-[14px] border border-[#E5B4B4] bg-[#FDF0F0] py-3 pl-4 pr-14 text-sm leading-relaxed text-[#7A1F1F]">
                           <strong>Please re-upload {failedMedia.length} photo{failedMedia.length === 1 ? "" : "s"}:</strong>{" "}
@@ -4336,7 +4442,17 @@ label,
         {/* Root-level confirm: User access actions must work even when
             the gallery workspace is not on screen. */}
         <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
-        <DuplicateWarningDialog dialog={duplicateDialog} />
+        <DuplicateReportDialog
+          open={duplicateReportOpen}
+          report={duplicateReport}
+          loading={duplicateReportLoading}
+          error={duplicateReportError}
+          busyKey={duplicateBusyKey}
+          onClose={() => setDuplicateReportOpen(false)}
+          onRefresh={() => refreshDuplicateReport(selectedGalleryId)}
+          onKeepBoth={handleKeepDuplicateGroup}
+          onDeleteCopy={handleDeleteDuplicateCopy}
+        />
         {downloadState && (
           <div role="status" className="fixed bottom-5 left-1/2 z-[65] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-[20px] bg-ink px-5 py-3.5 text-ivory shadow-float">
             <div className="min-w-0 flex-1">

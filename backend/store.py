@@ -343,6 +343,7 @@ class CoupleGallery:
     visitors_json: str = "[]"
     reupload_json: str = "[]"
     reupload_dismissed_json: str = "[]"
+    duplicate_dismissed_json: str = "[]"
     views: int = 0
     pin_opens: int = 0
     incorrect_pin_attempts: int = 0  # wrong client/guest PIN tries
@@ -483,6 +484,7 @@ class Event:
     # Admin-chosen cover photo (EventMedia id); None = oldest ready
     # photo. Legacy records may lack it — read via getattr in app.py.
     cover_media_id: str = None
+    duplicate_dismissed_json: str = "[]"
     # Offline events stay in the studio but guests cannot open/search
     # them (same idea as CoupleGallery.is_online).
     is_online: bool = True

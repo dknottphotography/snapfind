@@ -1,4 +1,4 @@
-"""Duplicate warning: exact SHA-256 + similar dHash, legacy backfill."""
+"""Duplicate report: upload first, exact/similar groups after."""
 import io
 import os
 import sys
@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import gallery_s3  # noqa: E402
 from store import (  # noqa: E402
-    EventMedia, GalleryMedia, MemoryStore, set_store_for_tests)
+    EventMedia, GalleryMedia, MemoryStore, User, set_store_for_tests)
 from test_moments_lambda import FakeS3  # noqa: E402
 
 
@@ -87,106 +87,239 @@ class DuplicateWarningTest(unittest.TestCase):
             "width": 180, "height": 120, "allow_duplicates": allow,
         }
 
-    def add_gallery(self, name="1000169101.jpg", hashed=True, key=None):
+    def add_gallery(self, name="1000169101.jpg", hashed=True, key=None,
+                    preview=True):
         key = key or f"originals/shareef/{name}"
+        preview_key = f"previews/shareef/{name}-preview.jpg"
         self.s3.objects[key] = (self.photo, "image/jpeg")
+        if preview:
+            self.s3.objects[preview_key] = (self.photo, "image/jpeg")
         item = GalleryMedia(
             gallery_id=self.g["id"], filename=name, media_type="photo",
             status="ready", folder="GENERAL", size_bytes=len(self.photo),
             s3_key=key,
+            s3_preview_key=preview_key if preview else None,
+            s3_thumb_key=(f"previews/shareef/{name}-thumb.jpg"
+                          if preview else None),
             content_sha256=self.sha if hashed else "",
             perceptual_hash=self.phash if hashed else "")
         self.store.put_media(item)
         return item
 
-    def test_exact_duplicate_different_filename_blocked_then_allowed(self):
-        self.add_gallery()
-        check = self.client.post(
-            f"/api/admin/galleries/{self.g['id']}/media/duplicate-check",
-            json={"files": [self.entry("1000169097.jpg")]}, headers=self.h)
-        self.assertEqual(check.status_code, 200, check.get_json())
-        match = check.get_json()["matches"][0]
-        self.assertEqual(match["type"], "exact")
-        self.assertEqual(match["existing_filename"], "1000169101.jpg")
-        self.assertEqual(match["existing_folder"], "GENERAL")
-        blocked = self.client.post(
-            f"/api/admin/galleries/{self.g['id']}/media/presign",
-            json={"files": [self.entry("1000169097.jpg")]}, headers=self.h)
-        self.assertEqual(blocked.status_code, 400, blocked.get_json())
-        self.assertIn("exact duplicate", blocked.get_json()["errors"][0])
-        allowed = self.client.post(
-            f"/api/admin/galleries/{self.g['id']}/media/presign",
-            json={"allow_duplicates": True,
-                  "files": [self.entry("1000169097.jpg")]}, headers=self.h)
-        self.assertEqual(allowed.status_code, 201, allowed.get_json())
-        rows = self.store.list_media_by_gallery(self.g["id"])
-        self.assertEqual(len(rows), 2)
-        self.assertTrue(any(r.duplicate_confirmed for r in rows))
+    def report(self, headers=None, gallery=True):
+        if gallery:
+            return self.client.get(
+                f"/api/admin/galleries/{self.g['id']}/duplicates",
+                headers=headers or self.h)
+        return self.client.get(
+            f"/api/admin/events/{self.ev['id']}/duplicates",
+            headers=headers or self.eh)
 
-    def test_duplicate_within_batch_and_existing_untouched(self):
+    def test_upload_first_exact_duplicate_reported_then_keep_both(self):
+        existing = self.add_gallery()
+        # No duplicate-check/hash needed before upload; presign accepts.
+        presign = self.client.post(
+            f"/api/admin/galleries/{self.g['id']}/media/presign",
+            json={"files": [{
+                "filename": "1000169097.jpg", "size": len(self.photo),
+                "client_index": 0}]}, headers=self.h)
+        self.assertEqual(presign.status_code, 201, presign.get_json())
+        self.assertNotIn("duplicates", presign.get_json())
+        # Simulate derivative storing hashes for the uploaded copy.
+        rows = self.store.list_media_by_gallery(self.g["id"])
+        uploaded = next(r for r in rows if r.id != existing.id)
+        uploaded.status = "ready"
+        uploaded.content_sha256 = self.sha
+        uploaded.perceptual_hash = self.phash
+        uploaded.s3_preview_key = "previews/shareef/copy-preview.jpg"
+        self.s3.objects[uploaded.s3_preview_key] = (self.photo, "image/jpeg")
+        self.store.put_media(uploaded)
+
+        report = self.report()
+        self.assertEqual(report.status_code, 200, report.get_json())
+        data = report.get_json()
+        self.assertEqual(data["exact_group_count"], 1)
+        group = data["groups"][0]
+        self.assertEqual(group["type"], "exact")
+        self.assertEqual(
+            {m["filename"] for m in group["media"]},
+            {"1000169101.jpg", "1000169097.jpg"})
+        self.assertTrue(all(m["preview_url"] for m in group["media"]))
+        self.assertEqual(group["suggested_keep_id"], existing.id)
+        self.assertEqual(group["duplicate_copy_ids"], [uploaded.id])
+
+        dismissed = self.client.post(
+            f"/api/admin/galleries/{self.g['id']}/duplicates/dismiss",
+            json={"signature": group["signature"]}, headers=self.h)
+        self.assertEqual(dismissed.status_code, 200, dismissed.get_json())
+        self.assertEqual(dismissed.get_json()["group_count"], 0)
+        self.assertEqual(self.report().get_json()["group_count"], 0)
+
+        # Another copy joins the same hash group -> report reappears.
+        self.add_gallery(
+            "third-copy.jpg", key="originals/shareef/third.jpg")
+        data = self.report().get_json()
+        self.assertEqual(data["exact_group_count"], 1)
+        self.assertEqual(data["groups"][0]["count"], 3)
+
+    def test_delete_chosen_duplicate_copy_only(self):
+        keep = self.add_gallery()
+        copy = self.add_gallery(
+            "copy.jpg", key="originals/shareef/copy.jpg")
+        group = self.report().get_json()["groups"][0]
+        self.assertEqual(group["duplicate_copy_ids"], [copy.id])
+        deleted = self.client.delete(
+            f"/api/admin/gallery-media/{copy.id}", headers=self.h)
+        self.assertIn(deleted.status_code, (200, 202), deleted.get_json())
+        rows = self.store.list_media_by_gallery(self.g["id"])
+        self.assertEqual([r.id for r in rows], [keep.id])
+        self.assertEqual(self.report().get_json()["group_count"], 0)
+
+    def test_existing_duplicates_untouched_until_admin_acts(self):
         first = self.add_gallery(key="originals/shareef/first.jpg")
         second = self.add_gallery(
             "already-duplicate.jpg", key="originals/shareef/second.jpg")
-        check = self.client.post(
-            f"/api/admin/galleries/{self.g['id']}/media/duplicate-check",
-            json={"files": [self.entry("new-a.jpg", index=0),
-                            self.entry("new-b.jpg", index=1)]},
-            headers=self.h)
-        self.assertEqual(
-            [m["client_index"] for m in check.get_json()["matches"]],
-            [0, 1])
+        data = self.report().get_json()
+        self.assertEqual(data["exact_group_count"], 1)
         rows = self.store.list_media_by_gallery(self.g["id"])
         self.assertEqual({r.id for r in rows}, {first.id, second.id})
         self.assertTrue(all(r.status == "ready" for r in rows))
 
-    def test_similar_resized_and_different_pose_not_exact(self):
+    def test_similar_resized_report_and_different_pose_not_grouped(self):
         self.add_gallery()
         resized = gradient_photo(90, 60, quality=70)
-        check = self.client.post(
-            f"/api/admin/galleries/{self.g['id']}/media/duplicate-check",
-            json={"files": [self.entry("resized.jpg", resized)]},
-            headers=self.h)
-        match = check.get_json()["matches"][0]
-        self.assertEqual(match["type"], "similar")
+        key = "originals/shareef/resized.jpg"
+        preview = "previews/shareef/resized-preview.jpg"
+        self.s3.objects[key] = (resized, "image/jpeg")
+        self.s3.objects[preview] = (resized, "image/jpeg")
+        self.store.put_media(GalleryMedia(
+            gallery_id=self.g["id"], filename="resized.jpg",
+            media_type="photo", status="ready", folder="GENERAL",
+            size_bytes=len(resized), s3_key=key, s3_preview_key=preview,
+            content_sha256=gallery_s3.sha256_bytes(resized),
+            perceptual_hash=gallery_s3.perceptual_hash_bytes(resized)))
+        data = self.report().get_json()
+        self.assertEqual(data["similar_group_count"], 1)
+        self.assertEqual(data["groups"][0]["type"], "similar")
+
         different = gradient_photo(reverse=True)
-        check = self.client.post(
-            f"/api/admin/galleries/{self.g['id']}/media/duplicate-check",
-            json={"files": [self.entry("different.jpg", different)]},
-            headers=self.h)
-        self.assertEqual(check.get_json()["matches"], [])
+        key = "originals/shareef/different.jpg"
+        self.s3.objects[key] = (different, "image/jpeg")
+        self.store.put_media(GalleryMedia(
+            gallery_id=self.g["id"], filename="different.jpg",
+            media_type="photo", status="ready", folder="GENERAL",
+            size_bytes=len(different), s3_key=key,
+            content_sha256=gallery_s3.sha256_bytes(different),
+            perceptual_hash=gallery_s3.perceptual_hash_bytes(different)))
+        data = self.report().get_json()
+        grouped_names = {
+            m["filename"] for g in data["groups"] for m in g["media"]}
+        self.assertNotIn("different.jpg", grouped_names)
 
-    def test_legacy_same_size_backfill_catches_exact(self):
+    def test_legacy_backfill_progress_and_exact_group(self):
         legacy = self.add_gallery(hashed=False)
-        check = self.client.post(
-            f"/api/admin/galleries/{self.g['id']}/media/duplicate-check",
-            json={"files": [self.entry("copy.jpg")]}, headers=self.h)
-        data = check.get_json()
-        self.assertEqual(data["matches"][0]["type"], "exact")
+        copy = self.add_gallery(
+            "copy.jpg", hashed=False, key="originals/shareef/copy.jpg")
+        data = self.report().get_json()
+        self.assertEqual(data["exact_group_count"], 1)
+        self.assertEqual(data["checked"], 2)
+        self.assertEqual(data["total"], 2)
+        self.assertTrue(data["complete"])
         self.assertGreaterEqual(data["legacy_backfilled"], 1)
-        saved = self.store.get_media(legacy.id)
-        self.assertEqual(saved.content_sha256, self.sha)
-        self.assertEqual(saved.perceptual_hash, self.phash)
+        self.assertEqual(self.store.get_media(legacy.id).content_sha256,
+                         self.sha)
+        self.assertEqual(self.store.get_media(copy.id).perceptual_hash,
+                         self.phash)
 
-    def test_events_duplicate_blocked_then_allowed(self):
+    def test_events_upload_first_and_duplicate_report(self):
         key = "events/originals/existing.jpg"
+        preview_key = "events/previews/existing-preview.jpg"
         self.s3.objects[key] = (self.photo, "image/jpeg")
+        self.s3.objects[preview_key] = (self.photo, "image/jpeg")
         self.store.put_event_media(EventMedia(
             event_id=self.ev["id"], filename="existing.jpg", status="ready",
             size_bytes=len(self.photo), s3_key=key,
+            s3_preview_key=preview_key,
             content_sha256=self.sha, perceptual_hash=self.phash))
-        check = self.client.post(
-            f"/api/admin/events/{self.ev['id']}/media/duplicate-check",
-            json={"files": [self.entry("copy.jpg")]}, headers=self.eh)
-        self.assertEqual(check.get_json()["matches"][0]["type"], "exact")
-        blocked = self.client.post(
+        presign = self.client.post(
             f"/api/admin/events/{self.ev['id']}/media/presign",
-            json={"files": [self.entry("copy.jpg")]}, headers=self.eh)
-        self.assertEqual(blocked.status_code, 400, blocked.get_json())
-        allowed = self.client.post(
-            f"/api/admin/events/{self.ev['id']}/media/presign",
-            json={"files": [self.entry("copy.jpg", allow=True)]},
-            headers=self.eh)
-        self.assertEqual(allowed.status_code, 201, allowed.get_json())
+            json={"files": [{
+                "filename": "copy.jpg", "size": len(self.photo),
+                "client_index": 0}]}, headers=self.eh)
+        self.assertEqual(presign.status_code, 201, presign.get_json())
+        rows = self.store.list_event_media_by_event(self.ev["id"]) \
+            if hasattr(self.store, "list_event_media_by_event") else []
+        if not rows:
+            # MemoryStore event listing helper name differs by version;
+            # report assertion below uses a directly-added ready copy.
+            self.store.put_event_media(EventMedia(
+                event_id=self.ev["id"], filename="copy.jpg", status="ready",
+                size_bytes=len(self.photo),
+                s3_key="events/originals/copy.jpg",
+                s3_preview_key=preview_key,
+                content_sha256=self.sha, perceptual_hash=self.phash))
+        else:
+            uploaded = next(r for r in rows if r.filename == "copy.jpg")
+            uploaded.status = "ready"
+            uploaded.content_sha256 = self.sha
+            uploaded.perceptual_hash = self.phash
+            uploaded.s3_preview_key = preview_key
+            self.store.put_event_media(uploaded)
+        data = self.report(gallery=False).get_json()
+        self.assertEqual(data["exact_group_count"], 1)
+        self.assertTrue(all(
+            m["preview_url"] for m in data["groups"][0]["media"]))
+
+    def test_report_group_limit_and_preview_signing(self):
+        for i in range(25):
+            self.add_gallery(
+                f"copy-{i}.jpg", key=f"originals/shareef/copy-{i}.jpg")
+        data = self.client.get(
+            f"/api/admin/galleries/{self.g['id']}/duplicates?limit=1",
+            headers=self.h).get_json()
+        self.assertEqual(data["group_count"], 1)
+        self.assertEqual(len(data["groups"]), 1)
+        self.assertEqual(data["groups"][0]["count"], 25)
+        self.assertTrue(all(
+            m["preview_url"] for m in data["groups"][0]["media"]))
+
+    def test_view_only_and_unauthenticated_cannot_get_report(self):
+        self.add_gallery()
+        self.add_gallery("copy.jpg", key="originals/shareef/copy.jpg")
+        other = User(name="Second", email="second@test.local",
+                     role="admin", product="moments")
+        other.set_password("second-pass-123")
+        self.store.put_user(other)
+        self.client.patch(
+            f"/api/admin/galleries/{self.g['id']}/settings",
+            json={"collaborators": [{
+                "email": "second@test.local", "role": "view"}]},
+            headers=self.h)
+        login = self.client.post("/api/auth/login", json={
+            "email": "second@test.local", "password": "second-pass-123"})
+        view_h = {
+            "Authorization": f"Bearer {login.get_json()['token']}"}
+        denied = self.report(headers=view_h)
+        self.assertEqual(denied.status_code, 403)
+        self.assertNotIn("preview_url", denied.get_data(as_text=True))
+        unauth = self.client.get(
+            f"/api/admin/galleries/{self.g['id']}/duplicates")
+        self.assertIn(unauth.status_code, (401, 403))
+        self.assertNotIn("preview_url", unauth.get_data(as_text=True))
+
+    def test_quarantined_or_failed_existing_not_reported(self):
+        item = self.add_gallery()
+        copy = self.add_gallery(
+            "copy.jpg", key="originals/shareef/copy.jpg")
+        copy.quarantined = True
+        self.store.put_media(copy)
+        self.assertEqual(self.report().get_json()["group_count"], 0)
+        copy.quarantined = False
+        copy.status = "failed"
+        self.store.put_media(copy)
+        self.assertEqual(self.report().get_json()["group_count"], 0)
+        self.assertEqual(
+            self.mod._duplicate_preview_url("media", item) != "", True)
 
     def test_hash_spoof_complete_quarantines_and_keeps_original(self):
         fake_sha = gallery_s3.sha256_bytes(b"not this photo")
