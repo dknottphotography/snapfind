@@ -4,6 +4,7 @@ import SearchBar, { matchesQuery } from "./SearchBar";
 import ShareSheet from "./ShareSheet";
 import Dropdown from "./Dropdown";
 import ConfirmDialog from "./ConfirmDialog";
+import DuplicateWarningDialog from "./DuplicateWarningDialog";
 import { IconCopy, IconDownload, IconLock, IconRefresh, IconShare } from "./icons";
 import {
   createEvent,
@@ -124,6 +125,7 @@ export default function AdminEvents({ demoMode = false }) {
   const [mediaLoading, setMediaLoading] = useState(false);
   const [mediaBusyId, setMediaBusyId] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
+  const [duplicateDialog, setDuplicateDialog] = useState(null);
   const [eventSearch, setEventSearch] = useState("");
   const [mediaSearch, setMediaSearch] = useState("");
   const [mediaShown, setMediaShown] = useState(60);
@@ -432,13 +434,30 @@ export default function AdminEvents({ demoMode = false }) {
         const throttledProgress = (p) => { const now = Date.now(); if (p.done >= p.total || now - lastProgressAt >= 500) { lastProgressAt = now; setProgress(p); } };
         const data = await uploadEventPhotosProgress(eventId, files, throttledProgress, {
           isCancelled: () => cancelRef.current.cancelled,
+          onDuplicateWarning: (matches, grouped) => new Promise((resolve) => {
+            setDuplicateDialog({
+              matches, ...grouped,
+              onDecision: (decision) => {
+                setDuplicateDialog(null);
+                resolve(decision);
+              },
+            });
+          }),
           onXhr: (xhr) => cancelRef.current.xhrs.add(xhr),
         });
         if (data.errors.length) {
           setError(data.errors.join(" "));
-          const failed = files.filter((f) =>
-            data.errors.some((e) => e.includes(f.name)));
-          setFailedUpload({ eventId, files: failed.length ? failed : files });
+          const realErrors = data.errors.filter((e) =>
+            !e.includes("skipped by your choice") &&
+            !e.includes("Duplicate check") &&
+            !e.includes("cancelled at duplicate warning"));
+          if (realErrors.length) {
+            const failed = files.filter((f) =>
+              realErrors.some((e) => e.includes(f.name)));
+            setFailedUpload({ eventId, files: failed.length ? failed : files });
+          } else {
+            setFailedUpload(null);
+          }
         } else {
           setFailedUpload(null);
         }
@@ -470,24 +489,8 @@ export default function AdminEvents({ demoMode = false }) {
     if (!selected || !files?.length) return;
     const target = selected;
     const filtered = filterEventUploadFiles(files);
-    let photosOnly = filtered.accepted;
-    // Duplicate check: same name+size twice in the batch, or a name
-    // already in this event, would double-index the same photo.
-    const seen = new Set();
-    const existingNames = new Set(media.map((m) => m.filename));
-    const duplicates = [];
-    photosOnly = photosOnly.filter((f) => {
-      const key = `${f.name}:${f.size}`;
-      if (seen.has(key) || existingNames.has(f.name)) {
-        duplicates.push(f.name);
-        return false;
-      }
-      seen.add(key);
-      return true;
-    });
+    const photosOnly = filtered.accepted;
     const skipped = filtered.message ? [filtered.message] : [];
-    if (duplicates.length)
-      skipped.push(`${duplicates.length} duplicate(s) skipped (${duplicates.slice(0, 3).join(", ")}${duplicates.length > 3 ? "…" : ""}).`);
     if (skipped.length) setError(skipped.join(" "));
     else setError("");
     if (!photosOnly.length) return;
@@ -780,6 +783,7 @@ export default function AdminEvents({ demoMode = false }) {
       )}
 
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
+      <DuplicateWarningDialog dialog={duplicateDialog} />
       <div className="mt-8 grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
         {/* ------- left: create + list ------- */}
         <div className="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:pr-1">

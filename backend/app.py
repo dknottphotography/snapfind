@@ -1066,7 +1066,8 @@ def _mark_failed_media(gallery, item, error=None, quarantined=None):
     try:
         _save_fields("media", item, "status", "processing_error",
                      "processing_error_code", "quarantined",
-                     "reprocess_queued_at", "processing_attempts")
+                     "reprocess_queued_at", "processing_attempts",
+                     "content_sha256", "perceptual_hash")
     except Exception as exc:
         log_exception("failed_record_failed", exc, media_id=item.id)
     _remember_reupload(gallery, [item])
@@ -3024,22 +3025,280 @@ def _refresh_upload_error(item, media_type):
 
 
 def _validate_complete_items(items, media_type_for_item):
-    """Parallel HEAD/magic validation + tagging for /complete.
+    """Parallel HEAD/magic/hash validation + tagging for /complete.
 
-    Returns {media_id: (ok, why)} preserving per-file isolation;
+    Returns {media_id: (ok, why, actual_sha, actual_phash)}.
+    Actual hashes are computed from stored bytes when the client
+    supplied a hash, so a spoofed duplicate check cannot pass.
     DB status transitions stay sequential in the caller."""
     def check(item):
+        media_type = media_type_for_item(item)
         ok, why = gallery_s3.validate_stored_object(
-            item.s3_key, item.filename, media_type_for_item(item))
+            item.s3_key, item.filename, media_type)
+        actual_sha = actual_phash = ""
+        if ok and gallery_s3.valid_sha256(
+                getattr(item, "content_sha256", "")):
+            actual_sha, actual_phash = gallery_s3.stored_object_hashes(
+                item.s3_key, media_type)
+            if not actual_sha:
+                ok, why = False, "upload hash could not be verified yet."
+            elif actual_sha != str(item.content_sha256).lower():
+                ok, why = False, "file content hash does not match its type."
         if ok:
             gallery_s3.tag_original(item.s3_key)
-        return item.id, (ok, why)
+        return item.id, (ok, why, actual_sha, actual_phash)
 
     if len(items) <= 1:
         return dict(check(item) for item in items)
     workers = min(8, len(items))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return dict(pool.map(check, items))
+
+
+# ------------------------------------------------ duplicate warning
+DUPLICATE_SIMILAR_DISTANCE = 8
+DUPLICATE_BACKFILL_LIMIT = 20
+DUPLICATE_BACKFILL_BYTES = 300 * 1024 * 1024
+
+
+def _entry_hashes(entry):
+    sha = str((entry or {}).get("content_sha256") or "").lower()
+    phash = str((entry or {}).get("perceptual_hash") or "").lower()
+    return (sha if gallery_s3.valid_sha256(sha) else "",
+            phash if gallery_s3.valid_perceptual_hash(phash) else "")
+
+
+def _duplicate_existing(items):
+    return [m for m in items
+            if getattr(m, "status", "") in ("processing", "uploaded", "ready")
+            and not _is_quarantined(m)
+            and getattr(m, "s3_key", None)]
+
+
+def _duplicate_entries(files):
+    entries = []
+    seen = set()
+    for position, entry in enumerate(files or []):
+        if not isinstance(entry, dict):
+            continue
+        client_index = _client_index(entry, position)
+        if client_index is None or client_index in seen:
+            continue
+        seen.add(client_index)
+        sha, phash = _entry_hashes(entry)
+        entries.append({
+            "client_index": client_index,
+            "filename": secure_filename(entry.get("filename") or "")
+            or str(entry.get("filename") or "file")[:80],
+            "size": _declared_size(entry),
+            "content_sha256": sha,
+            "perceptual_hash": phash,
+            "width": _safe_int(entry.get("width")),
+            "height": _safe_int(entry.get("height")),
+            "allow_duplicates": bool(entry.get("allow_duplicates")),
+        })
+    return entries
+
+
+def _backfill_legacy_hashes(kind, existing, entries):
+    """Bounded legacy hash backfill for duplicate checks.
+
+    Exact: same-size rows missing SHA (catches renamed Shareef-style
+    duplicates). Similar: aspect-compatible photo rows missing dHash.
+    Caps count + bytes and caches results; never scans a whole
+    thousand-photo gallery synchronously."""
+    candidates = {}
+    total = 0
+    sizes = {e["size"] for e in entries
+             if e["content_sha256"] and e["size"] > 0}
+    aspects = [(e["width"] / e["height"]) for e in entries
+               if e["perceptual_hash"] and e["width"] > 0 and e["height"] > 0]
+    rows = sorted(_duplicate_existing(existing),
+                  key=lambda m: str(getattr(m, "created_at", "") or ""))
+    for item in rows:
+        if len(candidates) >= DUPLICATE_BACKFILL_LIMIT:
+            break
+        size = int(getattr(item, "size_bytes", 0) or 0)
+        needs_sha = not gallery_s3.valid_sha256(
+            getattr(item, "content_sha256", ""))
+        needs_phash = (getattr(item, "media_type", "photo") == "photo"
+                       and not gallery_s3.valid_perceptual_hash(
+                           getattr(item, "perceptual_hash", "")))
+        exact_candidate = needs_sha and size in sizes
+        similar_candidate = False
+        if needs_phash and aspects and 0 < size <= MAX_PHOTO_MB * 1024 * 1024:
+            w = int(getattr(item, "width", 0) or 0)
+            h = int(getattr(item, "height", 0) or 0)
+            # Legacy width/height are preview dims; aspect is stable.
+            similar_candidate = bool(
+                w > 0 and h > 0 and any(
+                    abs((w / h) - a) / a <= 0.02 for a in aspects))
+        if not (exact_candidate or similar_candidate):
+            continue
+        if total + max(size, 0) > DUPLICATE_BACKFILL_BYTES and candidates:
+            continue
+        candidates[item.id] = (item, exact_candidate, similar_candidate)
+        total += max(size, 0)
+    if not candidates:
+        return 0
+
+    def fill(pair):
+        item, _exact, similar = pair
+        if similar or (getattr(item, "media_type", "photo") == "photo"
+                       and int(getattr(item, "size_bytes", 0) or 0)
+                       <= MAX_PHOTO_MB * 1024 * 1024):
+            sha, phash = gallery_s3.stored_object_hashes(
+                item.s3_key, getattr(item, "media_type", "photo") or "photo")
+        else:
+            sha, phash = gallery_s3.object_sha256(item.s3_key), ""
+        if sha:
+            item.content_sha256 = sha
+        if phash:
+            item.perceptual_hash = phash
+        if sha or phash:
+            try:
+                _save_fields(kind, item, "content_sha256",
+                             "perceptual_hash")
+            except Exception as exc:
+                log_exception("duplicate_hash_backfill_save_failed", exc,
+                              media_id=item.id)
+        return bool(sha or phash)
+
+    with ThreadPoolExecutor(max_workers=min(4, len(candidates))) as pool:
+        return sum(1 for ok in pool.map(fill, candidates.values()) if ok)
+
+
+def _phash_segments(value):
+    bits = int(value, 16)
+    segments = []
+    shift = 64
+    for length in (8, 7, 7, 7, 7, 7, 7, 7, 7):
+        shift -= length
+        segments.append((len(segments),
+                         (bits >> shift) & ((1 << length) - 1)))
+    return segments
+
+
+def _duplicate_matches(existing, entries):
+    """Exact + similar matches for normalized upload entries.
+
+    Exact uses hash maps. Similar uses 9-segment dHash indexing:
+    distance <=8 guarantees one identical segment, avoiding an
+    all-pairs scan in large galleries/batches."""
+    rows = _duplicate_existing(existing)
+    exact_existing = {}
+    similar_index = {}
+    for item in rows:
+        sha = str(getattr(item, "content_sha256", "") or "").lower()
+        if gallery_s3.valid_sha256(sha):
+            exact_existing.setdefault(sha, item)
+        phash = str(getattr(item, "perceptual_hash", "") or "").lower()
+        if gallery_s3.valid_perceptual_hash(phash):
+            for segment in _phash_segments(phash):
+                similar_index.setdefault(segment, []).append(
+                    ("existing", item, phash))
+    matches = []
+    batch_exact = {}
+    for entry in entries:
+        match = None
+        sha = entry["content_sha256"]
+        if sha and sha in exact_existing:
+            item = exact_existing[sha]
+            match = {"type": "exact", "source": "existing",
+                     "existing_media_id": item.id,
+                     "existing_filename": item.filename or "",
+                     "existing_folder": getattr(item, "folder", "") or "",
+                     "distance": 0}
+        elif sha and sha in batch_exact:
+            first = batch_exact[sha]
+            match = {"type": "exact", "source": "batch",
+                     "existing_media_id": None,
+                     "existing_filename": first["filename"],
+                     "existing_folder": "",
+                     "existing_client_index": first["client_index"],
+                     "distance": 0}
+        elif entry["perceptual_hash"]:
+            candidates = {}
+            for segment in _phash_segments(entry["perceptual_hash"]):
+                for source, ref, phash in similar_index.get(segment, []):
+                    key = (source, getattr(ref, "id", None)
+                           or ref.get("client_index"))
+                    candidates[key] = (source, ref, phash)
+            best = None
+            for source, ref, phash in candidates.values():
+                distance = gallery_s3.perceptual_distance(
+                    entry["perceptual_hash"], phash)
+                if distance is None or distance > DUPLICATE_SIMILAR_DISTANCE:
+                    continue
+                if best is None or distance < best[0]:
+                    best = (distance, source, ref)
+            if best:
+                distance, source, ref = best
+                if source == "existing":
+                    match = {"type": "similar", "source": source,
+                             "existing_media_id": ref.id,
+                             "existing_filename": ref.filename or "",
+                             "existing_folder":
+                                 getattr(ref, "folder", "") or "",
+                             "distance": distance}
+                else:
+                    match = {"type": "similar", "source": source,
+                             "existing_media_id": None,
+                             "existing_filename": ref["filename"],
+                             "existing_folder": "",
+                             "existing_client_index": ref["client_index"],
+                             "distance": distance}
+        if match:
+            matches.append({
+                "client_index": entry["client_index"],
+                "filename": entry["filename"],
+                **match,
+            })
+        # First occurrence becomes the canonical batch reference;
+        # later exact/similar copies point back to it.
+        if sha:
+            batch_exact.setdefault(sha, entry)
+        if entry["perceptual_hash"]:
+            for segment in _phash_segments(entry["perceptual_hash"]):
+                similar_index.setdefault(segment, []).append(
+                    ("batch", entry, entry["perceptual_hash"]))
+    return matches
+
+
+def _duplicate_check_response(kind, existing, files):
+    entries = _duplicate_entries(files)
+    backfilled = _backfill_legacy_hashes(kind, existing, entries)
+    matches = _duplicate_matches(existing, entries)
+    return {
+        "matches": matches,
+        "exact_count": len([m for m in matches if m["type"] == "exact"]),
+        "similar_count": len([m for m in matches
+                              if m["type"] == "similar"]),
+        "checked": len(entries),
+        "legacy_backfilled": backfilled,
+    }
+
+
+@app.post("/api/admin/galleries/<gallery_id>/media/duplicate-check")
+@admin_required("moments")
+def duplicate_check_gallery_media(gallery_id):
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    if getattr(gallery, "status", "active") == "deleting":
+        return jsonify({"error": "This gallery is being deleted."}), 410
+    data = _json_body()
+    files = data.get("files")
+    if not isinstance(files, list) or not files:
+        return jsonify({"error": "No files received."}), 400
+    if len(files) > MAX_PRESIGN_FILES:
+        return jsonify({"error": f"Too many files at once (max {MAX_PRESIGN_FILES})."}), 400
+    limited = _rate_limit_hit_or_429(
+        "duplicate-check", request.current_user.id, 600, 3600)
+    if limited:
+        return limited
+    return jsonify(_duplicate_check_response(
+        "media", _gallery_media(gallery), files))
 
 
 @app.post("/api/admin/galleries/<gallery_id>/media/presign")
@@ -3072,9 +3331,22 @@ def presign_gallery_media(gallery_id):
         existing, store().delete_media))
     if deleted:
         existing = [m for m in existing if m.id not in deleted]
+    duplicate_entries = _duplicate_entries(files)
+    _backfill_legacy_hashes("media", existing, duplicate_entries)
+    duplicate_matches = _duplicate_matches(existing, duplicate_entries)
+    duplicate_by_index = {m["client_index"]: m
+                          for m in duplicate_matches}
+    allow_all_duplicates = bool(data.get("allow_duplicates"))
+    blocked_indexes = {
+        m["client_index"] for m in duplicate_matches
+        if m["type"] == "exact" and not allow_all_duplicates
+        and not next((e["allow_duplicates"] for e in duplicate_entries
+                      if e["client_index"] == m["client_index"]), False)}
     quota = _quota_error(
-        existing, len(files),
-        sum(_declared_size(f) for f in files if isinstance(f, dict)),
+        existing, len(files) - len(blocked_indexes),
+        sum(_declared_size(f) for i, f in enumerate(files)
+            if isinstance(f, dict)
+            and _client_index(f, i) not in blocked_indexes),
         MAX_MEDIA_PER_GALLERY, MAX_GALLERY_BYTES)
     if quota:
         return jsonify({"error": quota}), 413
@@ -3100,6 +3372,15 @@ def presign_gallery_media(gallery_id):
             continue
         seen_indexes.add(client_index)
         filename = secure_filename(raw_name) if isinstance(raw_name, str) else ""
+        duplicate = duplicate_by_index.get(client_index)
+        allow_duplicates = allow_all_duplicates or bool(
+            entry.get("allow_duplicates"))
+        if duplicate and duplicate["type"] == "exact" \
+                and not allow_duplicates:
+            errors.append(
+                f"{filename}: exact duplicate of "
+                f"{duplicate['existing_filename']} — confirm to upload anyway.")
+            continue
         media_type = _media_type_for(filename)
         if media_type is None:
             errors.append(
@@ -3120,9 +3401,13 @@ def presign_gallery_media(gallery_id):
             errors.append(f"{filename}: unsupported file type.")
             continue
         item_folder = _effective_folder(folder_name, media_type)
+        content_sha256, perceptual_hash = _entry_hashes(entry)
         item = GalleryMedia(
             gallery_id=gallery.id, filename=filename, media_type=media_type,
             status="processing", folder=item_folder, size_bytes=size,
+            content_sha256=content_sha256,
+            perceptual_hash=perceptual_hash,
+            duplicate_confirmed=bool(allow_duplicates and duplicate),
             wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
             wm_position=getattr(owner, "wm_default_position", "left") or "left",
         )
@@ -3141,7 +3426,8 @@ def presign_gallery_media(gallery_id):
         store().put_media(item)
         uploads.append(upload)
     status = 201 if uploads else 400
-    return jsonify({"uploads": uploads, "errors": errors}), status
+    return jsonify({"uploads": uploads, "errors": errors,
+                    "duplicates": duplicate_matches}), status
 
 
 @app.post(
@@ -3205,13 +3491,30 @@ def complete_gallery_media(gallery_id):
         [item for _mid, item in candidates
          if item is not None and item.gallery_id == gallery.id],
         lambda item: item.media_type or "photo")
+    existing_exact = {}
+    for row in _duplicate_existing(_gallery_media(gallery)):
+        sha = str(getattr(row, "content_sha256", "") or "").lower()
+        if gallery_s3.valid_sha256(sha):
+            existing_exact.setdefault(sha, []).append(row)
     for media_id, item in candidates:
         if item is None or item.gallery_id != gallery.id:
             errors.append(f"{media_id}: not in this gallery.")
             continue
-        ok, why = validations[item.id]
+        ok, why, actual_sha, actual_phash = validations[item.id]
+        if actual_sha:
+            item.content_sha256 = actual_sha
+        if actual_phash:
+            item.perceptual_hash = actual_phash
+        if ok and actual_sha and not getattr(
+                item, "duplicate_confirmed", False):
+            other = next((row for row in existing_exact.get(actual_sha, [])
+                          if row.id != item.id), None)
+            if other is not None:
+                ok = False
+                why = (f"exact duplicate of {other.filename} — "
+                       "confirm to upload anyway.")
         if not ok:
-            if "not found" in why:
+            if "not found" in why or "could not be verified yet" in why:
                 # Original not visible yet: keep the record in
                 # processing (no failed tile); frontend retries
                 # complete, stale cleanup removes it after 24h if
@@ -3233,8 +3536,10 @@ def complete_gallery_media(gallery_id):
         # lost race, re-read and keep the derivative's result.
         if item.status == "processing":
             item.status = "uploaded"
-            if not _save_fields("media", item, "status",
-                                expected={"status": "processing"}):
+            if not _save_fields(
+                    "media", item, "status", "content_sha256",
+                    "perceptual_hash",
+                    expected={"status": "processing"}):
                 fresh = store().get_media(media_id)
                 if fresh is not None:
                     item = fresh
@@ -3259,6 +3564,12 @@ def complete_gallery_media(gallery_id):
         elif item.media_type == "video" and item.status == "uploaded":
             # Playable now; poster arrives via derivative Lambda.
             pass
+        if actual_sha and not generated_sync:
+            try:
+                _save_fields("media", item, "content_sha256",
+                             "perceptual_hash")
+            except Exception:
+                pass
         if generated_sync:
             if item.status=="ready":
                 item.processing_attempts=0
@@ -3267,7 +3578,8 @@ def complete_gallery_media(gallery_id):
                          "processing_error_code", "quarantined",
                          "wm_variant", "poster_status", "has_logo",
                          "logo_score", "width", "height","processing_attempts",
-                         "s3_thumb_key")
+                         "s3_thumb_key", "content_sha256",
+                         "perceptual_hash")
         saved.append(item)
     return jsonify({
         "media": [gallery_media_payload(p, admin=True) for p in saved],
@@ -3315,6 +3627,8 @@ def upload_gallery_media(gallery_id):
     owner = _gallery_owner(gallery)
     owner_logos = _owner_logo_bytes(owner)
     saved, errors = [], []
+    allow_duplicates = request.form.get("allow_duplicates") in (
+        "1", "true", "yes")
     for f in files:
         filename = secure_filename(f.filename)
         media_type = _media_type_for(filename)
@@ -3325,10 +3639,34 @@ def upload_gallery_media(gallery_id):
             )
             continue
         wm_variant = None
-        if media_type == "photo":
+        content_sha256 = perceptual_hash = ""
+        duplicate = None
+        try:
             f.stream.seek(0)
-            wm_variant = gallery_s3.corner_variant(f.stream.read())
+            raw = f.stream.read()
             f.stream.seek(0)
+            content_sha256 = gallery_s3.sha256_bytes(raw)
+            if media_type == "photo":
+                perceptual_hash = gallery_s3.perceptual_hash_bytes(raw)
+                wm_variant = gallery_s3.corner_variant(raw)
+            entries = [{
+                "client_index": 0, "filename": filename,
+                "size": len(raw), "content_sha256": content_sha256,
+                "perceptual_hash": perceptual_hash,
+                "width": 0, "height": 0, "allow_duplicates": allow_duplicates,
+            }]
+            existing = _gallery_media(gallery) + saved
+            _backfill_legacy_hashes("media", existing, entries)
+            found = _duplicate_matches(existing, entries)
+            duplicate = found[0] if found else None
+        except Exception:
+            duplicate = None
+        if duplicate and duplicate["type"] == "exact" \
+                and not allow_duplicates:
+            errors.append(
+                f"{filename}: exact duplicate of "
+                f"{duplicate['existing_filename']} — confirm to upload anyway.")
+            continue
         try:
             item_folder = _effective_folder(folder_name, media_type)
             up = gallery_s3.upload_media(
@@ -3360,6 +3698,9 @@ def upload_gallery_media(gallery_id):
             poster_status=up.get("poster_status", ""),
             width=int(up.get("width") or 0),
             height=int(up.get("height") or 0),
+            content_sha256=content_sha256,
+            perceptual_hash=perceptual_hash,
+            duplicate_confirmed=bool(allow_duplicates and duplicate),
         )
         store().put_media(item)
         saved.append(item)
@@ -4352,6 +4693,30 @@ def event_qr_png(event_id):
                      download_name=f"{event.slug}-event-qr.png")
 
 
+@app.post("/api/admin/events/<event_id>/media/duplicate-check")
+@app.post("/api/events/<event_id>/media/duplicate-check")
+@admin_required("events")
+def duplicate_check_event_media(event_id):
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    if events_service.is_expired(event):
+        return jsonify({"error": "This event has expired and is "
+                                 "being deleted."}), 410
+    data = _json_body()
+    files = data.get("files")
+    if not isinstance(files, list) or not files:
+        return jsonify({"error": "No files received."}), 400
+    if len(files) > MAX_PRESIGN_FILES:
+        return jsonify({"error": f"Too many files at once (max {MAX_PRESIGN_FILES})."}), 400
+    limited = _rate_limit_hit_or_429(
+        "duplicate-check", request.current_user.id, 600, 3600)
+    if limited:
+        return limited
+    return jsonify(_duplicate_check_response(
+        "event_media", _event_media(event), files))
+
+
 @app.post("/api/admin/events/<event_id>/media/presign")
 @app.post("/api/events/<event_id>/media/presign")
 @admin_required("events")
@@ -4383,9 +4748,22 @@ def presign_event_media(event_id):
         existing, store().delete_event_media))
     if deleted:
         existing = [m for m in existing if m.id not in deleted]
+    duplicate_entries = _duplicate_entries(files)
+    _backfill_legacy_hashes("event_media", existing, duplicate_entries)
+    duplicate_matches = _duplicate_matches(existing, duplicate_entries)
+    duplicate_by_index = {m["client_index"]: m
+                          for m in duplicate_matches}
+    allow_all_duplicates = bool(data.get("allow_duplicates"))
+    blocked_indexes = {
+        m["client_index"] for m in duplicate_matches
+        if m["type"] == "exact" and not allow_all_duplicates
+        and not next((e["allow_duplicates"] for e in duplicate_entries
+                      if e["client_index"] == m["client_index"]), False)}
     quota = _quota_error(
-        existing, len(files),
-        sum(_declared_size(f) for f in files if isinstance(f, dict)),
+        existing, len(files) - len(blocked_indexes),
+        sum(_declared_size(f) for i, f in enumerate(files)
+            if isinstance(f, dict)
+            and _client_index(f, i) not in blocked_indexes),
         MAX_MEDIA_PER_EVENT, MAX_EVENT_BYTES)
     if quota:
         return jsonify({"error": quota}), 413
@@ -4404,6 +4782,15 @@ def presign_event_media(event_id):
             continue
         seen_indexes.add(client_index)
         filename = secure_filename(raw_name) if isinstance(raw_name, str) else ""
+        duplicate = duplicate_by_index.get(client_index)
+        allow_duplicates = allow_all_duplicates or bool(
+            entry.get("allow_duplicates"))
+        if duplicate and duplicate["type"] == "exact" \
+                and not allow_duplicates:
+            errors.append(
+                f"{filename}: exact duplicate of "
+                f"{duplicate['existing_filename']} — confirm to upload anyway.")
+            continue
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         if ext not in events_service.EVENT_IMAGE_EXTS:
             errors.append(
@@ -4419,8 +4806,13 @@ def presign_event_media(event_id):
         if content_type is None:
             errors.append(f"{filename}: unsupported file type.")
             continue
-        item = EventMedia(event_id=event.id, filename=filename,
-                          status="processing", size_bytes=size)
+        content_sha256, perceptual_hash = _entry_hashes(entry)
+        item = EventMedia(
+            event_id=event.id, filename=filename,
+            status="processing", size_bytes=size,
+            content_sha256=content_sha256,
+            perceptual_hash=perceptual_hash,
+            duplicate_confirmed=bool(allow_duplicates and duplicate))
         keys = events_service.build_event_keys(item.id, filename, event.slug)
         item.s3_key = keys["s3_key"]
         item.s3_preview_key = keys["s3_preview_key"]
@@ -4432,7 +4824,8 @@ def presign_event_media(event_id):
             continue
         store().put_event_media(item)
         uploads.append(upload)
-    return jsonify({"uploads": uploads, "errors": errors}), \
+    return jsonify({"uploads": uploads, "errors": errors,
+                    "duplicates": duplicate_matches}), \
         (201 if uploads else 400)
 
 
@@ -4502,13 +4895,31 @@ def complete_event_media(event_id):
         [item for _mid, item in candidates
          if item is not None and item.event_id == event.id],
         lambda item: "photo")
+    existing_exact = {}
+    for row in _duplicate_existing(_event_media(event)):
+        sha = str(getattr(row, "content_sha256", "") or "").lower()
+        if gallery_s3.valid_sha256(sha):
+            existing_exact.setdefault(sha, []).append(row)
     for media_id, item in candidates:
         if item is None or item.event_id != event.id:
             errors.append(f"{media_id}: not in this event.")
             continue
-        ok, why = validations[item.id]
+        ok, why, actual_sha, actual_phash = validations[item.id]
+        if actual_sha:
+            item.content_sha256 = actual_sha
+        if actual_phash:
+            item.perceptual_hash = actual_phash
+        if ok and actual_sha and not getattr(
+                item, "duplicate_confirmed", False):
+            other = next((row for row in existing_exact.get(actual_sha, [])
+                          if row.id != item.id), None)
+            if other is not None:
+                ok = False
+                why = (f"exact duplicate of {other.filename} — "
+                       "confirm to upload anyway.")
         if not ok:
-            if "not found" not in why:
+            if "not found" not in why and \
+                    "could not be verified yet" not in why:
                 # C-01: keep original + row; explicit delete only.
                 item.status = "failed"
                 item.index_status = "failed"
@@ -4519,13 +4930,16 @@ def complete_event_media(event_id):
                 _save_fields("event_media", item, "status",
                              "index_status", "index_error",
                              "processing_error",
-                             "processing_error_code", "quarantined")
+                             "processing_error_code", "quarantined",
+                             "content_sha256", "perceptual_hash")
             errors.append(f"{item.filename}: {why}")
             continue
         if item.status == "processing":
             item.status = "uploaded"
-            if not _save_fields("event_media", item, "status",
-                                expected={"status": "processing"}):
+            if not _save_fields(
+                    "event_media", item, "status", "content_sha256",
+                    "perceptual_hash",
+                    expected={"status": "processing"}):
                 fresh = store().get_event_media(media_id)
                 if fresh is not None:
                     item = fresh

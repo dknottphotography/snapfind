@@ -439,6 +439,11 @@ class GalleryMedia:
     # Magic-byte/size rejects are quarantined in place: original kept
     # for explicit photographer Delete, never deliverable/clean_url.
     quarantined: bool = False
+    # Duplicate warning: exact content + perceptual image hashes.
+    # Empty on legacy rows until bounded backfill/derivative runs.
+    content_sha256: str = ""
+    perceptual_hash: str = ""
+    duplicate_confirmed: bool = False
     reprocess_queued_at: str = None  # async reprocess queued (ISO UTC)
     processing_attempts: int = 0
     # Video poster: "" unknown (legacy, HEAD-checked once per payload)
@@ -540,6 +545,9 @@ class EventMedia:
     processing_error: str = None  # derivative failure reason (status=failed)
     processing_error_code: str = None
     quarantined: bool = False  # magic-byte/size reject; never deliverable
+    content_sha256: str = ""
+    perceptual_hash: str = ""
+    duplicate_confirmed: bool = False
     size_bytes: int = 0  # declared upload size, for storage quotas
     wm_variant: str = None
     has_logo: bool = False
