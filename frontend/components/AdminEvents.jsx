@@ -4,13 +4,15 @@ import SearchBar, { matchesQuery } from "./SearchBar";
 import ShareSheet from "./ShareSheet";
 import Dropdown from "./Dropdown";
 import ConfirmDialog from "./ConfirmDialog";
-import DuplicateWarningDialog from "./DuplicateWarningDialog";
+import DuplicateReportDialog from "./DuplicateWarningDialog";
 import { IconCopy, IconDownload, IconLock, IconRefresh, IconShare } from "./icons";
 import {
   createEvent,
   deleteEvent,
   eventDeleteStatus,
   deleteEventMedia,
+  getEventDuplicates,
+  dismissEventDuplicateGroup,
   listEventMedia,
   listEvents,
   reindexEventMedia,
@@ -125,7 +127,13 @@ export default function AdminEvents({ demoMode = false }) {
   const [mediaLoading, setMediaLoading] = useState(false);
   const [mediaBusyId, setMediaBusyId] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
-  const [duplicateDialog, setDuplicateDialog] = useState(null);
+  const [duplicateReport, setDuplicateReport] = useState(null);
+  const [duplicateReportOpen, setDuplicateReportOpen] = useState(false);
+  const [duplicateReportLoading, setDuplicateReportLoading] = useState(false);
+  const [duplicateReportError, setDuplicateReportError] = useState("");
+  const [duplicateBusyKey, setDuplicateBusyKey] = useState("");
+  const duplicateReportEventRef = useRef(null);
+  const duplicatePollCountRef = useRef(0);
   const [eventSearch, setEventSearch] = useState("");
   const [mediaSearch, setMediaSearch] = useState("");
   const [mediaShown, setMediaShown] = useState(60);
@@ -284,6 +292,79 @@ export default function AdminEvents({ demoMode = false }) {
     /* eslint-disable-next-line */
   }, [media, selectedId, demo]);
 
+
+  const refreshDuplicateReport = async (eventId = selectedId, quiet = false) => {
+    if (!eventId || demo) return null;
+    duplicateReportEventRef.current = eventId;
+    if (!quiet) setDuplicateReportLoading(true);
+    try {
+      const data = await getEventDuplicates(eventId, 20, 0);
+      if (duplicateReportEventRef.current !== eventId) return null;
+      setDuplicateReport(data);
+      setDuplicateReportError("");
+      return data;
+    } catch (err) {
+      if (duplicateReportEventRef.current === eventId && !quiet) {
+        setDuplicateReportError(err.message || "Could not load duplicate report.");
+      }
+      return null;
+    } finally {
+      if (duplicateReportEventRef.current === eventId) {
+        setDuplicateReportLoading(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    duplicatePollCountRef.current = 0;
+    setDuplicateReport(null);
+    setDuplicateReportOpen(false);
+    setDuplicateReportError("");
+    if (selectedId && !demo) refreshDuplicateReport(selectedId, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, demo]);
+
+  useEffect(() => {
+    if (!selectedId || demo || !duplicateReport || duplicateReport.complete) return undefined;
+    if (duplicatePollCountRef.current >= 30) return undefined;
+    const timer = setTimeout(() => {
+      duplicatePollCountRef.current += 1;
+      refreshDuplicateReport(selectedId, true);
+    }, 3000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, demo, duplicateReport]);
+
+  const handleKeepDuplicateGroup = async (group) => {
+    if (!selectedId || duplicateBusyKey) return;
+    setDuplicateBusyKey(`keep:${group.signature}`);
+    setDuplicateReportError("");
+    try {
+      const data = await dismissEventDuplicateGroup(selectedId, group.signature);
+      setDuplicateReport(data);
+      setNote("Kept both — this duplicate group will not show again unless another copy joins it.");
+    } catch (err) {
+      setDuplicateReportError(err.message || "Could not keep both.");
+    } finally {
+      setDuplicateBusyKey("");
+    }
+  };
+
+  const handleDeleteDuplicateCopy = async (group, mediaItem) => {
+    if (!selectedId || duplicateBusyKey) return;
+    setDuplicateBusyKey(`delete:${mediaItem.id}`);
+    setDuplicateReportError("");
+    try {
+      await deleteMediaNow(mediaItem);
+      const data = await getEventDuplicates(selectedId, 20, 0);
+      setDuplicateReport(data);
+    } catch (err) {
+      setDuplicateReportError(err.message || "Could not delete that copy.");
+    } finally {
+      setDuplicateBusyKey("");
+    }
+  };
+
   const handleDeleteMedia = (item) => {
     setConfirmDialog({
       title: "Delete this photo?",
@@ -434,23 +515,11 @@ export default function AdminEvents({ demoMode = false }) {
         const throttledProgress = (p) => { const now = Date.now(); if (p.done >= p.total || now - lastProgressAt >= 500) { lastProgressAt = now; setProgress(p); } };
         const data = await uploadEventPhotosProgress(eventId, files, throttledProgress, {
           isCancelled: () => cancelRef.current.cancelled,
-          onDuplicateWarning: (matches, grouped) => new Promise((resolve) => {
-            setDuplicateDialog({
-              matches, ...grouped,
-              onDecision: (decision) => {
-                setDuplicateDialog(null);
-                resolve(decision);
-              },
-            });
-          }),
           onXhr: (xhr) => cancelRef.current.xhrs.add(xhr),
         });
         if (data.errors.length) {
           setError(data.errors.join(" "));
-          const realErrors = data.errors.filter((e) =>
-            !e.includes("skipped by your choice") &&
-            !e.includes("Duplicate check") &&
-            !e.includes("cancelled at duplicate warning"));
+          const realErrors = data.errors;
           if (realErrors.length) {
             const failed = files.filter((f) =>
               realErrors.some((e) => e.includes(f.name)));
@@ -463,9 +532,11 @@ export default function AdminEvents({ demoMode = false }) {
         }
         setNote(data.cancelled
           ? `Upload cancelled — ${data.uploaded} photo(s) already saved to ${eventName}.`
-          : `${data.uploaded} photo(s) uploaded to ${eventName}. Watermarked previews and face indexing run in the background — guests can search in a few minutes.`);
+          : `${data.uploaded} photo(s) uploaded to ${eventName}. Watermarked previews, face indexing and duplicate checking run in the background — duplicates will be reported here.`);
         await load();
         if (selectedIdRef.current === eventId) await loadMedia(eventId);
+        duplicatePollCountRef.current = 0;
+        setTimeout(() => refreshDuplicateReport(eventId, true), 1500);
       }
     } catch (err) {
       setError(err.message);
@@ -783,7 +854,17 @@ export default function AdminEvents({ demoMode = false }) {
       )}
 
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
-      <DuplicateWarningDialog dialog={duplicateDialog} />
+      <DuplicateReportDialog
+        open={duplicateReportOpen}
+        report={duplicateReport}
+        loading={duplicateReportLoading}
+        error={duplicateReportError}
+        busyKey={duplicateBusyKey}
+        onClose={() => setDuplicateReportOpen(false)}
+        onRefresh={() => refreshDuplicateReport(selectedId)}
+        onKeepBoth={handleKeepDuplicateGroup}
+        onDeleteCopy={handleDeleteDuplicateCopy}
+      />
       <div className="mt-8 grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
         {/* ------- left: create + list ------- */}
         <div className="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
@@ -1451,6 +1532,32 @@ export default function AdminEvents({ demoMode = false }) {
                     <IconRefresh size={15} /> Refresh
                   </button>
                 </div>
+                {!demo && duplicateReport && (duplicateReport.group_count > 0 || !duplicateReport.complete) && (
+                  <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[rgba(82,19,36,0.22)] bg-peach px-4 py-3 text-sm text-wine">
+                    <span>
+                      <strong>
+                        {duplicateReport.group_count > 0
+                          ? `Duplicates found: ${duplicateReport.exact_group_count} exact group${duplicateReport.exact_group_count === 1 ? "" : "s"}, ${duplicateReport.similar_group_count} similar`
+                          : "Checking duplicates in background"}
+                      </strong>
+                      {!duplicateReport.complete && (
+                        <span className="block text-[12px] font-medium">
+                          {duplicateReport.checked}/{duplicateReport.total} photos checked
+                        </span>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDuplicateReportOpen(true);
+                        refreshDuplicateReport(selected.id);
+                      }}
+                      className="inline-flex min-h-[44px] items-center rounded-full bg-wine px-4 text-[12px] font-bold text-white"
+                    >
+                      Review duplicates
+                    </button>
+                  </div>
+                )}
                 {media.length > 0 && (
                   <SearchBar className="mt-4 max-w-md" id="event-media-search"
                     value={mediaSearch} onChange={(v) => { setMediaSearch(v); setMediaShown(60); }} shortcut={false}

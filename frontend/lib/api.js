@@ -862,173 +862,26 @@ export const filterGalleryUploadFiles = (files) =>
 export const filterEventUploadFiles = (files) =>
   filterUploadFiles(files, "event");
 
-// Duplicate warning: exact SHA-256 + conservative 64-bit dHash.
-// Hashing yields between files and runs 3-wide so bulk selection
-// does not freeze the studio; failure fails open with a notice.
-export async function sha256File(file) {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle || !file?.arrayBuffer) return "";
-  const digest = await subtle.digest("SHA-256", await file.arrayBuffer());
-  return [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+// Duplicate report: uploads finish first. The admin report is
+// fetched quietly afterwards; no hashing or duplicate check runs
+// in the upload critical path.
+export const getGalleryDuplicates = (galleryId, limit = 20, offset = 0) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/duplicates?limit=${limit}&offset=${offset}`);
 
-export function dHashFromGrayscale(pixels, width = 9, height = 8) {
-  if (!pixels || width < 2 || height < 1) return "";
-  let bits = 0n;
-  for (let row = 0; row < 8; row++) {
-    const y = Math.min(height - 1, Math.floor((row * height) / 8));
-    for (let col = 0; col < 8; col++) {
-      const x1 = Math.min(width - 1, Math.floor((col * width) / 9));
-      const x2 = Math.min(width - 1, Math.floor(((col + 1) * width) / 9));
-      bits = (bits << 1n) |
-        (pixels[y * width + x1] > pixels[y * width + x2] ? 1n : 0n);
-    }
-  }
-  return bits.toString(16).padStart(16, "0");
-}
+export const dismissGalleryDuplicateGroup = (galleryId, signature) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/duplicates/dismiss`, {
+    method: "POST",
+    body: { signature },
+  });
 
-export async function perceptualHashFile(file) {
-  if (typeof createImageBitmap !== "function") {
-    return { perceptual_hash: "", width: 0, height: 0 };
-  }
-  let bitmap;
-  try {
-    try {
-      bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-    } catch {
-      bitmap = await createImageBitmap(file);
-    }
-    const canvas = typeof OffscreenCanvas === "function"
-      ? new OffscreenCanvas(9, 8)
-      : document.createElement("canvas");
-    canvas.width = 9;
-    canvas.height = 8;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(bitmap, 0, 0, 9, 8);
-    const data = ctx.getImageData(0, 0, 9, 8).data;
-    const gray = [];
-    for (let i = 0; i < data.length; i += 4) {
-      gray.push(Math.round(
-        data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114));
-    }
-    return {
-      perceptual_hash: dHashFromGrayscale(gray, 9, 8),
-      width: bitmap.width || 0,
-      height: bitmap.height || 0,
-    };
-  } catch {
-    return { perceptual_hash: "", width: 0, height: 0 };
-  } finally {
-    bitmap?.close?.();
-  }
-}
+export const getEventDuplicates = (eventId, limit = 20, offset = 0) =>
+  api(`/api/admin/events/${encodeURIComponent(eventId)}/duplicates?limit=${limit}&offset=${offset}`);
 
-export async function prepareDuplicateMetadata(files, kind, onProgress) {
-  const metadata = new Map();
-  const list = [...(files || [])];
-  let next = 0;
-  let done = 0;
-  let failures = 0;
-  const worker = async () => {
-    while (next < list.length) {
-      const file = list[next++];
-      const ext = fileExtension(file);
-      const isPhoto = kind === "event"
-        ? EVENT_IMAGE_EXTS.has(ext) : GALLERY_IMAGE_EXTS.has(ext);
-      const isVideo = kind !== "event" && GALLERY_VIDEO_EXTS.has(ext);
-      const shouldHash = isPhoto || (isVideo && file.size <= 100 * 1024 * 1024);
-      let meta = { content_sha256: "", perceptual_hash: "", width: 0, height: 0 };
-      if (shouldHash) {
-        try {
-          meta.content_sha256 = await sha256File(file);
-          if (!meta.content_sha256) failures += 1;
-          if (isPhoto) meta = { ...meta, ...(await perceptualHashFile(file)) };
-        } catch {
-          failures += 1;
-        }
-      }
-      metadata.set(file, meta);
-      done += 1;
-      onProgress?.({
-        phase: "checking-duplicates", done, total: list.length,
-        fileName: `Checking duplicates… ${done}/${list.length}`,
-        loadedBytes: 0, totalBytes: 1,
-      });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(3, list.length) }, () => worker()));
-  return { metadata, failures };
-}
-
-export function groupDuplicateMatches(matches) {
-  const exact = (matches || []).filter((m) => m.type === "exact");
-  const similar = (matches || []).filter((m) => m.type === "similar");
-  return { exact, similar, total: exact.length + similar.length };
-}
-
-export function applyDuplicateDecision(files, matches, decision) {
-  const flagged = new Set((matches || []).map((m) => m.client_index));
-  if (decision === "cancel") {
-    return { files: [], skipped: 0, cancelled: true, allowDuplicates: false };
-  }
-  if (decision === "upload") {
-    return { files: [...files], skipped: 0, cancelled: false, allowDuplicates: true };
-  }
-  const kept = files.filter((_, index) => !flagged.has(index));
-  return {
-    files: kept, skipped: files.length - kept.length,
-    cancelled: false, allowDuplicates: false,
-  };
-}
-
-async function resolveDuplicateDecision(path, list, kind, hooks, onProgress) {
-  if (!list.length) {
-    return { files: list, metadata: new Map(), matches: [], skipped: 0,
-             cancelled: false, allowDuplicates: false, notice: "" };
-  }
-  try {
-    const { metadata, failures } = await prepareDuplicateMetadata(
-      list, kind, onProgress);
-    const matches = [];
-    for (let start = 0; start < list.length; start += 100) {
-      const chunk = list.slice(start, start + 100);
-      const data = await api(path, {
-        method: "POST",
-        body: { files: chunk.map((file, offset) => ({
-          filename: file.name, size: file.size,
-          client_index: start + offset,
-          ...(metadata.get(file) || {}),
-        })) },
-      });
-      matches.push(...(data.matches || []));
-    }
-    if (!matches.length) {
-      return { files: list, metadata, matches, skipped: 0,
-               cancelled: false, allowDuplicates: false,
-               notice: failures
-                 ? "Duplicate check was unavailable for some files; upload continued."
-                 : "" };
-    }
-    const decision = hooks?.onDuplicateWarning
-      ? await hooks.onDuplicateWarning(matches, groupDuplicateMatches(matches))
-      : "skip";
-    const applied = applyDuplicateDecision(list, matches, decision);
-    return { ...applied, metadata, matches,
-             notice: failures
-               ? "Duplicate check was unavailable for some files."
-               : "" };
-  } catch (err) {
-    // Fail open: a duplicate-check outage must not block a wedding
-    // upload. Backend exact enforcement is explicitly bypassed only
-    // for this unavailable-check path, with a visible notice.
-    return { files: list, metadata: new Map(), matches: [], skipped: 0,
-             cancelled: false, allowDuplicates: true,
-             notice: `Duplicate check unavailable (${err.message || "network error"}); upload continued.` };
-  }
-}
+export const dismissEventDuplicateGroup = (eventId, signature) =>
+  api(`/api/admin/events/${encodeURIComponent(eventId)}/duplicates/dismiss`, {
+    method: "POST",
+    body: { signature },
+  });
 
 export const isTransientUploadError = (err) => {
   const status = err?.status || 0;
@@ -1222,14 +1075,7 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
   const allMedia = [];
   let mediaCount = null;
   const errors = filtered.message ? [filtered.message] : [];
-  const duplicateState = await resolveDuplicateDecision(
-    `/api/admin/galleries/${encodeURIComponent(galleryId)}/media/duplicate-check`,
-    list, "gallery", hooks, onProgress);
-  list = duplicateState.files;
-  if (duplicateState.notice) errors.push(duplicateState.notice);
-  if (duplicateState.skipped) {
-    errors.push(`${duplicateState.skipped} duplicate/similar file(s) skipped by your choice.`);
-  }
+  // Upload all first; duplicate report is checked after processing.
   let done = 0;
   const totalBytes = list.reduce((sum, f) => sum + (f.size || 0), 0);
   let completedBytes = 0;
@@ -1255,15 +1101,8 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
     media: allMedia,
     gallery_media_count: mediaCount,
     errors,
-    duplicates_skipped: duplicateState.skipped,
-    duplicate_matches: duplicateState.matches,
     ...(cancelled ? { cancelled: true } : {}),
   });
-  if (duplicateState.cancelled) {
-    errors.push("Upload cancelled at duplicate warning.");
-    return result(true);
-  }
-
   for (let start = 0; start < list.length; start += uploadBatchSize()) {
     if (isCancelled()) return result(true);
     const batch = list.slice(start, start + uploadBatchSize());
@@ -1276,13 +1115,11 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
           method: "POST",
           body: {
             folder: folder || "",
-            allow_duplicates: duplicateState.allowDuplicates,
             files: batch.map((f, client_index) => ({
               filename: f.name,
               content_type: f.type || "application/octet-stream",
               size: f.size,
               client_index,
-              ...(duplicateState.metadata.get(f) || {}),
             })),
           },
         }
@@ -1575,20 +1412,7 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
   const filtered = filterEventUploadFiles(files);
   let list = filtered.accepted;
   const errors = filtered.message ? [filtered.message] : [];
-  const duplicateState = await resolveDuplicateDecision(
-    `/api/admin/events/${encodeURIComponent(eventId)}/media/duplicate-check`,
-    list, "event", hooks, onProgress);
-  list = duplicateState.files;
-  if (duplicateState.notice) errors.push(duplicateState.notice);
-  if (duplicateState.skipped) {
-    errors.push(`${duplicateState.skipped} duplicate/similar file(s) skipped by your choice.`);
-  }
-  if (duplicateState.cancelled) {
-    errors.push("Upload cancelled at duplicate warning.");
-    return { uploaded: 0, errors, cancelled: true,
-             duplicates_skipped: 0,
-             duplicate_matches: duplicateState.matches };
-  }
+  // Upload all first; duplicate report is checked after processing.
   let uploaded = 0;
   let done = 0;
   const totalBytes = list.reduce((sum, f) => sum + (f.size || 0), 0);
@@ -1618,13 +1442,11 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
         {
           method: "POST",
           body: {
-            allow_duplicates: duplicateState.allowDuplicates,
             files: batch.map((f, client_index) => ({
               filename: f.name,
               content_type: f.type || "application/octet-stream",
               size: f.size,
               client_index,
-              ...(duplicateState.metadata.get(f) || {}),
             })),
           },
         }
@@ -1697,9 +1519,7 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
       return { uploaded, errors, cancelled: true };
   }
 
-  return { uploaded, errors,
-           duplicates_skipped: duplicateState.skipped,
-           duplicate_matches: duplicateState.matches };
+  return { uploaded, errors, };
 }
 
 // ---------- admin: Events uploaded photos grid ----------

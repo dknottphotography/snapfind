@@ -147,35 +147,46 @@ assert.deepEqual(completed.media, []);
 assert.equal(fetchCount, 2);
 
 
-// Duplicate warning: hash, dHash, grouping, decisions, mixed bulk.
-const blobA = new Blob(["same-photo-bytes"]);
-const blobB = new Blob(["same-photo-bytes"]);
-assert.equal(await api.sha256File(blobA), await api.sha256File(blobB));
-assert.match(await api.sha256File(blobA), /^[0-9a-f]{64}$/);
-const gradient = [];
-for (let y = 0; y < 8; y++) for (let x = 0; x < 9; x++) gradient.push(x * 20);
-const reverse = gradient.map((v) => 255 - v);
-assert.equal(api.dHashFromGrayscale(gradient), "0000000000000000");
-assert.equal(api.dHashFromGrayscale(reverse), "ffffffffffffffff");
-const matches = [
-  { client_index: 1, type: "exact", filename: "copy.jpg" },
-  { client_index: 3, type: "similar", filename: "resized.jpg" },
-];
-assert.deepEqual(
-  (({ exact, similar, total }) => [exact.length, similar.length, total])(
-    api.groupDuplicateMatches(matches)), [1, 1, 2]);
-const mixed = [file("new-a.jpg"), file("copy.jpg"), file("new-b.jpg"),
-               file("resized.jpg"), file("new-c.jpg")];
-let decision = api.applyDuplicateDecision(mixed, matches, "skip");
-assert.deepEqual(decision.files.map((f) => f.name),
-                 ["new-a.jpg", "new-b.jpg", "new-c.jpg"]);
-assert.equal(decision.skipped, 2);
-decision = api.applyDuplicateDecision(mixed, matches, "upload");
-assert.equal(decision.files.length, 5);
-assert.equal(decision.allowDuplicates, true);
-decision = api.applyDuplicateDecision(mixed, matches, "cancel");
-assert.equal(decision.cancelled, true);
-assert.equal(decision.files.length, 0);
+// Duplicate report: upload first, no pre-upload hash/check/dialog.
+assert.ok(!source.includes("Checking duplicates"));
+assert.ok(!source.includes("duplicate-check"));
+assert.ok(!source.includes("onDuplicateWarning"));
+assert.ok(!source.includes("resolveDuplicateDecision"));
+assert.ok(!source.includes("prepareDuplicateMetadata"));
+assert.match(source, /Upload all first; duplicate report is checked after processing/);
+assert.match(source, /getGalleryDuplicates/);
+assert.match(source, /dismissGalleryDuplicateGroup/);
+assert.match(source, /getEventDuplicates/);
+assert.match(source, /dismissEventDuplicateGroup/);
+
+const dialogSource = fs.readFileSync(
+  path.join(here, "../components/DuplicateWarningDialog.jsx"), "utf8");
+for (const label of [
+  "Duplicate report", "Duplicates found:", "Exact duplicate",
+  "Similar photos", "Keep both", "Delete this copy", "Delete copy",
+  "Preview unavailable", "Tap to enlarge", "Back to report",
+  "Checking duplicates in background", "grid grid-cols-2",
+  "object-contain", "sticky bottom-0", "loading=\"lazy\"",
+  "suggested_keep_id", "Duplicate copy",
+]) {
+  assert.ok(dialogSource.includes(label), `dialog missing ${label}`);
+}
+assert.ok(!dialogSource.includes("Skip duplicates"));
+assert.ok(!dialogSource.includes("Upload anyway"));
+
+const adminSourceForDuplicates = fs.readFileSync(
+  path.join(here, "../pages/admin.jsx"), "utf8");
+assert.ok(!adminSourceForDuplicates.includes("onDuplicateWarning"));
+assert.ok(!adminSourceForDuplicates.includes("checking-duplicates"));
+assert.match(adminSourceForDuplicates, /Review duplicates/);
+assert.match(adminSourceForDuplicates, /Duplicates found:/);
+assert.match(adminSourceForDuplicates, /refreshDuplicateReport/);
+
+const eventsSource = fs.readFileSync(
+  path.join(here, "../components/AdminEvents.jsx"), "utf8");
+assert.ok(!eventsSource.includes("onDuplicateWarning"));
+assert.match(eventsSource, /Review duplicates/);
+assert.match(eventsSource, /getEventDuplicates|refreshDuplicateReport/);
 
 // Re-upload banner dismissal: X, 44px target, optimistic hide,
 // exact displayed entries, and restore on API failure.
@@ -189,4 +200,4 @@ assert.match(adminSource, /dismissGalleryReupload\(galleryId, entries\)/);
 assert.match(adminSource, /Could not dismiss the re-upload notice/);
 assert.match(source, /\/reupload-dismiss/);
 
-console.log("upload reliability + duplicate warning + re-upload dismiss frontend tests passed");
+console.log("upload reliability + duplicate report + re-upload dismiss frontend tests passed");
