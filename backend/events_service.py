@@ -295,6 +295,13 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         raise GalleryStorageError(
             "This file's content does not match its photo type.",
             error_code="invalid_type", permanent=True)
+    claimed_sha = str(getattr(media, "content_sha256", "") or "").lower()
+    media.content_sha256 = gallery_s3.sha256_bytes(data)
+    if gallery_s3.valid_sha256(claimed_sha) and \
+            claimed_sha != media.content_sha256:
+        raise GalleryStorageError(
+            "This file's content hash does not match the upload check.",
+            error_code="invalid_type", permanent=True)
 
     # Decode once for corner + detect + derivatives (was 3x).
     _probe = None
@@ -304,6 +311,8 @@ def process_event_media(store, event, media, force_reindex: bool = False):
             gallery_s3.open_image_checked(data, allow_truncated=True))
     except Exception:
         _probe = None
+    if _probe is not None:
+        media.perceptual_hash = gallery_s3.perceptual_hash_image(_probe)
     variant = gallery_s3.corner_variant(data, img=_probe)
     try:
         detected, score, _pos = gallery_s3.detect_existing_logo(_probe)
@@ -383,6 +392,8 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         "index_error": media.index_error, "face_count": media.face_count,
         "face_ids": media.face_ids, "wm_variant": media.wm_variant,
         "has_logo": media.has_logo, "logo_score": media.logo_score,
+        "content_sha256": getattr(media, "content_sha256", "") or "",
+        "perceptual_hash": getattr(media, "perceptual_hash", "") or "",
         "quarantined": False,
     })
     return media

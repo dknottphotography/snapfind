@@ -42,7 +42,9 @@ def _mark_failed(store, item, exc, attempts):
             "processing_error_code": code,
             "quarantined": code in ("invalid_type", "upload_rejected"),
             "reprocess_queued_at": None,
-            "processing_attempts": attempts})
+            "processing_attempts": attempts,
+            "content_sha256": getattr(item, "content_sha256", "") or "",
+            "perceptual_hash": getattr(item, "perceptual_hash", "") or ""})
     except Exception as store_exc:
         log_exception("failed_record_failed", store_exc,
                       media_id=item.id)
@@ -113,6 +115,8 @@ def _process_gallery_media(store, item, force=False):
             "s3_thumb_key": getattr(item, "s3_thumb_key", None),
             "width": int(getattr(item, "width", 0) or 0),
             "height": int(getattr(item, "height", 0) or 0),
+            "content_sha256": getattr(item, "content_sha256", "") or "",
+            "perceptual_hash": getattr(item, "perceptual_hash", "") or "",
         }
         if variant:
             fields["wm_variant"] = variant

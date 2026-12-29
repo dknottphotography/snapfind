@@ -36,6 +36,7 @@ Config (env only, secrets never logged):
 Pure AWS since 2026-12-18: in Lambda the execution role supplies
 credentials; locally AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY may be set.
 """
+import hashlib
 import io
 import json
 import mimetypes
@@ -134,6 +135,103 @@ def open_image_checked(image_bytes: bytes, allow_truncated=False):
     else:
         img.load()
     return img
+
+
+def valid_sha256(value) -> bool:
+    return bool(re.fullmatch(r"[0-9a-f]{64}", str(value or "").lower()))
+
+
+def valid_perceptual_hash(value) -> bool:
+    return bool(re.fullmatch(r"[0-9a-f]{16}", str(value or "").lower()))
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data or b"").hexdigest()
+
+
+def perceptual_hash_image(img) -> str:
+    """64-bit dHash (9x8 grayscale gradient), hex encoded.
+
+    Conservative duplicate/similar signal: resized/recompressed
+    copies stay close; unrelated wedding poses normally differ by
+    many bits. Orientation must already be normalized by caller."""
+    try:
+        from PIL import Image
+        gray = img.convert("L").resize((9, 8), Image.LANCZOS)
+        px = list(gray.getdata())
+        bits = 0
+        for row in range(8):
+            base = row * 9
+            for col in range(8):
+                bits = (bits << 1) | (1 if px[base + col] > px[base + col + 1] else 0)
+        return f"{bits:016x}"
+    except Exception:
+        return ""
+
+
+def perceptual_hash_bytes(data: bytes) -> str:
+    try:
+        from PIL import ImageOps
+        img = ImageOps.exif_transpose(
+            open_image_checked(data, allow_truncated=True))
+        return perceptual_hash_image(img)
+    except Exception:
+        return ""
+
+
+def perceptual_distance(a: str, b: str):
+    if not valid_perceptual_hash(a) or not valid_perceptual_hash(b):
+        return None
+    return bin(int(a, 16) ^ int(b, 16)).count("1")
+
+
+def object_sha256(key: str) -> str:
+    """Streaming SHA-256 of an S3 object; '' on any failure."""
+    if not key or not configured():
+        return ""
+    try:
+        body = get_client().get_object(
+            Bucket=bucket_name(), Key=key)["Body"]
+        digest = hashlib.sha256()
+        chunks = body.iter_chunks(1024 * 1024) \
+            if hasattr(body, "iter_chunks") else None
+        if chunks is not None:
+            for chunk in chunks:
+                if chunk:
+                    digest.update(chunk)
+        else:
+            while True:
+                chunk = body.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return digest.hexdigest()
+    except Exception:
+        return ""
+
+
+def file_sha256(path: str) -> str:
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except Exception:
+        return ""
+
+
+def stored_object_hashes(key: str, media_type: str):
+    """Actual hashes from stored bytes. Photos return SHA+dHash;
+    videos return streaming SHA only."""
+    if media_type == "photo":
+        try:
+            data = get_client().get_object(
+                Bucket=bucket_name(), Key=key)["Body"].read()
+        except Exception:
+            return "", ""
+        return sha256_bytes(data), perceptual_hash_bytes(data)
+    return object_sha256(key), ""
 
 
 class GalleryStorageError(Exception):
@@ -1606,6 +1704,12 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
             raise GalleryStorageError(
                 "This file's content does not match its photo type.",
                 error_code="invalid_type", permanent=True)
+        claimed_sha = str(getattr(media, "content_sha256", "") or "").lower()
+        media.content_sha256 = sha256_bytes(data)
+        if valid_sha256(claimed_sha) and claimed_sha != media.content_sha256:
+            raise GalleryStorageError(
+                "This file's content hash does not match the upload check.",
+                error_code="invalid_type", permanent=True)
         position = getattr(media, "wm_position", None) or "left"
         # Decode ONCE (was 3 full decodes: corner, detect,
         # derivatives — seconds per large photo).
@@ -1615,6 +1719,8 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
             decoded = _Ops.exif_transpose(open_image_checked(data, allow_truncated=True))
         except Exception:
             decoded = None  # make_photo_derivatives raises curated error
+        if decoded is not None:
+            media.perceptual_hash = perceptual_hash_image(decoded)
         variant = corner_variant(data, position, img=decoded)
         # Existing-logo detection on the ORIGINAL (pre-edit): if the
         # photo already carries the DKNOTT logo, don't print a second.
@@ -1675,6 +1781,13 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
         fd, tmp_path = tempfile.mkstemp(suffix=suffix)
         os.close(fd)
         client.download_file(bucket_name(), media.s3_key, tmp_path)
+        claimed_sha = str(getattr(media, "content_sha256", "") or "").lower()
+        media.content_sha256 = file_sha256(tmp_path)
+        if valid_sha256(claimed_sha) and media.content_sha256 and \
+                claimed_sha != media.content_sha256:
+            raise GalleryStorageError(
+                "This file's content hash does not match the upload check.",
+                error_code="invalid_type", permanent=True)
         poster = extract_video_poster(tmp_path)
     except Exception:
         poster = None

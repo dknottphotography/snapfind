@@ -146,4 +146,35 @@ const completed = await api.completeUploadWithRetry(
 assert.deepEqual(completed.media, []);
 assert.equal(fetchCount, 2);
 
-console.log("upload reliability frontend tests passed");
+
+// Duplicate warning: hash, dHash, grouping, decisions, mixed bulk.
+const blobA = new Blob(["same-photo-bytes"]);
+const blobB = new Blob(["same-photo-bytes"]);
+assert.equal(await api.sha256File(blobA), await api.sha256File(blobB));
+assert.match(await api.sha256File(blobA), /^[0-9a-f]{64}$/);
+const gradient = [];
+for (let y = 0; y < 8; y++) for (let x = 0; x < 9; x++) gradient.push(x * 20);
+const reverse = gradient.map((v) => 255 - v);
+assert.equal(api.dHashFromGrayscale(gradient), "0000000000000000");
+assert.equal(api.dHashFromGrayscale(reverse), "ffffffffffffffff");
+const matches = [
+  { client_index: 1, type: "exact", filename: "copy.jpg" },
+  { client_index: 3, type: "similar", filename: "resized.jpg" },
+];
+assert.deepEqual(
+  (({ exact, similar, total }) => [exact.length, similar.length, total])(
+    api.groupDuplicateMatches(matches)), [1, 1, 2]);
+const mixed = [file("new-a.jpg"), file("copy.jpg"), file("new-b.jpg"),
+               file("resized.jpg"), file("new-c.jpg")];
+let decision = api.applyDuplicateDecision(mixed, matches, "skip");
+assert.deepEqual(decision.files.map((f) => f.name),
+                 ["new-a.jpg", "new-b.jpg", "new-c.jpg"]);
+assert.equal(decision.skipped, 2);
+decision = api.applyDuplicateDecision(mixed, matches, "upload");
+assert.equal(decision.files.length, 5);
+assert.equal(decision.allowDuplicates, true);
+decision = api.applyDuplicateDecision(mixed, matches, "cancel");
+assert.equal(decision.cancelled, true);
+assert.equal(decision.files.length, 0);
+
+console.log("upload reliability + duplicate warning frontend tests passed");

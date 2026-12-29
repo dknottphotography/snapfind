@@ -9,6 +9,7 @@ import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchB
 import ShareSheet from "../components/ShareSheet";
 import Dropdown from "../components/Dropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
+import DuplicateWarningDialog from "../components/DuplicateWarningDialog";
 import { qrPngDataUrl } from "../lib/qrcode";
 import CoverImage from "../components/CoverImage";
 import DpCropEditor, { DpCropPreview } from "../components/DpCrop";
@@ -333,6 +334,7 @@ export default function AdminPage() {
   const [previewStatus, setPreviewStatus] = useState("idle"); // loading|ready|error
   const [previewNote, setPreviewNote] = useState("");
   const [confirmDialog, setConfirmDialog] = useState(null);
+  const [duplicateDialog, setDuplicateDialog] = useState(null);
   const previewQueueRef = useRef([]);
   const wmEditingIdRef = useRef(null);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -1636,13 +1638,23 @@ export default function AdminPage() {
           const pct = p.totalBytes > 0 ? Math.round((p.loadedBytes / p.totalBytes) * 100) : 0;
           // Progress state re-renders the studio: at most ~2x/sec
           // and only when the visible percent/count actually moves.
-          if (!complete && (now - lastProgressAt < 500 || pct === lastProgressPct)) return;
+          if (!complete && (now - lastProgressAt < 500 ||
+              (p.phase !== "checking-duplicates" && pct === lastProgressPct))) return;
           lastProgressAt = now;
           lastProgressPct = pct;
           setGalleryProgress({ ...p });
         },
         {
           isCancelled: () => galleryCancelRef.current,
+          onDuplicateWarning: (matches, grouped) => new Promise((resolve) => {
+            setDuplicateDialog({
+              matches, ...grouped,
+              onDecision: (decision) => {
+                setDuplicateDialog(null);
+                resolve(decision);
+              },
+            });
+          }),
           onXhr: (xhr) => {
             galleryXhrRef.current.add(xhr);
             xhr.addEventListener("loadend", () =>
@@ -4272,6 +4284,7 @@ label,
         {/* Root-level confirm: User access actions must work even when
             the gallery workspace is not on screen. */}
         <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
+        <DuplicateWarningDialog dialog={duplicateDialog} />
         {downloadState && (
           <div role="status" className="fixed bottom-5 left-1/2 z-[65] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-[20px] bg-ink px-5 py-3.5 text-ivory shadow-float">
             <div className="min-w-0 flex-1">
