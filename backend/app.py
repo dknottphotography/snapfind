@@ -1008,36 +1008,68 @@ def _media_counts(items):
     return counts
 
 
-def _reupload_entries(gallery):
+def _parse_reupload_entries(raw):
     out=[]
-    for e in _json_list(getattr(gallery,"reupload_json","[]")):
+    seen=set()
+    for e in _json_list(raw):
         if isinstance(e,dict) and e.get("filename"):
-            out.append({"filename":str(e["filename"]),"folder":str(e.get("folder") or "")})
+            entry={"filename":str(e["filename"]),"folder":str(e.get("folder") or "")}
         elif isinstance(e,str) and e:
-            out.append({"filename":e,"folder":""})
+            entry={"filename":e,"folder":""}
+        else:
+            continue
+        key=(entry["filename"],entry["folder"])
+        if key not in seen:
+            out.append(entry); seen.add(key)
     return out
 
-def _remember_reupload(gallery, items):
-    entries=_reupload_entries(gallery); seen={(e["filename"],e["folder"]) for e in entries}
-    for item in items:
-        e={"filename":item.filename or "photo","folder":item.folder or ""}
-        if (e["filename"],e["folder"]) not in seen:
-            entries.append(e);seen.add((e["filename"],e["folder"]))
-    gallery.reupload_json=json.dumps(entries[-500:])
-    try:_save_fields("galleries",gallery,"reupload_json")
+def _reupload_entries(gallery):
+    return _parse_reupload_entries(getattr(gallery,"reupload_json","[]"))
+
+def _dismissed_reupload_entries(gallery):
+    return _parse_reupload_entries(
+        getattr(gallery,"reupload_dismissed_json","[]"))
+
+def _reupload_key(entry):
+    return (str(entry.get("filename") or ""),
+            str(entry.get("folder") or ""))
+
+def _save_reupload_notice(gallery):
+    try:
+        _save_fields("galleries",gallery,
+                     "reupload_json","reupload_dismissed_json")
     except Exception as exc:
         log_exception("reupload_notice_failed", exc,
                       gallery_id=gallery.id)
+
+def _remember_reupload(gallery, items):
+    """Record a fresh failure and clear any earlier dismissal for
+    that filename+folder, so a repeat failure shows the banner."""
+    entries=_reupload_entries(gallery)
+    seen={_reupload_key(e) for e in entries}
+    fresh_keys=set()
+    for item in items:
+        e={"filename":item.filename or "photo","folder":item.folder or ""}
+        fresh_keys.add(_reupload_key(e))
+        if _reupload_key(e) not in seen:
+            entries.append(e);seen.add(_reupload_key(e))
+    dismissed=[e for e in _dismissed_reupload_entries(gallery)
+               if _reupload_key(e) not in fresh_keys]
+    gallery.reupload_json=json.dumps(entries[-500:])
+    gallery.reupload_dismissed_json=json.dumps(dismissed[-500:])
+    _save_reupload_notice(gallery)
     return entries
 
 def _forget_reupload(gallery, filename):
-    entries=[e for e in _reupload_entries(gallery) if e["filename"]!=filename]
-    if len(entries)!=len(_reupload_entries(gallery)):
+    entries=[e for e in _reupload_entries(gallery)
+             if e["filename"]!=filename]
+    dismissed=[e for e in _dismissed_reupload_entries(gallery)
+               if e["filename"]!=filename]
+    if (len(entries)!=len(_reupload_entries(gallery))
+            or len(dismissed)!=len(_dismissed_reupload_entries(gallery))):
         gallery.reupload_json=json.dumps(entries)
-        try:_save_fields("galleries",gallery,"reupload_json")
-        except Exception as exc:
-            log_exception("reupload_notice_failed", exc,
-                          gallery_id=gallery.id)
+        gallery.reupload_dismissed_json=json.dumps(dismissed)
+        _save_reupload_notice(gallery)
 
 def _mark_failed_media(gallery, item, error=None, quarantined=None):
     """C-01: permanent/exhausted failure keeps original + row.
@@ -1082,17 +1114,36 @@ def _is_permanent_failed(item):
 
 
 def _failed_reupload_entries(gallery, items=None):
-    """M-03: derive re-upload list from failed rows (no race on
-    gallery.reupload_json), merged with any legacy entries."""
-    entries = _reupload_entries(gallery)
-    seen = {(e["filename"], e["folder"]) for e in entries}
+    """Visible re-upload notice: legacy entries merged with
+    permanent failed rows, minus photographer-dismissed entries.
+
+    Dismissal never deletes/changes the failed row or original.
+    A later failure clears dismissal in _remember_reupload /
+    derivative _mark_failed, so the notice reappears then."""
+    dismissed={_reupload_key(e)
+               for e in _dismissed_reupload_entries(gallery)}
+    failed_keys=set()
+    ready_keys=set()
+    derived=[]
     for m in (items or []):
+        key=(m.filename or "photo", m.folder or "")
         if _is_permanent_failed(m):
-            e = {"filename": m.filename or "photo",
-                 "folder": m.folder or ""}
-            if (e["filename"], e["folder"]) not in seen:
-                entries.append(e)
-                seen.add((e["filename"], e["folder"]))
+            failed_keys.add(key)
+            derived.append({"filename":key[0],"folder":key[1]})
+        elif (getattr(m,"status","") in ("ready","uploaded")
+              and not _is_quarantined(m)):
+            ready_keys.add(key)
+    entries=[]
+    seen=set()
+    for e in _reupload_entries(gallery) + derived:
+        key=_reupload_key(e)
+        if key in seen or key in dismissed:
+            continue
+        # Successful re-upload/retry in same folder makes a legacy
+        # notice obsolete unless another permanent failure remains.
+        if items is not None and key in ready_keys and key not in failed_keys:
+            continue
+        entries.append(e); seen.add(key)
     return entries[-500:]
 
 
@@ -1346,7 +1397,7 @@ def gallery_payload(gallery, access="owner", media=None) -> dict:
         # Frontend rows prefer stable share.jpg and use this fallback.
         "cover_url": _gallery_cover_url(gallery, media),
         "media_count": _gallery_media_count(gallery, media),
-        "reupload_files": (_reupload_entries(gallery) if access in ("owner","edit") else []),
+        "reupload_files": (_failed_reupload_entries(gallery, media) if access in ("owner","edit") else []),
         "created_at": gallery.created_at,
     }
 
@@ -3763,6 +3814,70 @@ def list_gallery_media(gallery_id):
         "gallery": gallery_payload(gallery, access, media=items),
         "cover_media_id": gallery.cover_media_id,
         "cover_crop": _gallery_cover_crop(gallery),
+    })
+
+
+@app.post("/api/admin/galleries/<gallery_id>/reupload-dismiss")
+@admin_required("moments")
+def dismiss_gallery_reupload(gallery_id):
+    """Dismiss exactly the displayed re-upload notice entries.
+
+    Owner/edit only. This only records dismissal; failed rows and
+    originals remain untouched for Retry/Delete. Entries that are
+    not currently visible are ignored, so this cannot pre-dismiss
+    a future failure."""
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = _json_body()
+    raw_entries = data.get("entries")
+    if not isinstance(raw_entries, list) or not raw_entries:
+        return jsonify({"error": "No re-upload entries received."}), 400
+    if len(raw_entries) > 500:
+        return jsonify({"error": "Too many re-upload entries."}), 400
+    requested = []
+    seen = set()
+    for raw in raw_entries:
+        if not isinstance(raw, dict):
+            return jsonify({"error": "Invalid re-upload entry."}), 400
+        filename = raw.get("filename")
+        folder = raw.get("folder") or ""
+        if (not isinstance(filename, str) or not filename.strip()
+                or len(filename) > 255
+                or not isinstance(folder, str) or len(folder) > 80):
+            return jsonify({"error": "Invalid re-upload entry."}), 400
+        entry = {"filename": filename, "folder": folder}
+        key = _reupload_key(entry)
+        if key not in seen:
+            requested.append(entry); seen.add(key)
+    items = [m for m in _gallery_media(gallery)
+             if getattr(m, "status", "") != "deleting"]
+    visible = {_reupload_key(e): e
+               for e in _failed_reupload_entries(gallery, items)}
+    dismissed = _dismissed_reupload_entries(gallery)
+    dismissed_keys = {_reupload_key(e) for e in dismissed}
+    newly = []
+    for entry in requested:
+        key = _reupload_key(entry)
+        if key in visible and key not in dismissed_keys:
+            dismissed.append(visible[key])
+            dismissed_keys.add(key)
+            newly.append(visible[key])
+    if newly:
+        gallery.reupload_dismissed_json = json.dumps(dismissed[-500:])
+        try:
+            _save_fields("galleries", gallery,
+                         "reupload_dismissed_json")
+        except Exception as exc:
+            log_exception("reupload_dismiss_failed", exc,
+                          gallery_id=gallery.id)
+            return jsonify({
+                "error": "Could not dismiss the re-upload notice. "
+                         "Please retry."}), 503
+    return jsonify({
+        "ok": True,
+        "dismissed": newly,
+        "reupload_files": _failed_reupload_entries(gallery, items),
     })
 
 

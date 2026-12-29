@@ -177,4 +177,16 @@ decision = api.applyDuplicateDecision(mixed, matches, "cancel");
 assert.equal(decision.cancelled, true);
 assert.equal(decision.files.length, 0);
 
-console.log("upload reliability + duplicate warning frontend tests passed");
+// Re-upload banner dismissal: X, 44px target, optimistic hide,
+// exact displayed entries, and restore on API failure.
+const adminSource = fs.readFileSync(
+  path.join(here, "../pages/admin.jsx"), "utf8");
+assert.match(adminSource, /aria-label="Dismiss re-upload notice"/);
+assert.match(adminSource, /h-11 w-11 items-center justify-center rounded-full text-\[#7A1F1F\]/);
+assert.match(adminSource, /pr-14 text-sm leading-relaxed/);
+assert.match(adminSource, /setDismissedReuploadKeys\(\(prev\) => new Set\(\[\.\.\.prev, \.\.\.keys\]\)\)/);
+assert.match(adminSource, /dismissGalleryReupload\(galleryId, entries\)/);
+assert.match(adminSource, /Could not dismiss the re-upload notice/);
+assert.match(source, /\/reupload-dismiss/);
+
+console.log("upload reliability + duplicate warning + re-upload dismiss frontend tests passed");
