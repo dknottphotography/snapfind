@@ -109,7 +109,8 @@ def check_image_pixels(img) -> None:
             or max(w, h) > MAX_IMAGE_ASPECT * max(1, min(w, h)):
         raise GalleryStorageError(
             "This photo is too large to process "
-            f"({w}x{h}); please export it at a smaller size.")
+            f"({w}x{h}); please export it at a smaller size.",
+            error_code="too_large_pixels", permanent=True)
 
 
 def open_image_checked(image_bytes: bytes, allow_truncated=False):
@@ -136,7 +137,18 @@ def open_image_checked(image_bytes: bytes, allow_truncated=False):
 
 
 class GalleryStorageError(Exception):
-    """Raised when a gallery upload/delete cannot be completed."""
+    """Raised when a gallery upload/delete cannot be completed.
+
+    ``permanent`` is True only when retrying can never help
+    (corrupt bytes, oversize, wrong type, missing original).
+    Transient failures (MemoryError, OSError, S3 5xx/throttling)
+    must stay retryable and must NEVER trigger deletion of the
+    original (audit C-01/P-02, 28 Dec 2026)."""
+
+    def __init__(self, message, error_code=None, permanent=False):
+        super().__init__(message)
+        self.error_code = error_code
+        self.permanent = bool(permanent)
 
 
 def corner_variant(image_bytes: bytes = b"", position: str = "left", img=None) -> str:
@@ -660,7 +672,8 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
 
     if len(image_bytes) > max_bytes_for("photo"):
         raise GalleryStorageError(
-            f"This photo is over the {MAX_PHOTO_MB} MB limit.")
+            f"This photo is over the {MAX_PHOTO_MB} MB limit.",
+            error_code="oversize", permanent=True)
     fmt = img_size = None
     try:
         if decoded_img is not None:
@@ -679,13 +692,24 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
     except GalleryStorageError:
         raise
     except Exception as exc:
-        # Curated admin-facing reason only; raw decoder detail goes to
-        # logs, not API clients.
+        # P-02: only genuinely undecodable bytes are permanent.
+        # MemoryError/OSError/runtime bugs are transient: wrapping
+        # them in the permanent "could not read" message used to
+        # skip retries and delete the original.
+        from PIL import Image as _Image
         log_exception("photo_decode_failed", exc, format=fmt,
-                      image_size=str(img_size), bytes=len(image_bytes))
+                      image_size=str(img_size), bytes=len(image_bytes),
+                      error_class=type(exc).__name__)
+        if isinstance(exc, (_Image.UnidentifiedImageError,
+                            _Image.DecompressionBombError)):
+            raise GalleryStorageError(
+                "Could not read this photo to create its "
+                "watermarked copies.",
+                error_code="decode_failed", permanent=True) from exc
         raise GalleryStorageError(
-            "Could not read this photo to create its watermarked copies."
-        ) from exc
+            "Preview processing hit a temporary problem — "
+            "please retry.",
+            error_code="transient_decode", permanent=False) from exc
     variant = variant if variant in LOGO_FILES else "white"
     img = apply_image_edit(_to_rgb(img), edit)
     # Derivatives are re-encoded JPEGs: drop any source metadata
@@ -1404,14 +1428,37 @@ def presigned_put_url(key: str, content_type: str, expires: int = 3600,
         return None
 
 
+def _is_not_found(exc) -> bool:
+    """True only for a definitive S3 404/NoSuchKey/NotFound."""
+    resp = getattr(exc, "response", None) or {}
+    code = str((resp.get("Error") or {}).get("Code") or "")
+    status = (resp.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+    # NoSuchBucket (also HTTP 404) is a bucket-config error, not a
+    # missing photo: never treat it as not-found, it must re-raise.
+    if code == "NoSuchBucket":
+        return False
+    if code in ("404", "NoSuchKey", "NotFound") \
+            or status == 404:
+        return True
+    msg = str(exc)
+    return "NoSuchKey" in msg or msg.startswith("404")
+
+
 def object_exists(key: str) -> bool:
+    """True/False for present/definitively-missing objects.
+
+    P-04: transient S3 errors (503 SlowDown, timeouts, network,
+    permissions) RE-RAISE. Swallowing them as False made callers
+    treat a healthy original as missing and delete it."""
     if not key or not configured():
         return False
     try:
         get_client().head_object(Bucket=bucket_name(), Key=key)
         return True
-    except Exception:
-        return False
+    except Exception as exc:
+        if _is_not_found(exc):
+            return False
+        raise
 
 
 def object_size(key: str):
@@ -1483,17 +1530,49 @@ def tag_original(key: str) -> None:
 
 PERMANENT_ERROR_MARKERS = (
     "could not read this photo", "too large to process",
-    "content does not match", "over the", "upload rejected",
+    "content does not match", "mb limit", "gb limit",
+    "upload rejected",
     "original photo is missing", "original is missing",
     "original file is missing", "missing from storage",
     "no s3 original", "file is empty",
 )
 
+_PERMANENT_ERROR_CODES = {
+    "decode_failed", "too_large_pixels", "oversize",
+    "invalid_type", "missing_original", "upload_rejected",
+}
+
+
+def error_code_for(exc) -> str:
+    """Structured code for a processing failure (bounded, safe)."""
+    code = getattr(exc, "error_code", None)
+    if code:
+        return str(code)[:64]
+    msg = str(exc or "").lower()
+    if "missing" in msg or "no s3 original" in msg:
+        return "missing_original"
+    if "could not read this photo" in msg:
+        return "decode_failed"
+    if "too large to process" in msg:
+        return "too_large_pixels"
+    if "content does not match" in msg:
+        return "invalid_type"
+    if "mb limit" in msg or "gb limit" in msg:
+        return "oversize"
+    if "upload rejected" in msg:
+        return "upload_rejected"
+    return "transient"
+
 
 def is_permanent_error(exc) -> bool:
     """True when retrying can never help (corrupt/oversize/missing).
     Everything else (S3/DynamoDB throttling, 5xx, timeouts, OOM
-    neighbours) is transient: retry invisibly, never a failed tile."""
+    neighbours) is transient: retry invisibly, never delete."""
+    permanent = getattr(exc, "permanent", None)
+    if permanent is not None:
+        return bool(permanent)
+    if error_code_for(exc) in _PERMANENT_ERROR_CODES:
+        return True
     msg = str(exc or "").lower()
     return any(m in msg for m in PERMANENT_ERROR_MARKERS)
 
@@ -1514,7 +1593,8 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
         size = object_size(media.s3_key)
         if size is not None and size > max_bytes_for("photo"):
             raise GalleryStorageError(
-                f"This photo is over the {MAX_PHOTO_MB} MB limit.")
+                f"This photo is over the {MAX_PHOTO_MB} MB limit.",
+                error_code="oversize", permanent=True)
         try:
             data = client.get_object(
                 Bucket=bucket_name(), Key=media.s3_key)["Body"].read()
@@ -1524,7 +1604,8 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
             ) from exc
         if not magic_matches(data, media.filename or media.s3_key):
             raise GalleryStorageError(
-                "This file's content does not match its photo type.")
+                "This file's content does not match its photo type.",
+                error_code="invalid_type", permanent=True)
         position = getattr(media, "wm_position", None) or "left"
         # Decode ONCE (was 3 full decodes: corner, detect,
         # derivatives — seconds per large photo).
@@ -1580,11 +1661,13 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
             "Could not read the original video from S3.")
     if size <= 0 or size > max_bytes_for("video"):
         raise GalleryStorageError(
-            f"This video is over the {MAX_VIDEO_MB} MB limit.")
+            f"This video is over the {MAX_VIDEO_MB} MB limit.",
+            error_code="oversize", permanent=True)
     if not magic_matches(object_head_bytes(media.s3_key, 16),
                          media.filename or media.s3_key or ""):
         raise GalleryStorageError(
-            "This file's content does not match its video type.")
+            "This file's content does not match its video type.",
+            error_code="invalid_type", permanent=True)
     # Poster: download to /tmp (Lambda-writable), ffmpeg if present.
     suffix = os.path.splitext(media.s3_key or "")[1] or ".mp4"
     tmp_path = None

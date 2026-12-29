@@ -244,11 +244,10 @@ class AsyncDeleteTest(unittest.TestCase):
         self.assertIsNone(self.store.get_gallery(g["id"]))
 
     def test_media_list_cleanup_capped_and_never_500(self):
-        # Regression 28 Dec: permanent-failed rows made GET media
-        # do sequential S3 deletes -> Lambda timeout -> Server
-        # busy, albums 0. Now GET deletes NOTHING inline: rows are
-        # excluded immediately, purge queues async (inline only
-        # when no DerivativeFunction, i.e. local/tests).
+        # C-01 regression: permanent-failed rows must NOT make
+        # GET media delete/purge anything (28 Dec timeout), and
+        # must NOT be auto-deleted at all. Rows stay visible to
+        # admin as failed; re-upload list derives from them.
         g = self._gallery_with_media(3)
         for i in range(12):
             self.store.put_media(GalleryMedia(
@@ -260,50 +259,22 @@ class AsyncDeleteTest(unittest.TestCase):
             f"/api/admin/galleries/{g['id']}/media", headers=self.h)
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json()
-        self.assertEqual(len(data["media"]), 3)
+        self.assertEqual(len(data["media"]), 15)
         self.assertEqual(data["removed_filenames"], [])
+        self.assertEqual(len(data["reupload_files"]), 12)
         jobs = [i["purge_job"] for i in self.fake_lambda.invokes
                 if i.get("purge_job", {}).get("kind") == "failed_media"]
-        self.assertEqual(len(jobs), 1)
-        self.assertEqual(len(jobs[0]["media_ids"]), 12)
-        # Rows still present until worker runs; then purge lands.
-        out = purge_service.run_purge_job(self.store, jobs[0])
-        self.assertTrue(out["deleted"])
-        self.assertEqual(out["media_deleted"], 12)
-        resp = self.client.get(
-            f"/api/admin/galleries/{g['id']}/media", headers=self.h)
-        self.assertEqual(len(resp.get_json()["reupload_files"]), 12)
-        # With a DerivativeFunction configured, GET must not purge
-        # inline even if the invoke fails: still 200, bad rows
-        # excluded from payload but not yet deleted.
-        for i in range(5):
-            self.store.put_media(GalleryMedia(
-                gallery_id=g["id"], filename=f"badx{i}.jpg",
-                status="failed", folder="WEDDING CAM 1",
-                processing_error="Original file is missing from storage",
-                s3_key=f"originals/galleries/x/badx{i}.jpg"))
-        os.environ["DERIVATIVE_FUNCTION_NAME"] = "no-such-function"
-        try:
-            resp = self.client.get(
-                f"/api/admin/galleries/{g['id']}/media",
-                headers=self.h)
-        finally:
-            os.environ.pop("DERIVATIVE_FUNCTION_NAME", None)
-        self.assertEqual(resp.status_code, 200)
-        data = resp.get_json()
-        self.assertEqual(len(data["media"]), 3)
-        self.assertEqual(data["removed_filenames"], [])
-        remaining = [m for m in
-                     self.store.list_media_by_gallery(g["id"])
-                     if m.filename.startswith("badx")]
-        self.assertEqual(len(remaining), 5)
-        # Worker purge then removes them + records re-upload once.
+        self.assertEqual(jobs, [])
+        # Legacy failed_media job from an older deploy: keeps all.
         out = purge_service.run_purge_job(self.store, {
             "kind": "failed_media", "id": g["id"],
-            "media_ids": [m.id for m in remaining]})
-        self.assertTrue(out["deleted"])
-        self.assertEqual(out["media_deleted"], 5)
-        self.assertEqual(len(self.store.list_media_by_gallery(g["id"])), 3)
+            "media_ids": [m.id for m in
+                          self.store.list_media_by_gallery(g["id"])
+                          if m.filename.startswith("bad")]})
+        self.assertFalse(out["deleted"])
+        self.assertEqual(out["media_deleted"], 0)
+        self.assertEqual(out["media_kept"], 12)
+        self.assertEqual(len(self.store.list_media_by_gallery(g["id"])), 15)
         # delete-status on a live gallery: no deleting, fast path
         st = self.client.get(
             f"/api/admin/galleries/{g['id']}/delete-status",

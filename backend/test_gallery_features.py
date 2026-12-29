@@ -572,14 +572,16 @@ class GalleryFeaturesTest(unittest.TestCase):
                              headers=self.h)
         self.assertEqual(r.status_code, 422, r.get_json())
         self.assertIn("does not match its photo type", r.get_json()["error"])  # magic-byte rejection
-        # Permanent failure: row + derivatives removed, filename
-        # kept only in re-upload notice (not hidden in album).
-        self.assertIsNone(self.store.get_media(m.id))
-        self.assertNotIn(m.s3_key, self.s3.objects)
+        # C-01 permanent failure: original + row KEPT as failed,
+        # filename in re-upload notice; guests never see it.
+        kept = self.store.get_media(m.id)
+        self.assertIsNotNone(kept)
+        self.assertEqual(kept.status, "failed")
+        self.assertIn(m.s3_key, self.s3.objects)
         payload = self.client.get(
             f"/api/admin/galleries/{self.g['id']}/media",
             headers=self.h).get_json()
-        self.assertNotIn(m.id,[x["id"] for x in payload["media"]])
+        self.assertIn(m.id,[x["id"] for x in payload["media"]])
         self.assertIn("photo1.jpg",[e["filename"] for e in payload["reupload_files"]])
         # Guests never see removed photo.
         self._pins()
@@ -588,8 +590,7 @@ class GalleryFeaturesTest(unittest.TestCase):
             f"/api/gallery/{self.g['slug']}/media",
             headers={"Authorization": f"Bearer {token}"}).get_json()
         self.assertNotIn(m.id, [x["id"] for x in guest["media"]])
-        # Existing missing-original failed rows (DSC_*.JPG case)
-        # are removed on next admin list, safely.
+        # Existing missing-original failed rows are KEPT on list.
         missing = GalleryMedia(gallery_id=self.g["id"], filename="DSC_6551.JPG",
             status="failed", folder="WEDDING",
             processing_error="Original file is missing from storage — re-upload this file.",
@@ -599,17 +600,18 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.store.put_media(missing)
         self.s3.objects[missing.s3_preview_key]=(b"x","image/jpeg")
         payload=self.client.get(f"/api/admin/galleries/{self.g['id']}/media",headers=self.h).get_json()
-        self.assertIsNone(self.store.get_media(missing.id))
-        self.assertNotIn(missing.s3_preview_key,self.s3.objects)
-        self.assertIn("DSC_6551.JPG",payload["removed_filenames"])
+        self.assertIsNotNone(self.store.get_media(missing.id))
+        self.assertIn(missing.s3_preview_key,self.s3.objects)
+        self.assertEqual(payload["removed_filenames"],[])
         self.assertIn("DSC_6551.JPG",[e["filename"] for e in payload["reupload_files"]])
-        # Transient exhausted after 3 rounds also removed on list.
+        # Transient exhausted after 3 rounds also kept on list.
         tired = GalleryMedia(gallery_id=self.g["id"], filename="tired.jpg",
             status="failed", processing_error="timeout", processing_attempts=3,
             s3_key="originals/tired.jpg")
         self.store.put_media(tired);self.s3.objects[tired.s3_key]=(b"x","image/jpeg")
         payload=self.client.get(f"/api/admin/galleries/{self.g['id']}/media",headers=self.h).get_json()
-        self.assertIsNone(self.store.get_media(tired.id))
+        self.assertIsNotNone(self.store.get_media(tired.id))
+        self.assertIn(tired.s3_key,self.s3.objects)
         self.assertIn("tired.jpg",[e["filename"] for e in payload["reupload_files"]])
 
 
@@ -656,7 +658,8 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.assertIn("bulkbad.jpg",[e["filename"] for e in d["reupload_files"]])
         for mid in ids:
             self.assertEqual(self.store.get_media(mid).status, "ready")
-        self.assertIsNone(self.store.get_media(bad.id))  # permanent removed
+        self.assertEqual(self.store.get_media(bad.id).status, "failed")  # C-01 kept
+        self.assertIn(bad.s3_key, self.s3.objects)
         self.assertEqual(self.store.get_media(other.id).status, "failed")
         # Excluded failures are not retried again (loop terminates).
         r = self.client.post(url, headers=self.h, json={

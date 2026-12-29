@@ -20,20 +20,52 @@ from observability import log_event, log_exception
 from store import get_store
 
 
-def _remove_failed(store,item):
-    if gallery_s3.configured() and not gallery_s3.delete_media([item.s3_key,item.s3_preview_key,item.s3_full_key,getattr(item,"s3_thumb_key",None)]):
+def _mark_failed(store, item, exc, attempts):
+    """C-01: permanent/exhausted failure NEVER deletes the
+    original or the DB row. Row stays status=failed with a
+    structured error_code; only an explicit photographer
+    Delete removes originals. Filename also joins the
+    re-upload notice (derived list, M-03, is in app.py)."""
+    gallery = store.get_gallery(item.gallery_id)
+    if gallery and gallery.cover_media_id == item.id:
+        try:
+            store.update_fields("galleries", gallery.id,
+                                {"cover_media_id": None})
+        except Exception as cover_exc:
+            log_exception("failed_cover_clear_failed", cover_exc,
+                          media_id=item.id)
+    try:
+        store.update_fields("media", item.id, {
+            "status": "failed",
+            "processing_error": str(exc)[:300],
+            "processing_error_code": gallery_s3.error_code_for(exc),
+            "reprocess_queued_at": None,
+            "processing_attempts": attempts})
+    except Exception as store_exc:
+        log_exception("failed_record_failed", store_exc,
+                      media_id=item.id)
         return False
-    gallery=store.get_gallery(item.gallery_id)
-    if gallery and gallery.cover_media_id==item.id:
-        store.update_fields("galleries",gallery.id,{"cover_media_id":None})
-    store.delete_media(item.id)
     if gallery:
-        try: entries=json.loads(getattr(gallery,"reupload_json","[]") or "[]")
-        except Exception: entries=[]
-        e={"filename":item.filename or "photo","folder":item.folder or ""}
-        if e not in entries: entries.append(e)
-        store.update_fields("galleries",gallery.id,{"reupload_json":json.dumps(entries[-500:])})
+        try:
+            entries = json.loads(
+                getattr(gallery, "reupload_json", "[]") or "[]")
+            if not isinstance(entries, list):
+                entries = []
+        except Exception:
+            entries = []
+        e = {"filename": item.filename or "photo",
+             "folder": item.folder or ""}
+        if e not in entries:
+            entries.append(e)
+            try:
+                store.update_fields(
+                    "galleries", gallery.id,
+                    {"reupload_json": json.dumps(entries[-500:])})
+            except Exception as notice_exc:
+                log_exception("reupload_notice_failed", notice_exc,
+                              media_id=item.id)
     return True
+
 
 def _process_gallery_media(store, item, force=False):
     """Generate derivatives for one gallery media item.
@@ -69,6 +101,7 @@ def _process_gallery_media(store, item, force=False):
         fields = {
             "status": "ready",
             "processing_error": None,
+            "processing_error_code": None,
             "reprocess_queued_at": None,
             "processing_attempts": 0,
             "has_logo": bool(getattr(item, "has_logo", False)),
@@ -89,23 +122,27 @@ def _process_gallery_media(store, item, force=False):
     except Exception as exc:
         attempts=int(getattr(item,"processing_attempts",0) or 0)+1
         if not gallery_s3.is_permanent_error(exc) and attempts<3:
-            # Transient: count round, re-raise for Lambda retry.
-            # Success stays; only exhausted/permanent is removed.
-            try: store.update_fields("media",item.id,{"processing_attempts":attempts})
-            except Exception: pass
+            # Transient: worker counts the attempt, re-raise for
+            # Lambda retry. Original + row always kept (C-01).
+            try:
+                store.update_fields("media", item.id, {
+                    "processing_attempts": attempts,
+                    "processing_error": str(exc)[:300],
+                    "processing_error_code":
+                        gallery_s3.error_code_for(exc)})
+            except Exception as store_exc:
+                log_exception("transient_record_failed", store_exc,
+                              media_id=item.id)
             log_exception("derivative_transient_retry", exc,
                           media_id=item.id, gallery_id=item.gallery_id)
             raise
-        log_exception("derivative_failed", exc, media_id=item.id, gallery_id=item.gallery_id)
-        if _remove_failed(store,item):
-            return {"key":item.s3_key,"status":"removed","filename":item.filename,
-                    "error":"Please re-upload this photo."}
-        try:
-            store.update_fields("media",item.id,{"status":"failed",
-                "processing_error":str(exc)[:300],"reprocess_queued_at":None,
-                "processing_attempts":attempts})
-        except Exception: pass
-        return {"key":item.s3_key,"status":"failed","error":"Derivative generation failed."}
+        log_exception("derivative_failed", exc, media_id=item.id,
+                      gallery_id=item.gallery_id, attempts=attempts)
+        _mark_failed(store, item, exc, attempts)
+        return {"key": item.s3_key, "status": "failed",
+                "filename": item.filename,
+                "error": "Derivative generation failed; "
+                         "original kept."}
 
 
 def derivative_handler(event, context):
@@ -165,7 +202,26 @@ def derivative_handler(event, context):
                 results.append({"id": item.id, "status": item.status,
                                 "index_status": item.index_status})
             except Exception as exc:
-                log_exception("event_bulk_reindex_failed", exc, media_id=item.id)
+                log_exception("event_bulk_reindex_failed", exc,
+                              media_id=item.id)
+                attempts = int(getattr(
+                    item, "processing_attempts", 0) or 0) + 1
+                try:
+                    store.update_fields("event_media", item.id, {
+                        "status": "failed"
+                        if gallery_s3.is_permanent_error(exc)
+                        or attempts >= 3 else item.status,
+                        "processing_attempts": attempts,
+                        "processing_error": str(exc)[:300],
+                        "processing_error_code":
+                            gallery_s3.error_code_for(exc),
+                        "index_status": "failed",
+                        "index_error": "Photo processing failed; "
+                                       "original kept — please "
+                                       "retry or re-upload."})
+                except Exception as store_exc:
+                    log_exception("event_failure_record_failed",
+                                  store_exc, media_id=item.id)
                 results.append({"id": item.id, "status": "failed",
                                 "error": "Event photo processing failed."})
         return {"results": results}

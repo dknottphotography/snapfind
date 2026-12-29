@@ -208,15 +208,13 @@ def purge_event(store, event_id) -> dict:
 
 
 def purge_failed_media(store, gallery_id, media_ids) -> dict:
-    """Purge permanent/exhausted failed rows queued by media GET.
+    """C-01: legacy failed_media job NO LONGER purges anything.
 
-    GET must never delete inline (28 Dec: even 5 sequential S3
-    version-deletes + gallery updates timed out the 29 s API
-    Lambda -> Server busy, albums 0). Here (900 s) all keys go in
-    parallel, rows via BatchWriteItem, re-upload notice written
-    once. Re-verifies each row still belongs to the gallery and is
-    still permanent/exhausted failed, so a stale/duplicate job can
-    never delete a recovered photo."""
+    Permanent/exhausted failed rows and their originals are
+    kept (status=failed + error_code) until the photographer
+    explicitly deletes or re-uploads. This handler only
+    records the re-upload notice once, so an in-flight job
+    queued by an older deploy cannot destroy originals."""
     gallery = store.get_gallery(str(gallery_id))
     if gallery is None:
         return {"kind": "failed_media", "id": str(gallery_id),
@@ -231,15 +229,6 @@ def purge_failed_media(store, gallery_id, media_ids) -> dict:
                 gallery_s3.is_permanent_error(
                     getattr(m, "processing_error", ""))):
             items.append(m)
-    if items and gallery_s3.configured():
-        if not gallery_s3.delete_media_parallel(
-                _media_keys(items), _WORKERS):
-            log_event("error", "failed_media_purge_incomplete",
-                      gallery_id=gallery.id, count=len(items))
-            return {"kind": "failed_media", "id": gallery.id,
-                    "deleted": False, "media_remaining": len(items),
-                    "error": "Storage deletion incomplete; will retry."}
-    store.delete_many("media", [m.id for m in items])
     if items:
         try:
             entries = json.loads(
@@ -261,13 +250,15 @@ def purge_failed_media(store, gallery_id, media_ids) -> dict:
             fields["cover_media_id"] = None
         try:
             store.update_fields("galleries", gallery.id, fields)
-        except Exception:
-            pass
-    log_event("info", "failed_media_purged", gallery_id=gallery.id,
-              media_deleted=len(items))
+        except Exception as exc:
+            log_exception("failed_media_notice_failed", exc,
+                          gallery_id=gallery.id)
+    log_event("info", "failed_media_kept", gallery_id=gallery.id,
+              media_kept=len(items))
     return {"kind": "failed_media", "id": gallery.id,
-            "deleted": True, "media_deleted": len(items),
-            "removed_filenames": [m.filename for m in items]}
+            "deleted": False, "media_deleted": 0,
+            "media_kept": len(items),
+            "removed_filenames": []}
 
 
 def run_purge_job(store, payload) -> dict:

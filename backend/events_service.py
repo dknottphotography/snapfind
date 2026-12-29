@@ -282,7 +282,8 @@ def process_event_media(store, event, media, force_reindex: bool = False):
     size = gallery_s3.object_size(media.s3_key)
     if size is not None and size > gallery_s3.max_bytes_for("photo"):
         raise GalleryStorageError(
-            f"This photo is over the {gallery_s3.MAX_PHOTO_MB} MB limit.")
+            f"This photo is over the {gallery_s3.MAX_PHOTO_MB} MB limit.",
+            error_code="oversize", permanent=True)
     client = gallery_s3.get_client()
     try:
         data = client.get_object(
@@ -292,7 +293,8 @@ def process_event_media(store, event, media, force_reindex: bool = False):
             "Could not download the original event photo from S3.") from exc
     if not gallery_s3.magic_matches(data, media.filename or media.s3_key):
         raise GalleryStorageError(
-            "This file's content does not match its photo type.")
+            "This file's content does not match its photo type.",
+            error_code="invalid_type", permanent=True)
 
     # Decode once for corner + detect + derivatives (was 3x).
     _probe = None
@@ -409,7 +411,38 @@ def process_event_object(store, key: str) -> dict:
                 "index_status": media.index_status,
                 "face_count": media.face_count}
     except Exception as exc:
-        log_exception("event_derivative_failed", exc)
+        # P-06: never swallow. Transient (<3 attempts) re-raises
+        # for Lambda retry; permanent/exhausted persists
+        # status=failed + reason. Original is always kept.
+        attempts = int(getattr(media, "processing_attempts", 0) or 0) + 1
+        permanent = gallery_s3.is_permanent_error(exc)
+        log_exception("event_derivative_failed", exc,
+                      media_id=media.id, event_id=event.id,
+                      attempts=attempts, permanent=permanent)
+        if not permanent and attempts < 3:
+            try:
+                store.update_fields("event_media", media.id, {
+                    "processing_attempts": attempts,
+                    "processing_error": str(exc)[:300],
+                    "processing_error_code":
+                        gallery_s3.error_code_for(exc)})
+            except Exception as store_exc:
+                log_exception("event_failure_record_failed", store_exc,
+                              media_id=media.id)
+            raise
+        try:
+            store.update_fields("event_media", media.id, {
+                "status": "failed",
+                "processing_attempts": attempts,
+                "processing_error": str(exc)[:300],
+                "processing_error_code": gallery_s3.error_code_for(exc),
+                "index_status": "failed",
+                "index_error": "Photo processing failed; "
+                               "original kept — please retry or "
+                               "re-upload."})
+        except Exception as store_exc:
+            log_exception("event_failure_record_failed", store_exc,
+                          media_id=media.id)
         return {"key": key, "status": "failed",
                 "error": "Event photo processing failed."}
 
