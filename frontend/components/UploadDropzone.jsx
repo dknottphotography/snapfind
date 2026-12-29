@@ -8,9 +8,10 @@ import { IconUpload, IconCheck } from "./icons";
 export default function UploadDropzone({
   onFiles,
   multiple = true,
-  accept = "image/*",
+  accept = ".jpg,.jpeg,.png,.webp,.gif,.mp4,.mov,.webm,.m4v",
   label = "Drop images here or click to browse",
-  hint = "PNG, JPG, JPEG, WEBP",
+  hint = "JPG, PNG, WebP, GIF, MP4, MOV, WebM or M4V",
+  validateFiles = null,
   compact = false,
   folderName = "",
   uploading = false,
@@ -20,6 +21,7 @@ export default function UploadDropzone({
   const dragDepth = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const [files, setFiles] = useState([]);
+  const [rejection, setRejection] = useState("");
 
   // Locked while a batch is in flight (or still listed): a second drop
   // must never look accepted and then silently vanish. Parents that
@@ -37,15 +39,22 @@ export default function UploadDropzone({
 
   const pick = (list) => {
     if (locked) return;
-    const arr = [...list];
+    const picked = [...list];
+    if (!picked.length) return;
+    const filtered = validateFiles
+      ? validateFiles(picked)
+      : { accepted: picked, message: "" };
+    const arr = filtered.accepted || [];
+    setRejection(filtered.message || "");
+    if (inputRef.current) inputRef.current.value = "";
     if (!arr.length) return;
     setFiles(multiple ? arr : [arr[0]]);
-    if (inputRef.current) inputRef.current.value = "";
     onFiles(multiple ? arr : [arr[0]]);
   };
 
   const clear = () => {
     setFiles([]);
+    setRejection("");
     if (inputRef.current) inputRef.current.value = "";
   };
 
@@ -162,6 +171,12 @@ export default function UploadDropzone({
         className="hidden"
         onChange={(e) => pick(e.target.files)}
       />
+
+      {rejection && (
+        <p role="alert" className="mt-3 rounded-[14px] border border-[rgba(214,69,69,0.35)] bg-[#FDF1F1] px-4 py-3 text-sm font-medium text-[#B32626]">
+          {rejection}
+        </p>
+      )}
 
       {files.length > 0 && (
         <div className="mt-3 rounded-[16px] border border-hairline bg-white p-4">

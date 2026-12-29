@@ -149,6 +149,13 @@ def select_entries(gallery, media, kind, album, mode):
                              status=403, code="album_locked")
     entries = []
     for item in media or []:
+        code = str(getattr(item, "processing_error_code", "") or "")
+        err = str(getattr(item, "processing_error", "") or "").lower()
+        if bool(getattr(item, "quarantined", False)) or code in (
+                "invalid_type", "upload_rejected") or \
+                "content does not match" in err or \
+                "upload rejected" in err:
+            continue
         media_type = item.media_type or "photo"
         if kind == "video":
             if media_type != "video" or item.status not in ("ready", "uploaded"):

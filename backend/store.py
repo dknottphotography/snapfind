@@ -436,6 +436,9 @@ class GalleryMedia:
     logo_override: str = ""  # "" auto | "force" always print | "none" never
     processing_error: str = None  # derivative failure reason (status=failed)
     processing_error_code: str = None  # structured code, e.g. decode_failed
+    # Magic-byte/size rejects are quarantined in place: original kept
+    # for explicit photographer Delete, never deliverable/clean_url.
+    quarantined: bool = False
     reprocess_queued_at: str = None  # async reprocess queued (ISO UTC)
     processing_attempts: int = 0
     # Video poster: "" unknown (legacy, HEAD-checked once per payload)
@@ -536,6 +539,7 @@ class EventMedia:
     processing_attempts: int = 0  # derivative attempts (worker-incremented)
     processing_error: str = None  # derivative failure reason (status=failed)
     processing_error_code: str = None
+    quarantined: bool = False  # magic-byte/size reject; never deliverable
     size_bytes: int = 0  # declared upload size, for storage quotas
     wm_variant: str = None
     has_logo: bool = False

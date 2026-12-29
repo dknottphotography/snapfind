@@ -14,6 +14,7 @@ Local run:
     MOMENTS_DB=memory S3_BUCKET=... python app.py  # http://localhost:5000
 """
 import base64
+import hashlib
 import io
 import json
 import os
@@ -21,6 +22,7 @@ import re
 import secrets
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
@@ -898,9 +900,33 @@ def _gallery_media(gallery):
     return store().list_media_by_gallery(gallery.id)
 
 
+def _is_quarantined(item) -> bool:
+    """Magic-byte/size rejects stay quarantined in place.
+
+    New rows carry quarantined=True; legacy failed rows are inferred
+    from their structured code/error so an old polyglot can never
+    regain a clean_url or deliverable count after this deploy."""
+    if bool(getattr(item, "quarantined", False)):
+        return True
+    code = str(getattr(item, "processing_error_code", "") or "")
+    err = str(getattr(item, "processing_error", "") or "").lower()
+    return code in ("invalid_type", "upload_rejected") or \
+        "content does not match" in err or "upload rejected" in err
+
+
+def _is_deliverable_media(item) -> bool:
+    if _is_quarantined(item):
+        return False
+    status = getattr(item, "status", "ready") or "ready"
+    if (getattr(item, "media_type", "photo") or "photo") == "video":
+        return status in ("uploaded", "ready")
+    return status == "ready"
+
+
 def _gallery_media_count(gallery, media=None) -> int:
+    """Deliverable count: processing/failed/quarantined excluded."""
     rows = _gallery_media(gallery) if media is None else media
-    return len([m for m in rows if m.status != "processing"])
+    return len([m for m in rows if _is_deliverable_media(m)])
 
 
 # --- media pagination (28 Dec 2026: full list > Lambda 6 MB sync
@@ -953,8 +979,10 @@ def _media_counts(items):
     """Counts over the FULL list, separate from the page payload,
     so album chips/totals are right before all pages load."""
     folder_counts = {}
+    folder_deliverable = {}
     counts = {"total": len(items), "photos": 0, "videos": 0,
-              "ready": 0, "processing": 0, "failed": 0}
+              "ready": 0, "processing": 0, "failed": 0,
+              "deliverable": 0, "quarantined": 0}
     for m in items:
         if (getattr(m, "media_type", "photo") or "photo") == "video":
             counts["videos"] += 1
@@ -965,11 +993,18 @@ def _media_counts(items):
             counts["processing"] += 1
         elif status in counts:
             counts[status] += 1
+        if _is_quarantined(m):
+            counts["quarantined"] += 1
         folder = _effective_folder(
             getattr(m, "folder", ""), getattr(m, "media_type", "photo")) \
             or "General"
         folder_counts[folder] = folder_counts.get(folder, 0) + 1
+        if _is_deliverable_media(m):
+            counts["deliverable"] += 1
+            folder_deliverable[folder] = \
+                folder_deliverable.get(folder, 0) + 1
     counts["folders"] = folder_counts
+    counts["folders_deliverable"] = folder_deliverable
     return counts
 
 
@@ -1004,7 +1039,7 @@ def _forget_reupload(gallery, filename):
             log_exception("reupload_notice_failed", exc,
                           gallery_id=gallery.id)
 
-def _mark_failed_media(gallery, item, error=None):
+def _mark_failed_media(gallery, item, error=None, quarantined=None):
     """C-01: permanent/exhausted failure keeps original + row.
 
     status=failed with structured error_code; filename joins
@@ -1016,6 +1051,10 @@ def _mark_failed_media(gallery, item, error=None):
     item.processing_error_code = gallery_s3.error_code_for(
         error if error is not None
         else getattr(item, "processing_error", ""))
+    if quarantined is None:
+        quarantined = item.processing_error_code in (
+            "invalid_type", "upload_rejected")
+    item.quarantined = bool(quarantined)
     item.reprocess_queued_at = None
     if gallery.cover_media_id == item.id:
         gallery.cover_media_id = None
@@ -1026,8 +1065,8 @@ def _mark_failed_media(gallery, item, error=None):
                           media_id=item.id)
     try:
         _save_fields("media", item, "status", "processing_error",
-                     "processing_error_code", "reprocess_queued_at",
-                     "processing_attempts")
+                     "processing_error_code", "quarantined",
+                     "reprocess_queued_at", "processing_attempts")
     except Exception as exc:
         log_exception("failed_record_failed", exc, media_id=item.id)
     _remember_reupload(gallery, [item])
@@ -1324,10 +1363,13 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
     """
     media_type = item.media_type or "photo"
     status = item.status or "ready"
+    quarantined = _is_quarantined(item)
     url = display_url = download_url = thumb_url = ""
     download_original_url = download_optimized_url = ""
     download_mode = "off"
-    if media_type == "photo":
+    if quarantined:
+        pass  # never guest/admin-deliverable; original kept only
+    elif media_type == "photo":
         if status == "ready":
             full_key = item.s3_full_key or item.s3_preview_key
             url = gallery_s3.presigned_url(full_key) or ""
@@ -1430,8 +1472,10 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
     if admin and media_type == "photo":
         # View collaborators: admin-shaped payload, but NO clean
         # original URL and no original fallback preview.
+        payload["quarantined"] = quarantined
         payload["clean_url"] = (gallery_s3.presigned_url(
-            item.s3_key, expires=15 * 60) or "") if include_clean else ""
+            item.s3_key, expires=15 * 60) or "") \
+            if include_clean and not quarantined else ""
         payload["processing_error"] = getattr(item, "processing_error", None)
         err = (payload["processing_error"] or "").lower()
         payload["needs_reupload"] = bool(
@@ -1795,8 +1839,9 @@ def gallery_media(slug):
         return limited
     role = get_gallery_role()
     items = [m for m in _gallery_media(gallery)
-             if m.status == "ready"
-             or (m.media_type == "video" and m.status == "uploaded")]
+             if not _is_quarantined(m) and (
+                 m.status == "ready"
+                 or (m.media_type == "video" and m.status == "uploaded"))]
     page, pagination = _paginate(items)
     return jsonify({
         "media": [gallery_media_payload(p, gallery=gallery, role=role)
@@ -2864,10 +2909,21 @@ def _quota_error(existing, new_count, new_bytes, max_count, max_bytes):
     return None
 
 
-def _cleanup_stale_processing(items, delete_record):
-    """Drop presigned-but-never-completed records older than 24 h
-    (and their S3 objects) so presign spam cannot orphan storage."""
+STALE_CLEANUP_LIMIT = 5
+
+
+def _cleanup_stale_processing(items, delete_record,
+                              limit=STALE_CLEANUP_LIMIT):
+    """Bounded stale-presign cleanup (M-02).
+
+    Only a few oldest >24h processing rows are HEAD-checked per
+    presign, so cleanup cannot push the request toward the 29s
+    API Gateway limit. Remaining stale rows are handled by later
+    presigns. A landed original is always kept; only a
+    definitively-missing object cleans the row. Returns deleted
+    ids so callers can adjust quota/existing immediately."""
     cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    stale = []
     for item in items:
         if item.status != "processing":
             continue
@@ -2878,17 +2934,19 @@ def _cleanup_stale_processing(items, delete_record):
         except (TypeError, ValueError):
             continue
         if created < cutoff:
-            # C-01: a landed original is a real upload even if
-            # /complete never arrived — keep object + row.
-            # Only a definitively-missing object cleans the row;
-            # transient S3 errors keep everything for next time.
-            try:
-                exists = bool(item.s3_key
-                              and gallery_s3.object_exists(item.s3_key))
-            except Exception:
-                continue
-            if not exists:
-                delete_record(item.id)
+            stale.append((created, item))
+    stale.sort(key=lambda pair: pair[0])
+    deleted = []
+    for _created, item in stale[:max(0, int(limit))]:
+        try:
+            exists = bool(item.s3_key
+                          and gallery_s3.object_exists(item.s3_key))
+        except Exception:
+            continue
+        if not exists:
+            delete_record(item.id)
+            deleted.append(item.id)
+    return deleted
 
 
 def _declared_size(entry):
@@ -2896,6 +2954,92 @@ def _declared_size(entry):
     if isinstance(size, bool) or not isinstance(size, (int, float)):
         return 0
     return int(size)
+
+
+def _client_index(entry, fallback):
+    """Exact presign-to-file index (H-03).
+
+    Missing index keeps old clients working via request order;
+    a supplied index must be a bounded non-negative integer."""
+    value = entry.get("client_index", fallback)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if value < 0 or value > 100000:
+        return None
+    return value
+
+
+def _upload_payload(item, filename, content_type, client_index=None):
+    url = gallery_s3.presigned_put_url(
+        item.s3_key, content_type,
+        content_length=int(getattr(item, "size_bytes", 0) or 0))
+    if not url:
+        return None
+    payload = {
+        "media_id": item.id,
+        "filename": filename,
+        "upload_url": url,
+        "key": item.s3_key,
+        # If-None-Match makes the presigned PUT single-use.
+        "headers": {"Content-Type": content_type,
+                    "If-None-Match": "*"},
+        "expires_in": 3600,
+    }
+    if client_index is not None:
+        payload["client_index"] = client_index
+    return payload
+
+
+def _refresh_upload_error(item, media_type):
+    """Validate a same-record presigned URL refresh (M-11)."""
+    if item is None:
+        return "Media not found.", 404
+    if _is_quarantined(item):
+        return "This file was rejected and quarantined.", 409
+    if (getattr(item, "status", "") or "") != "processing":
+        return "This upload has already landed.", 409
+    filename = secure_filename(getattr(item, "filename", "") or "")
+    if media_type == "photo":
+        ext = filename.rsplit(".", 1)[-1].lower() \
+            if "." in filename else ""
+        # Events callers pass photo too; their presign already
+        # restricted to JPEG/PNG, and content_type_for is the
+        # final allowlist. Gallery photos/videos use media_type.
+        if getattr(item, "event_id", None) and \
+                ext not in events_service.EVENT_IMAGE_EXTS:
+            return "Unsupported file type.", 400
+    actual_type = _media_type_for(filename)
+    if actual_type != media_type:
+        return "Unsupported file type.", 400
+    size = int(getattr(item, "size_bytes", 0) or 0)
+    cap_mb = MAX_VIDEO_MB if media_type == "video" else MAX_PHOTO_MB
+    if size <= 0 or size > cap_mb * 1024 * 1024:
+        return f"File size missing or over {cap_mb} MB.", 400
+    if not getattr(item, "s3_key", None):
+        return "Upload storage key is missing.", 409
+    content_type = gallery_s3.content_type_for(filename)
+    if content_type is None:
+        return "Unsupported file type.", 400
+    return (filename, content_type), None
+
+
+def _validate_complete_items(items, media_type_for_item):
+    """Parallel HEAD/magic validation + tagging for /complete.
+
+    Returns {media_id: (ok, why)} preserving per-file isolation;
+    DB status transitions stay sequential in the caller."""
+    def check(item):
+        ok, why = gallery_s3.validate_stored_object(
+            item.s3_key, item.filename, media_type_for_item(item))
+        if ok:
+            gallery_s3.tag_original(item.s3_key)
+        return item.id, (ok, why)
+
+    if len(items) <= 1:
+        return dict(check(item) for item in items)
+    workers = min(8, len(items))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return dict(pool.map(check, items))
 
 
 @app.post("/api/admin/galleries/<gallery_id>/media/presign")
@@ -2924,7 +3068,10 @@ def presign_gallery_media(gallery_id):
     if limited:
         return limited
     existing = _gallery_media(gallery)
-    _cleanup_stale_processing(existing, store().delete_media)
+    deleted = set(_cleanup_stale_processing(
+        existing, store().delete_media))
+    if deleted:
+        existing = [m for m in existing if m.id not in deleted]
     quota = _quota_error(
         existing, len(files),
         sum(_declared_size(f) for f in files if isinstance(f, dict)),
@@ -2939,11 +3086,19 @@ def presign_gallery_media(gallery_id):
     # a 1000-file presign was 1000 identical get_user calls.
     owner = _gallery_owner(gallery)
     uploads, errors = [], []
-    for entry in files:
+    seen_indexes = set()
+    for position, entry in enumerate(files):
         if not isinstance(entry, dict):
             errors.append("Invalid file entry.")
             continue
+        client_index = _client_index(entry, position)
         raw_name = entry.get("filename")
+        if client_index is None or client_index in seen_indexes:
+            errors.append(
+                f"{str(raw_name)[:80]}: invalid or duplicate "
+                "client_index.")
+            continue
+        seen_indexes.add(client_index)
         filename = secure_filename(raw_name) if isinstance(raw_name, str) else ""
         media_type = _media_type_for(filename)
         if media_type is None:
@@ -2978,24 +3133,47 @@ def presign_gallery_media(gallery_id):
         item.s3_preview_key = keys["s3_preview_key"]
         item.s3_full_key = keys["s3_full_key"]
         item.s3_thumb_key = keys.get("s3_thumb_key")
-        url = gallery_s3.presigned_put_url(
-            item.s3_key, content_type, content_length=size)
-        if not url:
+        upload = _upload_payload(
+            item, filename, content_type, client_index)
+        if not upload:
             errors.append(f"{filename}: could not create upload URL.")
             continue
         store().put_media(item)
-        uploads.append({
-            "media_id": item.id,
-            "filename": filename,
-            "upload_url": url,
-            "key": item.s3_key,
-            # If-None-Match makes the presigned PUT single-use.
-            "headers": {"Content-Type": content_type,
-                        "If-None-Match": "*"},
-            "expires_in": 3600,
-        })
+        uploads.append(upload)
     status = 201 if uploads else 400
     return jsonify({"uploads": uploads, "errors": errors}), status
+
+
+@app.post(
+    "/api/admin/galleries/<gallery_id>/media/<media_id>/refresh-upload")
+@admin_required("moments")
+def refresh_gallery_upload(gallery_id, media_id):
+    """M-11: fresh presigned PUT for the same processing record."""
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    if getattr(gallery, "status", "active") == "deleting":
+        return jsonify({"error": "This gallery is being deleted."}), 410
+    if not gallery_s3.configured():
+        return jsonify({"error": "S3 storage is not configured (S3_BUCKET)."}), 503
+    limited = _presign_throttled(1)
+    if limited:
+        return limited
+    item = store().get_media(str(media_id))
+    if item is None or item.gallery_id != gallery.id:
+        return jsonify({"error": "Media not found."}), 404
+    checked, status = _refresh_upload_error(
+        item, item.media_type or "photo")
+    if status:
+        return jsonify({"error": checked}), status
+    filename, content_type = checked
+    data = _json_body()
+    client_index = _client_index(data, None) \
+        if "client_index" in data else None
+    upload = _upload_payload(item, filename, content_type, client_index)
+    if not upload:
+        return jsonify({"error": "Could not create upload URL."}), 503
+    return jsonify({"upload": upload})
 
 
 @app.post("/api/admin/galleries/<gallery_id>/media/complete")
@@ -3019,13 +3197,19 @@ def complete_gallery_media(gallery_id):
     if not media_ids:
         return jsonify({"error": "No media_ids received."}), 400
     saved, errors = [], []
+    candidates = []
     for media_id in media_ids:
         item = store().get_media(media_id)
+        candidates.append((media_id, item))
+    validations = _validate_complete_items(
+        [item for _mid, item in candidates
+         if item is not None and item.gallery_id == gallery.id],
+        lambda item: item.media_type or "photo")
+    for media_id, item in candidates:
         if item is None or item.gallery_id != gallery.id:
             errors.append(f"{media_id}: not in this gallery.")
             continue
-        ok, why = gallery_s3.validate_stored_object(
-            item.s3_key, item.filename, item.media_type or "photo")
+        ok, why = validations[item.id]
         if not ok:
             if "not found" in why:
                 # Original not visible yet: keep the record in
@@ -3036,10 +3220,10 @@ def complete_gallery_media(gallery_id):
                 continue
             _mark_failed_media(
                 gallery, item,
-                f"Upload rejected: {why} Please re-upload this photo.")
+                f"Upload rejected: {why} Please re-upload this photo.",
+                quarantined=True)
             errors.append(f"{item.filename}: {why} Please re-upload this photo.")
             continue
-        gallery_s3.tag_original(item.s3_key)
         _forget_reupload(gallery,item.filename)
         # Race: the S3-triggered derivative Lambda can flip this
         # record to ready while /complete is validating. A stale
@@ -3064,6 +3248,7 @@ def complete_gallery_media(gallery_id):
                 item.status = "ready"
                 item.processing_error = None
                 item.processing_error_code = None
+                item.quarantined = False
             except GalleryStorageError as exc:
                 item.processing_attempts=int(getattr(item,"processing_attempts",0) or 0)+1
                 item.status = "failed"
@@ -3079,7 +3264,7 @@ def complete_gallery_media(gallery_id):
                 item.processing_attempts=0
                 item.processing_error_code=None
             _save_fields("media", item, "status", "processing_error",
-                         "processing_error_code",
+                         "processing_error_code", "quarantined",
                          "wm_variant", "poster_status", "has_logo",
                          "logo_score", "width", "height","processing_attempts",
                          "s3_thumb_key")
@@ -3286,8 +3471,9 @@ def _reprocess_one_sync(item, gallery):
         item.wm_variant = variant
     item.status = "ready";item.processing_error = None
     item.processing_error_code = None;item.processing_attempts=0
+    item.quarantined = False
     _save_fields("media", item, "status", "processing_error",
-                 "processing_error_code",
+                 "processing_error_code", "quarantined",
                  "wm_variant", "poster_status", "has_logo", "logo_score", "width", "height","processing_attempts",
                  "s3_thumb_key")
     return True, None
@@ -3434,8 +3620,12 @@ def _recently_queued(item, minutes=15):
         queued = datetime.fromisoformat(str(raw))
     except ValueError:
         return False
+    # Deterministic per-photo jitter (0-120s) spreads bulk retries
+    # instead of releasing the whole batch in the same second.
+    digest = hashlib.sha256(str(getattr(item, "id", "")).encode()).digest()
+    jitter = timedelta(seconds=int.from_bytes(digest[:2], "big") % 121)
     return (datetime.now(timezone.utc).replace(tzinfo=None) - queued
-            ) < timedelta(minutes=minutes)
+            ) < timedelta(minutes=minutes) + jitter
 
 
 def _is_stale_upload(item, minutes=10):
@@ -3780,10 +3970,13 @@ def _event_media(event):
 def _event_stats(event, media=None) -> dict:
     media = _event_media(event) if media is None else media
     return {
-        "photos": len([m for m in media if m.status != "processing"]),
-        "photos_ready": len([m for m in media if m.status == "ready"]),
+        "photos": len([m for m in media if _is_deliverable_media(m)]),
+        "photos_ready": len([m for m in media
+                             if m.status == "ready"
+                             and not _is_quarantined(m)]),
         "photos_indexed": len([m for m in media
-                               if m.index_status == "indexed"]),
+                               if m.index_status == "indexed"
+                               and not _is_quarantined(m)]),
         "photos_failed": len([m for m in media
                               if m.index_status == "failed"]),
         "faces": sum(m.face_count or 0 for m in media),
@@ -3802,10 +3995,12 @@ def _event_cover_media(event, media=None):
     cover_id = getattr(event, "cover_media_id", None)
     if cover_id:
         for m in items:
-            if m.id == cover_id and (m.status or "ready") == "ready":
+            if m.id == cover_id and not _is_quarantined(m) \
+                    and (m.status or "ready") == "ready":
                 return m
     ready = [m for m in items
-             if (m.status or "ready") == "ready" and m.s3_preview_key]
+             if not _is_quarantined(m)
+             and (m.status or "ready") == "ready" and m.s3_preview_key]
     return ready[-1] if ready else None
 
 
@@ -3852,7 +4047,7 @@ def event_payload(event, media=None) -> dict:
 def event_media_payload(item, similarity=None) -> dict:
     """Presigned preview/full only — clean originals are never exposed."""
     preview_url = full_url = download_url = ""
-    if item.status == "ready":
+    if item.status == "ready" and not _is_quarantined(item):
         preview_url = gallery_s3.presigned_url(item.s3_preview_key) or ""
         full_url = gallery_s3.presigned_url(item.s3_full_key) or preview_url
         download_name = os.path.splitext(item.filename or "photo")[0] + ".jpg"
@@ -3872,6 +4067,7 @@ def event_media_payload(item, similarity=None) -> dict:
         "full_url": full_url,
         "url": full_url,
         "download_url": download_url,
+        "quarantined": _is_quarantined(item),
         "created_at": item.created_at,
     }
     # Similarity scores are not exposed to guests (biometric detail
@@ -4183,7 +4379,10 @@ def presign_event_media(event_id):
     if limited:
         return limited
     existing = _event_media(event)
-    _cleanup_stale_processing(existing, store().delete_event_media)
+    deleted = set(_cleanup_stale_processing(
+        existing, store().delete_event_media))
+    if deleted:
+        existing = [m for m in existing if m.id not in deleted]
     quota = _quota_error(
         existing, len(files),
         sum(_declared_size(f) for f in files if isinstance(f, dict)),
@@ -4191,11 +4390,19 @@ def presign_event_media(event_id):
     if quota:
         return jsonify({"error": quota}), 413
     uploads, errors = [], []
-    for entry in files:
+    seen_indexes = set()
+    for position, entry in enumerate(files):
         if not isinstance(entry, dict):
             errors.append("Invalid file entry.")
             continue
+        client_index = _client_index(entry, position)
         raw_name = entry.get("filename")
+        if client_index is None or client_index in seen_indexes:
+            errors.append(
+                f"{str(raw_name)[:80]}: invalid or duplicate "
+                "client_index.")
+            continue
+        seen_indexes.add(client_index)
         filename = secure_filename(raw_name) if isinstance(raw_name, str) else ""
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         if ext not in events_service.EVENT_IMAGE_EXTS:
@@ -4218,23 +4425,48 @@ def presign_event_media(event_id):
         item.s3_key = keys["s3_key"]
         item.s3_preview_key = keys["s3_preview_key"]
         item.s3_full_key = keys["s3_full_key"]
-        url = gallery_s3.presigned_put_url(
-            item.s3_key, content_type, content_length=size)
-        if not url:
+        upload = _upload_payload(
+            item, filename, content_type, client_index)
+        if not upload:
             errors.append(f"{filename}: could not create upload URL.")
             continue
         store().put_event_media(item)
-        uploads.append({
-            "media_id": item.id,
-            "filename": filename,
-            "upload_url": url,
-            "key": item.s3_key,
-            "headers": {"Content-Type": content_type,
-                        "If-None-Match": "*"},
-            "expires_in": 3600,
-        })
+        uploads.append(upload)
     return jsonify({"uploads": uploads, "errors": errors}), \
         (201 if uploads else 400)
+
+
+@app.post(
+    "/api/admin/events/<event_id>/media/<media_id>/refresh-upload")
+@app.post("/api/events/<event_id>/media/<media_id>/refresh-upload")
+@admin_required("events")
+def refresh_event_upload(event_id, media_id):
+    """M-11: fresh presigned PUT for the same processing record."""
+    event = _own_event_or_none(event_id)
+    if event is None:
+        return jsonify({"error": "Not your event."}), 403
+    if events_service.is_expired(event):
+        return jsonify({"error": "This event has expired and is "
+                                 "being deleted."}), 410
+    if not gallery_s3.configured():
+        return jsonify({"error": "S3 storage is not configured (S3_BUCKET)."}), 503
+    limited = _presign_throttled(1)
+    if limited:
+        return limited
+    item = store().get_event_media(str(media_id))
+    if item is None or item.event_id != event.id:
+        return jsonify({"error": "Media not found."}), 404
+    checked, status = _refresh_upload_error(item, "photo")
+    if status:
+        return jsonify({"error": checked}), status
+    filename, content_type = checked
+    data = _json_body()
+    client_index = _client_index(data, None) \
+        if "client_index" in data else None
+    upload = _upload_payload(item, filename, content_type, client_index)
+    if not upload:
+        return jsonify({"error": "Could not create upload URL."}), 503
+    return jsonify({"upload": upload})
 
 
 @app.post("/api/admin/events/<event_id>/media/complete")
@@ -4262,13 +4494,19 @@ def complete_event_media(event_id):
     sync = os.environ.get("DERIVATIVES_SYNC") == "1" or \
         os.environ.get("EVENTS_PROCESS_SYNC") == "1"
     saved, errors = [], []
+    candidates = []
     for media_id in media_ids:
         item = store().get_event_media(media_id)
+        candidates.append((media_id, item))
+    validations = _validate_complete_items(
+        [item for _mid, item in candidates
+         if item is not None and item.event_id == event.id],
+        lambda item: "photo")
+    for media_id, item in candidates:
         if item is None or item.event_id != event.id:
             errors.append(f"{media_id}: not in this event.")
             continue
-        ok, why = gallery_s3.validate_stored_object(
-            item.s3_key, item.filename, "photo")
+        ok, why = validations[item.id]
         if not ok:
             if "not found" not in why:
                 # C-01: keep original + row; explicit delete only.
@@ -4277,13 +4515,13 @@ def complete_event_media(event_id):
                 item.index_error = f"Upload rejected: {why}"
                 item.processing_error = f"Upload rejected: {why}"
                 item.processing_error_code = "upload_rejected"
+                item.quarantined = True
                 _save_fields("event_media", item, "status",
                              "index_status", "index_error",
                              "processing_error",
-                             "processing_error_code")
+                             "processing_error_code", "quarantined")
             errors.append(f"{item.filename}: {why}")
             continue
-        gallery_s3.tag_original(item.s3_key)
         if item.status == "processing":
             item.status = "uploaded"
             if not _save_fields("event_media", item, "status",
@@ -4566,7 +4804,9 @@ def event_public(slug):
         "slug": event.slug,
         "event_date": _effective_date(event.event_date, event.created_at),
         "pin_required": event.pin_required,
-        "photo_count": len([m for m in media if m.status == "ready"]),
+        "photo_count": len([m for m in media
+                            if m.status == "ready"
+                            and not _is_quarantined(m)]),
         "retention_days": event.retention_days,
         "expires_at": event.expires_at,
         "is_online": bool(getattr(event, "is_online", True)),
@@ -4939,11 +5179,13 @@ def _gallery_cover_media(gallery, media=None):
                 str(gallery.cover_media_id))
         if (cover is not None and cover.gallery_id == gallery.id
                 and cover.media_type == "photo"
+                and not _is_quarantined(cover)
                 and (cover.status or "ready") == "ready"
                 and cover.s3_preview_key):
             return cover
     items = _gallery_media(gallery) if media is None else media
     photos = [m for m in items if m.media_type == "photo"
+              and not _is_quarantined(m)
               and (m.status or "ready") == "ready" and m.s3_preview_key]
     return photos[-1] if photos else None
 
