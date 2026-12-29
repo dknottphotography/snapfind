@@ -61,13 +61,30 @@ def _mark_failed(store, item, exc, attempts):
              "folder": item.folder or ""}
         if e not in entries:
             entries.append(e)
-            try:
-                store.update_fields(
-                    "galleries", gallery.id,
-                    {"reupload_json": json.dumps(entries[-500:])})
-            except Exception as notice_exc:
-                log_exception("reupload_notice_failed", notice_exc,
-                              media_id=item.id)
+        # A fresh failure clears any earlier banner dismissal for
+        # this filename+folder, so the notice reappears.
+        try:
+            dismissed = json.loads(
+                getattr(gallery, "reupload_dismissed_json", "[]")
+                or "[]")
+            if not isinstance(dismissed, list):
+                dismissed = []
+        except Exception:
+            dismissed = []
+        dismissed = [
+            d for d in dismissed
+            if not (isinstance(d, dict)
+                    and d.get("filename") == e["filename"]
+                    and (d.get("folder") or "") == e["folder"])]
+        try:
+            store.update_fields(
+                "galleries", gallery.id,
+                {"reupload_json": json.dumps(entries[-500:]),
+                 "reupload_dismissed_json":
+                     json.dumps(dismissed[-500:])})
+        except Exception as notice_exc:
+            log_exception("reupload_notice_failed", notice_exc,
+                          media_id=item.id)
     return True
 
 

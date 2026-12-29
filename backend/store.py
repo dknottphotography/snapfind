@@ -342,6 +342,7 @@ class CoupleGallery:
     folders_json: str = "[]"  # empty custom folders, names list
     visitors_json: str = "[]"
     reupload_json: str = "[]"
+    reupload_dismissed_json: str = "[]"
     views: int = 0
     pin_opens: int = 0
     incorrect_pin_attempts: int = 0  # wrong client/guest PIN tries

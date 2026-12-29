@@ -31,6 +31,7 @@ import {
   setMediaWatermark,
   setGalleryWatermark,
   listGalleryMedia,
+  dismissGalleryReupload,
   deleteGalleryMedia,
   reprocessGalleryMedia,
   reprocessFailedGalleryMedia,
@@ -237,6 +238,8 @@ export default function AdminPage() {
   // ---- couple's gallery ----
   const [galleryMedia, setGalleryMedia] = useState([]);
   const [reuploadFiles, setReuploadFiles] = useState([]);
+  const [dismissedReuploadKeys, setDismissedReuploadKeys] = useState(() => new Set());
+  const [reuploadDismissBusy, setReuploadDismissBusy] = useState(false);
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryUploading, setGalleryUploading] = useState(false);
   const [galleryProgress, setGalleryProgress] = useState(null);
@@ -606,11 +609,16 @@ export default function AdminPage() {
     [galleryMedia, activeFolderFilter]
   );
   // Media search matches photo filename or its folder name.
-  const failedMedia = [
-    ...reuploadFiles.filter((e) => activeFolderFilter === "All" || !e.folder || e.folder === activeFolderFilter)
-      .map((e) => ({ filename: e.filename })),
-    ...folderFilteredMedia.filter((m) => m.status === "failed" && !m.transient),
-  ].filter((e,i,a)=>a.findIndex(x=>x.filename===e.filename)===i);
+  const reuploadEntryKey = (e) =>
+    `${selectedGalleryId || ""}\u0000${e.filename || ""}\u0000${e.folder || ""}`;
+  // Backend reupload_files is the visible notice (permanent failed
+  // rows + legacy entries, minus dismissed). Do not re-add failed
+  // rows here or a dismissed banner would immediately return.
+  const failedMedia = reuploadFiles
+    .filter((e) => activeFolderFilter === "All" || !e.folder || e.folder === activeFolderFilter)
+    .map((e) => ({ filename: e.filename, folder: e.folder || "" }))
+    .filter((e) => !dismissedReuploadKeys.has(reuploadEntryKey(e)))
+    .filter((e,i,a)=>a.findIndex(x=>reuploadEntryKey(x)===reuploadEntryKey(e))===i);
   const visibleGalleryMedia = useMemo(() => folderFilteredMedia.filter((m) =>
     m.status !== "failed" &&
     (detailTab !== "videos" || m.media_type === "video") &&
@@ -1386,6 +1394,41 @@ export default function AdminPage() {
       startPreview(media.find((x) => x.id === wmEditingId));
     } catch {
       setPreviewStatus("error");
+    }
+  };
+
+
+  const dismissReuploadNotice = async () => {
+    if (!selectedGalleryId || !failedMedia.length || reuploadDismissBusy) return;
+    if (demoBlocked("dismissing the re-upload notice")) return;
+    const galleryId = selectedGalleryId;
+    const entries = failedMedia.map((e) => ({
+      filename: e.filename, folder: e.folder || "",
+    }));
+    const keys = entries.map((e) =>
+      `${galleryId}\u0000${e.filename}\u0000${e.folder || ""}`);
+    setReuploadDismissBusy(true);
+    setDismissedReuploadKeys((prev) => new Set([...prev, ...keys]));
+    try {
+      const data = await dismissGalleryReupload(galleryId, entries);
+      if (galleryId === selectedGalleryId && Array.isArray(data.reupload_files)) {
+        setReuploadFiles(data.reupload_files);
+      }
+      setDismissedReuploadKeys((prev) => {
+        const next = new Set(prev);
+        keys.forEach((k) => next.delete(k));
+        return next;
+      });
+      showAdminToast("Re-upload notice dismissed.");
+    } catch (err) {
+      setDismissedReuploadKeys((prev) => {
+        const next = new Set(prev);
+        keys.forEach((k) => next.delete(k));
+        return next;
+      });
+      setError(`Could not dismiss the re-upload notice: ${err.message}`);
+    } finally {
+      setReuploadDismissBusy(false);
     }
   };
 
@@ -3237,9 +3280,18 @@ label,
                           </div>
                         )}
                       {failedMedia.length > 0 && (
-                        <div role="alert" className="mt-4 rounded-[14px] border border-[#E5B4B4] bg-[#FDF0F0] px-4 py-3 text-sm text-[#7A1F1F]">
+                        <div role="alert" className="relative mt-4 rounded-[14px] border border-[#E5B4B4] bg-[#FDF0F0] py-3 pl-4 pr-14 text-sm leading-relaxed text-[#7A1F1F]">
                           <strong>Please re-upload {failedMedia.length} photo{failedMedia.length === 1 ? "" : "s"}:</strong>{" "}
-                          {failedMedia.map((m) => m.filename).join(", ")}
+                          <span className="break-words">{failedMedia.map((m) => m.filename).join(", ")}</span>
+                          {canEditGallery && (
+                            <button type="button" aria-label="Dismiss re-upload notice"
+                              title="Dismiss re-upload notice"
+                              disabled={reuploadDismissBusy}
+                              onClick={dismissReuploadNotice}
+                              className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-full text-[#7A1F1F] transition hover:bg-[#F7DADA] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B32626] disabled:opacity-50">
+                              <IconX size={18} />
+                            </button>
+                          )}
                         </div>
                       )}
                       <MasonryGrid

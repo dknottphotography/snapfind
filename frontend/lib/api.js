@@ -666,6 +666,12 @@ export const listGalleryMedia = (galleryId) =>
   fetchAllMediaPages((cursor) =>
     api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media${pageQuery(cursor)}`));
 
+export const dismissGalleryReupload = (galleryId, entries) =>
+  api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/reupload-dismiss`, {
+    method: "POST",
+    body: { entries },
+  });
+
 export const reprocessGalleryMedia = (mediaId) =>
   api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}/reprocess`, { method: "POST" });
 
