@@ -527,7 +527,8 @@ export default function AdminPage() {
       if(router.query.viewer==="1") setTimeout(()=>setViewerIndex(4),600);
       if(router.query.focus==="detail") setTimeout(()=>document.getElementById("gallery-photos")?.scrollIntoView(),700);
       if(router.query.rearrange==="1") setTimeout(()=>{setRearrangeIds(demoMedia.map(m=>m.id));setRearrangeMode(true);},600);
-      setSelectedGalleryId("demo-gallery");
+      const demoDetailIntent = ["share","viewer","focus","rearrange","settings","wm"].some((k) => router.query[k]) || router.query.gallery;
+      setSelectedGalleryId(demoDetailIntent ? "demo-gallery" : null);
       if (router.query.settings === "1") setSettingsOpen(true);
       setGalleryMedia(demoMedia);
       setAuthChecked(true);
@@ -793,13 +794,16 @@ export default function AdminPage() {
       }
       if (jobs.length) setDeleteJobs(jobs);
       const live = list.filter((g) => g.status !== "deleting");
-      if (live.length > 0) {
-        setSelectedGalleryId((prev) =>
-          prev && live.some((g) => g.id === prev) ? prev : live[0].id
-        );
-      } else {
-        setSelectedGalleryId(null);
-      }
+      // List-first: plain /admin shows galleries only. A gallery opens
+      // on click, or via explicit deep link (?gallery=<id|slug>).
+      const deep = typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("gallery") : null;
+      const deepGallery = deep
+        ? live.find((g) => g.id === deep || g.slug === deep) : null;
+      setSelectedGalleryId((prev) =>
+        prev && live.some((g) => g.id === prev) ? prev
+          : deepGallery ? deepGallery.id : null
+      );
       return list;
     } catch (err) {
       setError(err.message);
@@ -1112,8 +1116,7 @@ export default function AdminPage() {
       // Instant remove: purge continues in the background.
       const rest = galleries.filter((g) => g.id !== deletingGallery.id);
       setGalleries(rest);
-      const liveRest = rest.filter((g) => g.status !== "deleting");
-      setSelectedGalleryId(liveRest.length > 0 ? liveRest[0].id : null);
+      setSelectedGalleryId(null);
       setGalleryMedia([]);
       setDeleteGalleryConfirm(null);
       if (d.deleted) {
@@ -2186,8 +2189,8 @@ export default function AdminPage() {
                       label: "Galleries", icon: <IconImage size={19} />,
                       active: tab === "gallery",
                       onClick: () => {
-                        setTab("gallery");
-                        setTimeout(() => document.getElementById("your-galleries")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+                        setTab("gallery"); setSelectedGalleryId(null); setShareOpen(false);
+                        window.scrollTo({ top: 0, behavior: "smooth" });
                       },
                     },
                   ],
@@ -2339,7 +2342,7 @@ export default function AdminPage() {
           {tab === "gallery" && (
           <div className="mt-3">
             {/* ------- YOUR GALLERIES: long full-width rows ------- */}
-            <section id="your-galleries" aria-label="Your galleries" className="scroll-mt-28">
+            <section id="your-galleries" aria-label="Your galleries" className={`scroll-mt-28 ${selectedGallery ? "hidden" : ""}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <h2 className="text-sm font-bold uppercase tracking-[0.08em]">Galleries</h2>
@@ -2546,22 +2549,8 @@ export default function AdminPage() {
             </section>
 
             {/* ------- SELECTED GALLERY: ticket card + media + danger ------- */}
-            {gallerySearchActive && filteredGalleries.length === 0 ? (
-              <p className="mt-7 rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center text-sm text-warmgrey">
-                No gallery matches “{gallerySearch}” — the previously open gallery is hidden until you clear the search.
-              </p>
-            ) : (
-            <div id="gallery-detail" tabIndex={-1} className="mt-7 min-w-0 scroll-mt-[76px] outline-none">
-              {!selectedGallery && (
-                <div className="rounded-[20px] p-8 text-center" style={panelStyle}>
-                  <p className="text-sm" style={{ color: MUTED }}>
-                    {galleries.length === 0
-                      ? "Create a gallery to get its share link and QR code."
-                      : "Select a gallery from the list to manage its link, passcode and photos."}
-                  </p>
-                </div>
-              )}
-
+            {selectedGallery && (
+            <div id="gallery-detail" tabIndex={-1} className="min-w-0 scroll-mt-[76px] outline-none">
               {selectedGallery && (
                 <>
                   {!canEditGallery && (
@@ -2881,7 +2870,7 @@ export default function AdminPage() {
                   <div id="gallery-photos" data-theme={wsTheme.id} style={wsVars} className="mt-2 scroll-mt-20 overflow-hidden rounded-[10px] border border-[var(--admin-line)] p-2.5 sm:p-3">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
                       <button type="button" aria-label="Back to galleries"
-                        onClick={() => document.querySelector('[aria-label="Your galleries"]')?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                        onClick={() => { setSelectedGalleryId(null); setShareOpen(false); window.scrollTo({ top: 0, behavior: "smooth" }); }}
                         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-xl font-bold transition hover:bg-[var(--ws-soft)]">‹</button>
                       <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ws-soft)] font-serif text-base">
                         {galleryInitials(selectedGallery.name)}

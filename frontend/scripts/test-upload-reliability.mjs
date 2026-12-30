@@ -200,6 +200,12 @@ assert.match(adminSource, /dismissGalleryReupload\(galleryId, entries\)/);
 assert.match(adminSource, /Could not dismiss the re-upload notice/);
 assert.match(source, /\/reupload-dismiss/);
 
+// Admin list-first: plain /admin opens no gallery; click/back toggles.
+assert.match(adminSource, /List-first: plain \/admin shows galleries only/);
+assert.ok(!adminSource.includes("prev && live.some((g) => g.id === prev) ? prev : live[0].id"));
+assert.match(adminSource, /selectedGallery \? "hidden" : ""/);
+assert.match(adminSource, /aria-label="Back to galleries"/);
+
 // Admin counts: total primary everywhere, ready breakdown only.
 const shareefCounts = {
   total: 74, photos: 74, images: 74, videos: 0, deliverable: 68,
