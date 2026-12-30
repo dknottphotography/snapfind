@@ -340,6 +340,7 @@ class CoupleGallery:
     contact_number: str = ""  # shown in WhatsApp share text if set
     collaborators_json: str = "[]"
     folders_json: str = "[]"  # empty custom folders, names list
+    album_meta_json: str = "{}"  # {album: {locked, cover_media_id}}
     visitors_json: str = "[]"
     reupload_json: str = "[]"
     reupload_dismissed_json: str = "[]"

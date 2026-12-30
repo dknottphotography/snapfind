@@ -927,7 +927,10 @@ def _gallery_deliverable_count(gallery, media=None) -> int:
     """Guest/client count: processing/failed/quarantined excluded."""
     rows = _gallery_media(gallery) if media is None else media
     return len([m for m in rows
-                if m.status != "deleting" and _is_deliverable_media(m)])
+                if m.status != "deleting" and _is_deliverable_media(m)
+                and not _is_locked_folder(
+                    gallery,
+                    _effective_folder(m.folder, m.media_type) or "General")])
 
 
 def _gallery_media_count(gallery, media=None) -> int:
@@ -1269,6 +1272,56 @@ def _remember_gallery_folder(gallery, name):
     return False
 
 
+def _json_dict(raw):
+    try:
+        value = json.loads(raw or "{}")
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+def gallery_album_meta(gallery):
+    """Sanitized {album: {locked, cover_media_id}} from album_meta_json."""
+    out = {}
+    for name, info in _json_dict(
+            getattr(gallery, "album_meta_json", "{}")).items():
+        folder = str(name or "").strip()[:80]
+        if not folder or not isinstance(info, dict):
+            continue
+        cover = info.get("cover_media_id")
+        out[folder] = {
+            "locked": bool(info.get("locked")),
+            "cover_media_id": str(cover) if cover else None,
+        }
+    return out
+
+
+def _locked_folder_names(gallery):
+    return [name for name, info in gallery_album_meta(gallery).items()
+            if info.get("locked")]
+
+
+def _is_locked_folder(gallery, folder):
+    return (folder or "").strip().lower() in {
+        name.lower() for name in _locked_folder_names(gallery)}
+
+
+def _save_album_meta(gallery, meta):
+    gallery.album_meta_json = json.dumps(meta)
+    _save_fields("galleries", gallery, "album_meta_json")
+
+
+def _canonical_folder(gallery, folder, media=None):
+    """Existing folder name with stored casing, or None."""
+    wanted = (folder or "").strip().lower()
+    if not wanted:
+        return None
+    for name in gallery_folders(gallery, media):
+        if name.lower() == wanted:
+            return name
+    return None
+
+
 def _save_fields(kind, record, *fields, expected=None):
     """Persist only the named fields (M2: no whole-record rewrites
     that can resurrect a rotated PIN / removed collaborator).
@@ -1453,6 +1506,7 @@ def gallery_payload(gallery, access="owner", media=None) -> dict:
                          if access in ("owner", "edit") else 0),
         },
         **_gallery_count_fields(gallery, media),
+        "album_meta": gallery_album_meta(gallery),
         "cover_media_id": gallery.cover_media_id,
         "cover_crop": _gallery_cover_crop(gallery),
         "cover_version": (
@@ -1954,10 +2008,14 @@ def gallery_media(slug):
     if limited:
         return limited
     role = get_gallery_role()
+    locked_folders = _locked_folder_names(gallery)
     items = [m for m in _gallery_media(gallery)
              if not _is_quarantined(m) and (
                  m.status == "ready"
-                 or (m.media_type == "video" and m.status == "uploaded"))]
+                 or (m.media_type == "video" and m.status == "uploaded"))
+             and not _is_locked_folder(
+                 gallery,
+                 _effective_folder(m.folder, m.media_type) or "General")]
     page, pagination = _paginate(items)
     return jsonify({
         "media": [gallery_media_payload(p, gallery=gallery, role=role)
@@ -1967,7 +2025,12 @@ def gallery_media(slug):
         "gallery": gallery.name, "role": role,
         # Folders from the already-fetched items — no second
         # full media query per guest grid load.
-        "folders": gallery_folders(gallery, items),
+        "folders": [f for f in gallery_folders(gallery, items)
+                    if not _is_locked_folder(gallery, f)],
+        "locked_folders": locked_folders,
+        "album_meta": {name: info for name, info in
+                       gallery_album_meta(gallery).items()
+                       if not info.get("locked")},
         "download_mode": (getattr(gallery, "client_download", None)
                           if role == "client" else
                           getattr(gallery, "guest_download", None)) or "optimized",
@@ -2888,10 +2951,13 @@ def delete_gallery_folder(gallery_id):
     gallery.folders_json = json.dumps(
         [f for f in gallery_stored_folders(gallery)
          if f.lower() != folder.lower()])
+    gallery.album_meta_json = json.dumps(
+        {k: v for k, v in gallery_album_meta(gallery).items()
+         if k.lower() != folder.lower()})
     if gallery.cover_media_id in {m.id for m in items}:
         gallery.cover_media_id = None
     _save_fields("galleries", gallery, "deleting_folders_json",
-                 "folders_json", "cover_media_id")
+                 "folders_json", "album_meta_json", "cover_media_id")
     # Parallel tombstone writes: 1,000 sequential UpdateItems would
     # itself blow the API cap this redesign removes.
     store().bulk_update_fields(
@@ -2907,6 +2973,132 @@ def delete_gallery_folder(gallery_id):
                         [m for m in _gallery_media(gallery)
                          if m.status != "deleting"]),
                     **_delete_progress(total, remaining)}), 202
+
+
+@app.patch("/api/admin/galleries/<gallery_id>/folder/rename")
+@admin_required("moments")
+def rename_gallery_folder(gallery_id):
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = _json_body()
+    folder_in = _str_value(data, "folder", 80)
+    new_name = _str_value(data, "new_name", 80)
+    media = [m for m in _gallery_media(gallery) if m.status != "deleting"]
+    folder = _canonical_folder(gallery, folder_in, media)
+    if folder is None:
+        return jsonify({"error": "Album not found."}), 404
+    if folder.lower() == "general":
+        return jsonify({"error": "General can't be renamed."}), 400
+    if not new_name or new_name.lower() in ("all", "all photos", "general", "custom…"):
+        return jsonify({"error": "Enter a different album name."}), 400
+    existing = _canonical_folder(gallery, new_name, media)
+    if existing is not None and existing.lower() != folder.lower():
+        return jsonify({"error": "An album with that name already exists."}), 409
+    if new_name == folder:
+        return jsonify({"ok": True, "folder": folder,
+                        "gallery": gallery_payload(gallery, _gallery_access(gallery), media=media)})
+    ids = [m.id for m in media
+           if (_effective_folder(m.folder, m.media_type) or "General") == folder]
+    if ids:
+        store().bulk_update_fields("media", ids, {"folder": new_name})
+        for m in media:
+            if m.id in set(ids):
+                m.folder = new_name
+    stored = [new_name if f.lower() == folder.lower() else f
+              for f in gallery_stored_folders(gallery)]
+    if new_name.lower() not in {f.lower() for f in stored}:
+        stored.append(new_name)
+    gallery.folders_json = json.dumps(stored[:100])
+    meta = gallery_album_meta(gallery)
+    moved = None
+    for key in list(meta):
+        if key.lower() == folder.lower():
+            moved = meta.pop(key)
+    if moved is not None:
+        meta[new_name] = moved
+    gallery.album_meta_json = json.dumps(meta)
+    _save_fields("galleries", gallery, "folders_json", "album_meta_json")
+    return jsonify({"ok": True, "folder": new_name,
+                    "gallery": gallery_payload(gallery, _gallery_access(gallery), media=media)})
+
+
+@app.post("/api/admin/galleries/<gallery_id>/folder/lock")
+@admin_required("moments")
+def set_gallery_folder_lock(gallery_id):
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = _json_body()
+    if not isinstance(data.get("locked"), bool):
+        return jsonify({"error": "Send locked as true or false."}), 400
+    media = [m for m in _gallery_media(gallery) if m.status != "deleting"]
+    folder = _canonical_folder(gallery, _str_value(data, "folder", 80), media)
+    if folder is None:
+        return jsonify({"error": "Album not found."}), 404
+    meta = gallery_album_meta(gallery)
+    entry = dict(meta.get(folder) or {"locked": False, "cover_media_id": None})
+    entry["locked"] = data["locked"]
+    meta[folder] = entry
+    _save_album_meta(gallery, meta)
+    return jsonify({"ok": True, "folder": folder, "locked": data["locked"],
+                    "gallery": gallery_payload(gallery, _gallery_access(gallery), media=media)})
+
+
+@app.put("/api/admin/galleries/<gallery_id>/folder/cover")
+@admin_required("moments")
+def set_gallery_folder_cover(gallery_id):
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    data = _json_body()
+    media = [m for m in _gallery_media(gallery) if m.status != "deleting"]
+    folder = _canonical_folder(gallery, _str_value(data, "folder", 80), media)
+    if folder is None:
+        return jsonify({"error": "Album not found."}), 404
+    media_id = data.get("media_id")
+    if media_id is not None:
+        media_id = str(media_id).strip()
+        item = next((m for m in media if m.id == media_id), None)
+        if item is None:
+            return jsonify({"error": "Photo not found in this gallery."}), 404
+        if (_effective_folder(item.folder, item.media_type) or "General") != folder:
+            return jsonify({"error": "That photo is not in this album."}), 400
+        if (item.media_type or "photo") != "photo" or item.status != "ready" or _is_quarantined(item):
+            return jsonify({"error": "Choose a ready photo for the album cover."}), 400
+    meta = gallery_album_meta(gallery)
+    entry = dict(meta.get(folder) or {"locked": False, "cover_media_id": None})
+    entry["cover_media_id"] = media_id or None
+    meta[folder] = entry
+    _save_album_meta(gallery, meta)
+    return jsonify({"ok": True, "folder": folder,
+                    "cover_media_id": entry["cover_media_id"],
+                    "gallery": gallery_payload(gallery, _gallery_access(gallery), media=media)})
+
+
+@app.get("/api/admin/galleries/<gallery_id>/folder/download")
+@admin_required("moments")
+def gallery_folder_download(gallery_id):
+    gallery = _own_gallery_or_none(gallery_id)
+    if gallery is None:
+        return jsonify({"error": "Not your gallery."}), 403
+    media = [m for m in _gallery_media(gallery) if m.status != "deleting"]
+    folder = _canonical_folder(gallery, request.args.get("folder") or "", media)
+    if folder is None:
+        return jsonify({"error": "Album not found."}), 404
+    files = []
+    for item in media:
+        if (_effective_folder(item.folder, item.media_type) or "General") != folder:
+            continue
+        if not _is_deliverable_media(item):
+            continue
+        payload = gallery_media_payload(item, admin=True, gallery=gallery)
+        url = payload.get("download_url") or payload.get("clean_url") or payload.get("url")
+        if url:
+            files.append({"id": item.id, "filename": item.filename,
+                          "download_url": url})
+    return jsonify({"ok": True, "folder": folder, "files": files})
+
 
 
 def _tombstone_media(kind, item):

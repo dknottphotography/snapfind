@@ -59,7 +59,7 @@ function MediaCard({
           <img
             src={media.preview_url}
             alt={media.filename || "Duplicate photo"}
-            loading="lazy"
+            loading="lazy" decoding="async"
             onError={onError}
             className="h-full w-full object-contain"
           />

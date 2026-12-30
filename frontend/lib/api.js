@@ -348,6 +348,10 @@ async function api(path, { method = "GET", body, formData, product, headers: ext
       });
     }
     networkErr.requestId = requestId;
+    if (networkErr?.name !== "AbortError" && networkErr?.code !== "DEMO_MODE") {
+      const err = new Error("Could not reach the server — check your internet and try again.");
+      err.requestId = requestId; err.code = "network_error"; throw err;
+    }
     if (networkErr?.name === "AbortError") {
       const err = new Error("Connection timed out — check your internet and try again.");
       err.requestId = requestId; err.code = "timeout"; throw err;

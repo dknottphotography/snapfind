@@ -174,7 +174,7 @@ function GalleryCardCover({ gallery, variant = "grid", children = null }) {
     <span className={variant === "grid"
       ? "relative block h-full w-full overflow-hidden bg-[var(--admin-hover)]"
       : "relative block shrink-0 overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:rounded-[16px]"}>
-      <img src={src} alt="" loading="lazy" onError={onError}
+      <img src={src} alt="" loading="lazy" decoding="async" onError={onError}
         className={variant === "grid" ? "gallery-hover-image block h-full w-full object-cover object-[center_18%]" : "block h-auto w-auto max-h-14 max-w-[72px] sm:max-h-16 sm:max-w-24"} />
       {children}
     </span>
@@ -233,7 +233,7 @@ function QrImage({ src, alt }) {
     );
   }
   return (
-    <img src={src} alt={alt} loading="lazy" onError={() => setFailed(true)}
+    <img src={src} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)}
       className="aspect-square w-[min(68vw,220px)] rounded-[16px] border border-hairline bg-white p-2.5 sm:w-44" />
   );
 }
@@ -1447,7 +1447,7 @@ export default function AdminPage() {
       }
       setAlbumDialog(null);
       showAdminToast(mediaId ? "Album cover updated." : "Album cover reset.");
-    } catch (e) { setDialogError(e.message); }
+    } catch (e) { setDialogError(`${e.message} Tap a photo to retry.`); }
     finally { setDialogBusy(false); }
   };
   const handleDownloadAlbum = async (album) => {
@@ -3488,7 +3488,7 @@ export default function AdminPage() {
                             <div key={id} draggable onDragStart={()=>{dragMediaIdRef.current=id;}} onDragOver={(e)=>e.preventDefault()} onDrop={(e)=>{e.preventDefault(); const from=rearrangeIds.indexOf(dragMediaIdRef.current); if(from>=0&&from!==index){const next=[...rearrangeIds]; const [x]=next.splice(from,1); next.splice(index,0,x); setRearrangeIds(next);}}}
                               className="overflow-hidden rounded-[8px] bg-[var(--admin-surface)] ring-1 ring-[var(--admin-line)]">
                               {m.media_type==="video" ? <video src={videoThumbSrc(m)} poster={videoPoster(m)} muted playsInline preload="metadata" className="aspect-[3/4] w-full object-cover"/> :
-                                (m.display_url||m.url) ? <img src={m.display_url||m.url} alt="" loading="lazy" className="aspect-[3/4] w-full object-cover"/> :
+                                (m.display_url||m.url) ? <img src={m.display_url||m.url} alt="" loading="lazy" decoding="async" className="aspect-[3/4] w-full object-cover"/> :
                                 <div className="flex aspect-[3/4] items-center justify-center p-2 text-center text-[11px] text-[var(--ws-muted)]">{m.status}</div>}
                               <div className="flex items-center gap-1 p-1">
                                 <span title={m.filename} className="min-w-0 flex-1 break-all text-[11px] font-semibold leading-tight text-[var(--admin-text)]">{m.filename}</span>
@@ -4157,7 +4157,7 @@ export default function AdminPage() {
                             <label className="flex items-center gap-2">Zoom <input aria-label="Viewer zoom" type="range" min="1" max="2.5" step="0.1" value={viewerZoom} onChange={(e)=>setViewerZoom(Number(e.target.value))} className="viewer-zoom w-24 shrink"/></label>
                           </div>
                           <div className="admin-scroll-fade flex gap-1.5 overflow-x-auto px-3 pb-3" aria-label="Photo filmstrip">
-                            {visibleGalleryMedia.slice(Math.max(0,viewerIndex-12),viewerIndex+13).map((m)=>{const idx=visibleGalleryMedia.indexOf(m);return <button key={m.id} type="button" aria-label={`Open ${m.filename}`} aria-current={idx===viewerIndex} onClick={()=>setViewerIndex(idx)} className={`h-12 w-16 shrink-0 overflow-hidden rounded-[5px] ${idx===viewerIndex?"ring-2 ring-[#FAF7F2]":"opacity-65 hover:opacity-100"}`}>{m.media_type==="video"?<video src={videoThumbSrc(m)} poster={videoPoster(m)} muted playsInline preload="metadata" className="h-full w-full object-cover"/>:(m.display_url||m.url)?<img src={m.display_url||m.url} alt="" loading="lazy" className="h-full w-full object-cover"/>:<span className="flex h-full items-center justify-center bg-[var(--admin-hover)] text-[9px]">{m.status}</span>}</button>;})}
+                            {visibleGalleryMedia.slice(Math.max(0,viewerIndex-12),viewerIndex+13).map((m)=>{const idx=visibleGalleryMedia.indexOf(m);return <button key={m.id} type="button" aria-label={`Open ${m.filename}`} aria-current={idx===viewerIndex} onClick={()=>setViewerIndex(idx)} className={`h-12 w-16 shrink-0 overflow-hidden rounded-[5px] ${idx===viewerIndex?"ring-2 ring-[#FAF7F2]":"opacity-65 hover:opacity-100"}`}>{m.media_type==="video"?<video src={videoThumbSrc(m)} poster={videoPoster(m)} muted playsInline preload="metadata" className="h-full w-full object-cover"/>:(m.display_url||m.url)?<img src={m.display_url||m.url} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover"/>:<span className="flex h-full items-center justify-center bg-[var(--admin-hover)] text-[9px]">{m.status}</span>}</button>;})}
                           </div>
                         </div>,
                         document.body
@@ -4254,6 +4254,7 @@ export default function AdminPage() {
                                 ? "Pick the photo shown on the gallery and WhatsApp preview."
                                 : `Pick the cover photo for "${activeFolderFilter}".`}
                             </p>
+                            {dialogBusy && <p role="status" className="mt-2 text-[13px] font-semibold" style={{ color: MUTED }}>Saving cover…</p>}
                             <div className="mt-3 grid max-h-[46vh] grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
                               {(editDialog === "cover" ? galleryMedia : albumItems(activeFolderFilter))
                                 .filter((m) => m.media_type !== "video" && (m.display_url || m.url))
