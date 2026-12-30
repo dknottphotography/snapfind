@@ -358,3 +358,13 @@ html[data-admin-theme="light"] .reference-admin .card{background:#fff;border-col
 html[data-admin-theme="light"] .reference-skeleton{background:#e9dfd2}
 
 .reference-admin input::placeholder,.reference-admin textarea::placeholder{color:var(--admin-muted)!important;opacity:1!important}
+
+/* UI error fixes 30 Dec: contrast, scroll affordance, consistent primary */
+.reference-admin .reference-primary{background:var(--admin-primary-bg)!important;color:var(--admin-on-primary)!important}
+.reference-admin .admin-active{background:var(--admin-primary-bg)!important;color:var(--admin-on-primary)!important;border-color:transparent!important}
+.reference-admin .admin-scroll-fade{scrollbar-width:thin;mask-image:linear-gradient(to right,black 0,black calc(100% - 28px),transparent 100%)}
+@media(min-width:1024px){.reference-admin .admin-scroll-fade{mask-image:none}}
+.reference-admin button:disabled{cursor:not-allowed}
+html[data-admin-theme="light"] .reference-admin .text-white{color:#fff}
+.reference-admin .bg-wine{background-color:var(--admin-accent)!important}
+html[data-admin-theme] .reference-admin[data-admin-theme="dark"],.reference-admin[data-admin-theme="dark"]{--admin-bg:#111111;--admin-surface:#202020;--admin-hover:#272727;--admin-text:rgba(250,247,242,.96);--admin-muted:rgba(250,247,242,.68);--admin-line:rgba(250,247,242,.16);--admin-soft:rgba(250,247,242,.09);--admin-accent:#d8a7b4;--admin-primary-bg:#faf7f2;--admin-on-primary:#171214;background:#111111!important;color:rgba(250,247,242,.96)!important;color-scheme:dark}

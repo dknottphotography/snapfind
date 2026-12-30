@@ -17,7 +17,7 @@
 export default function CoverImage({
   src,
   alt = "",
-  fit = "contain",
+  fit = "cover-top",
   naturalClassName = "max-h-[72vh] max-w-[calc(100vw-40px)] sm:max-h-[78vh] sm:max-w-[min(1036px,calc(100vw-64px))]",
   fallbackSrc = null,
   className = "",

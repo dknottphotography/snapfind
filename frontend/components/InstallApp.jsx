@@ -147,7 +147,7 @@ function InstallHelp({ platform, onClose }) {
 
 // variant="header": compact pill for the studio header.
 // variant="card": explanatory card under the login form.
-export default function InstallApp({ variant = "header" }) {
+export default function InstallApp({ variant = "header", dark = false }) {
   const [installed, setInstalled] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showHelp, setShowHelp] = useState(false);
@@ -239,7 +239,7 @@ export default function InstallApp({ variant = "header" }) {
         type="button"
         onClick={handleClick}
         aria-label="Install Dknott app"
-        className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[rgba(82,19,36,0.35)] bg-white px-3 py-2 text-sm font-semibold text-wine transition hover:border-wine hover:bg-wine-soft sm:px-4"
+        className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] border px-3 py-2 text-sm font-semibold transition sm:px-4 ${dark ? "border-[var(--admin-line)] bg-[var(--admin-surface)] text-[var(--admin-text)] hover:bg-[var(--admin-hover)]" : "border-[rgba(82,19,36,0.35)] bg-white text-wine hover:border-wine hover:bg-wine-soft"}`}
       >
         <IconDownload size={16} />
         <span className="hidden sm:inline">Install app</span>

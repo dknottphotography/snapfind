@@ -11,31 +11,37 @@ import {
 } from "./icons";
 
 // Gallery settings — editorial section cards. Every change saves
-// instantly (same API calls as before); the sticky bar at the bottom
-// always shows the gallery's live status + last saved note.
+// instantly (same API calls as before); the sticky bar above the
+// sections always shows the gallery's live status + last saved note.
+// (It sticks to the TOP of the scroll area: as a bottom bar it floated
+// over the Downloads heading on first open.)
 const field =
   "min-h-[48px] w-full rounded-[14px] border border-hairline bg-ivory px-3.5 py-2.5 text-base text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:bg-white focus:ring-2 focus:ring-[rgba(82,19,36,0.14)] disabled:opacity-50 sm:text-sm";
 const label = "text-sm font-semibold text-ink";
-const help = "mt-0.5 text-[13px] leading-relaxed text-warmgrey";
+const help = "mt-0.5 break-words text-[13px] leading-relaxed text-warmgrey";
 const btn =
   "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-wine px-5 py-2.5 text-sm font-semibold text-ivory shadow-soft transition hover:bg-wine-deep disabled:opacity-40 disabled:shadow-none";
 const btnGhost =
   "inline-flex min-h-[48px] items-center justify-center rounded-full border border-hairline bg-white px-5 py-2.5 text-sm font-semibold text-ink transition hover:border-[#CFC2B2] disabled:opacity-40";
+const btnSmall =
+  "inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-full bg-wine px-4 py-2.5 text-sm font-semibold text-ivory shadow-soft transition hover:bg-wine-deep disabled:opacity-40 disabled:shadow-none";
+const btnGhostSmall =
+  "inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-full border border-hairline bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-[#CFC2B2] disabled:opacity-40";
 
 function Section({ icon: Icon, title, sub, children, danger = false }) {
   const [open, setOpen] = useState(true);
   return (
-    <section className={`min-w-0 overflow-hidden rounded-[24px] border bg-white shadow-soft ${
+    <section className={`min-w-0 scroll-mt-28 overflow-hidden rounded-[24px] border bg-white shadow-soft ${
       danger ? "border-[#EBC9C9]" : "border-hairline"}`}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="flex min-h-[64px] w-full items-start gap-3 p-4 text-left sm:gap-3.5 sm:p-6 sm:pb-0">
+        className="flex min-h-[64px] w-full min-w-0 items-start gap-3 p-4 text-left sm:gap-3.5 sm:p-6 sm:pb-0">
         <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${
           danger ? "bg-[#FDF1F1] text-[#B32626]" : "bg-wine-soft text-wine"}`}>
           <Icon size={20} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block font-serif text-[22px] leading-tight text-ink">{title}</span>
-          {sub && <span className={`block ${help}`}>{sub}</span>}
+          <span className="block break-words font-serif text-[22px] leading-tight text-ink">{title}</span>
+          {sub && <span className={`block whitespace-normal ${help}`}>{sub}</span>}
         </span>
         <span aria-hidden="true" className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-hairline bg-wine-soft text-wine transition-transform duration-300 ${open ? "rotate-180" : ""}`}>
           <IconChevronDown size={18} />
@@ -193,16 +199,42 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
     </span>
   );
 
+  // Sticky status bar — sticks to the top of the scroll area so it can
+  // never float over a section heading (the old bottom bar covered the
+  // Downloads heading on first open). Solid background: section text
+  // passing underneath must not show through and fight the message.
+  const statusBar = (
+    <div className={`sticky top-2 z-20 mt-4 flex items-center gap-3 rounded-[20px] border px-4 py-2.5 shadow-float sm:rounded-full ${
+      noteError ? "border-[rgba(214,69,69,0.45)] bg-[#FDF1F1]" : "border-hairline bg-ivory"}`}>
+      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-gold" : noteError ? "bg-danger" : g.is_live ? "bg-success" : "bg-danger"}`} />
+      <p className={`min-w-0 flex-1 break-words text-[13px] font-medium leading-snug ${noteError ? "text-[#B32626]" : "text-ink"}`}
+        role={noteError ? "alert" : "status"}>
+        {busy ? "Saving…" : note || (g.is_live
+          ? "Gallery is live — every change saves instantly."
+          : "Gallery is hidden from guests.")}
+      </p>
+      {note && !busy && (
+        <button type="button" aria-label="Dismiss settings message"
+          onClick={() => say("")}
+          className="-my-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-warmgrey transition hover:bg-white">
+          ×
+        </button>)}
+      <span className="hidden shrink-0 text-[12px] font-semibold text-warmgrey sm:block">
+        PIN {g.pin_display || "••••"}{g.guest_pin_enabled ? ` · Guest ${g.guest_pin_display || "••••"}` : ""}
+      </span>
+    </div>
+  );
+
   return (
-    <div className={inPanel ? "min-w-0" : "mt-10 min-w-0"}>
+    <div className={`${inPanel ? "min-w-0" : "mt-10 min-w-0"} [&_a]:scroll-mt-28 [&_button]:scroll-mt-28 [&_input]:scroll-mt-28`}>
       {inPanel ? (
-        <div className="flex items-center justify-between gap-3">
-          <p className={help}>Changes save instantly — no save button to hunt for.</p>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <p className={`${help} min-w-[min(100%,200px)] flex-1`}>Changes save instantly — no save button to hunt for.</p>
           {livePill}
         </div>
       ) : (
       <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-3">
-        <div>
+        <div className="min-w-0 flex-1">
           <p className="eyebrow">Control room</p>
           <h2 className="mt-1 font-serif text-[30px] leading-tight text-ink sm:text-[28px]">
             Gallery <em className="text-wine">settings</em>
@@ -218,7 +250,9 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
         </p>
       )}
 
-      <div className={inPanel ? "mt-4 grid grid-cols-[minmax(0,1fr)] gap-3.5" : "mt-5 grid grid-cols-[minmax(0,1fr)] gap-3.5 sm:gap-4 min-[1700px]:grid-cols-2"}>
+      {statusBar}
+
+      <div className={inPanel ? "mt-3.5 grid grid-cols-[minmax(0,1fr)] gap-3.5" : "mt-4 grid grid-cols-[minmax(0,1fr)] gap-3.5 sm:gap-4 min-[1700px]:grid-cols-2"}>
         {/* Access / PINs */}
         <Section icon={IconLock} title="Who can open it"
           sub="The couple uses the client PIN. Family & friends can get a separate guest PIN.">
@@ -243,12 +277,12 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
               </div>
               {!readOnly && (
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <input className={`${field} min-w-[130px] flex-1 text-center tracking-[0.35em]`}
+                  <input className={`${field} min-w-0 flex-1 basis-[120px] text-center tracking-[0.35em]`}
                     type="password" autoComplete="off"
                     value={guestPin} inputMode="numeric" maxLength={4}
                     placeholder="4 digits" aria-label="Guest PIN"
                     onChange={(e) => setGuestPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
-                  <button className={`${btn} flex-1 sm:flex-none`} disabled={busy || guestPin.length !== 4}
+                  <button className={btnSmall} disabled={busy || guestPin.length !== 4}
                     onClick={async () => {
                       if (isDemoMode()) { say("Demo preview — settings changes are disabled and nothing was sent."); return; }
                       setBusy(true);
@@ -258,9 +292,9 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
                       } catch (e) { say(e.message, true); } finally { setBusy(false); }
                     }}>Set</button>
                   {guestPin.length > 0 && guestPin.length !== 4 && (
-                    <span className="self-center text-[12px] font-medium text-warmgrey">{4 - guestPin.length} more digit{guestPin.length === 3 ? "" : "s"}</span>)}
+                    <span className="order-last w-full text-[12px] font-medium text-warmgrey">{4 - guestPin.length} more digit{guestPin.length === 3 ? "" : "s"}</span>)}
                   {g.guest_pin_enabled && (
-                    <button className={`${btnGhost} flex-1 sm:flex-none`} disabled={busy}
+                    <button className={btnGhostSmall} disabled={busy}
                       onClick={async () => {
                         if (isDemoMode()) { say("Demo preview — settings changes are disabled and nothing was sent."); return; }
                         setBusy(true);
@@ -566,27 +600,6 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
             <p className={help}>{collabEmail.trim() ? "They must already have a Dknott admin account with this email." : "Type a teammate's email to enable Add. They must already have a Dknott admin account."}</p>
           </Section>)}
 
-      </div>
-
-      {/* Sticky status bar — stays visible while scrolling settings */}
-      <div className={`sticky bottom-3 z-20 mt-4 flex items-center gap-3 rounded-[20px] border px-4 py-3 shadow-float backdrop-blur sm:rounded-full sm:py-2.5 ${
-        noteError ? "border-[rgba(214,69,69,0.45)] bg-[rgba(253,241,241,0.95)]" : "border-hairline bg-[rgba(250,247,242,0.92)]"}`}>
-        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-gold" : noteError ? "bg-danger" : g.is_live ? "bg-success" : "bg-danger"}`} />
-        <p className={`min-w-0 flex-1 text-[13px] font-medium leading-snug sm:truncate ${noteError ? "text-[#B32626]" : "text-ink"}`}
-          role={noteError ? "alert" : "status"}>
-          {busy ? "Saving…" : note || (g.is_live
-            ? "Gallery is live — every change above saves instantly."
-            : "Gallery is hidden from guests.")}
-        </p>
-        {note && !busy && (
-          <button type="button" aria-label="Dismiss settings message"
-            onClick={() => say("")}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-warmgrey transition hover:bg-white">
-            ×
-          </button>)}
-        <span className="hidden shrink-0 text-[12px] font-semibold text-warmgrey sm:block">
-          PIN {g.pin_display || "••••"}{g.guest_pin_enabled ? ` · Guest ${g.guest_pin_display || "••••"}` : ""}
-        </span>
       </div>
     </div>
   );

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import UploadDropzone from "./UploadDropzone";
 import SearchBar, { matchesQuery } from "./SearchBar";
 import ShareSheet from "./ShareSheet";
-import { AdminThemeToggle } from "./AdminTheme";
 import Dropdown from "./Dropdown";
 import ConfirmDialog from "./ConfirmDialog";
 import DuplicateReportDialog from "./DuplicateWarningDialog";
@@ -43,11 +42,11 @@ import { qrPngDataUrl, qrSvg } from "../lib/qrcode";
 
 const serif = { fontFamily: "'Instrument Serif', Georgia, 'Times New Roman', serif" };
 const fieldCls =
-  "min-h-[44px] rounded-[14px] border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition placeholder:text-[#B4AA9C] focus:border-wine focus:ring-2 focus:ring-[rgba(82,19,36,0.16)]";
+  "min-h-[44px] rounded-[14px] border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-[var(--admin-accent)] focus:ring-2 focus:ring-[var(--admin-soft)]";
 const btnPrimaryCls =
-  "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-wine px-5 py-2.5 text-sm font-semibold text-ivory transition hover:bg-wine-deep disabled:opacity-50";
+  "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[var(--admin-primary-bg)] px-5 py-2.5 text-sm font-semibold text-[var(--admin-on-primary)] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-accent)] disabled:opacity-50";
 const btnOutlineCls =
-  "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-hairline bg-white px-5 py-2.5 text-sm font-semibold text-ink transition hover:border-[#CFC2B2] disabled:opacity-50";
+  "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-hairline bg-white px-5 py-2.5 text-sm font-semibold text-ink transition hover:border-[var(--admin-accent)] hover:bg-[var(--admin-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-accent)] disabled:opacity-50";
 
 function todayIST() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -76,7 +75,7 @@ function slugify(name) {
     .slice(0, 60);
 }
 
-export default function AdminEvents({ demoMode = false, adminTheme = "dark", onAdminTheme = () => {} }) {
+export default function AdminEvents({ demoMode = false }) {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [demo, setDemo] = useState(demoMode);
@@ -800,12 +799,12 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
     <div className="mt-8">
       <div className="flex flex-wrap items-center gap-3">
         <h2 style={serif} className="text-[32px] font-normal leading-tight">
-          All <em className="text-wine">events</em>
+          All <em className="text-[var(--admin-accent)]">events</em>
         </h2>
         <button
           type="button"
           onClick={load}
-          className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-semibold text-wine"
+          className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-[var(--admin-accent)] transition hover:bg-[var(--admin-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-accent)]"
         >
           <IconRefresh size={15} /> Refresh
         </button>
@@ -819,7 +818,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
       {demo && (
         <div
           role="status"
-          className="mt-5 rounded-[14px] border border-[rgba(82,19,36,0.25)] bg-peach px-4 py-3 text-sm font-medium text-wine"
+          className="mt-5 rounded-[14px] border border-[var(--admin-line)] bg-[var(--admin-soft)] px-4 py-3 text-sm font-medium text-[var(--admin-text)]"
         >
           <strong>Demo preview.</strong> These are sample events — creating,
           uploading or deleting here changes only this screen and is not
@@ -834,8 +833,8 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
           [totals.searches, "Guest searches"],
           [totals.pinProtected, "PIN-protected"],
         ].map(([n, label]) => (
-          <div key={label} className="card p-5">
-            <p className="font-serif text-[38px] leading-none text-ink">{n}</p>
+          <div key={label} className="card min-w-0 p-4 sm:p-5">
+            <p className="font-serif text-[32px] leading-none text-ink sm:text-[38px]">{n}</p>
             <p className="mt-2 text-[13px] font-medium text-warmgrey">{label}</p>
           </div>
         ))}
@@ -850,7 +849,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
         </div>
       )}
       {note && (
-        <div className="mt-5 rounded-[14px] bg-sage px-4 py-3 text-sm font-medium text-ink" role="status">
+        <div className="mt-5 rounded-[14px] border border-[var(--admin-line)] bg-[var(--admin-soft)] px-4 py-3 text-sm font-medium text-[var(--admin-text)]" role="status">
           {note}
         </div>
       )}
@@ -862,8 +861,8 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                 <span className="min-w-0 truncate">Deleting event “{job.label}”…</span>
                 <span className="shrink-0 text-warmgrey">{job.total ? `${job.done || 0}/${job.total} · ${job.percent || 0}%` : "working"}</span>
               </div>
-              <div className="mt-2 h-2 overflow-hidden rounded-full bg-[rgba(82,19,36,0.12)]">
-                <div className="h-full rounded-full bg-wine transition-all duration-500" style={{ width: `${Math.max(4, job.percent || 0)}%` }} />
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--admin-soft)]">
+                <div className="h-full rounded-full bg-[var(--admin-accent)] transition-all duration-500" style={{ width: `${Math.max(4, job.percent || 0)}%` }} />
               </div>
               <p className="mt-1.5 text-xs text-warmgrey">Already removed from your studio and guest QR. You can keep working.</p>
             </div>
@@ -885,14 +884,13 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
       />
       <div className="mt-8 grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
         {/* ------- left: create + list ------- */}
-        <div className="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
-          <div className="card mb-3 p-3"><p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--admin-muted)]">Settings · Theme</p><AdminThemeToggle theme={adminTheme} onChange={onAdminTheme} /></div>
+        <div className="min-w-0 xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:overscroll-contain xl:pb-2 xl:pr-1.5 [scrollbar-width:thin]">
           <form
             id="new-event-form"
             onSubmit={handleCreate}
             className="card scroll-mt-28 p-5"
           >
-            <p className="eyebrow eyebrow-grey">New event</p>
+            <p className="eyebrow" style={{ color: "var(--admin-muted)" }}>New event</p>
             <label className="mt-4 block text-[13px] font-semibold text-ink" htmlFor="event-name">
               Event name
             </label>
@@ -919,11 +917,11 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
               on another day, or clear it to show no date.
               {date !== todayIST() && (
                 <button type="button"
-                  className="ml-2 font-bold text-wine underline underline-offset-2"
+                  className="ml-1 inline-flex min-h-[36px] items-center px-1.5 font-bold text-[var(--admin-accent)] underline underline-offset-2"
                   onClick={() => setDate(todayIST())}>Use today</button>)}
               {date && (
                 <button type="button"
-                  className="ml-2 font-bold text-wine underline underline-offset-2"
+                  className="ml-1 inline-flex min-h-[36px] items-center px-1.5 font-bold text-[var(--admin-accent)] underline underline-offset-2"
                   onClick={() => setDate("")}>Clear</button>)}
             </p>
             <label className="mt-4 block text-[13px] font-semibold text-ink" htmlFor="event-retention">
@@ -947,14 +945,14 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                 aria-checked={pinEnabled}
                 aria-labelledby="event-pin-switch-label"
                 onClick={() => setPinEnabled((v) => !v)}
-                className={`relative h-8 w-14 shrink-0 rounded-full transition ${
-                  pinEnabled ? "bg-wine" : "bg-[#D8CEC0]"
+                className={`relative h-11 w-[68px] shrink-0 rounded-full border border-[var(--admin-line)] transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-accent)] ${
+                  pinEnabled ? "bg-[var(--admin-primary-bg)]" : "bg-[var(--admin-soft)]"
                 }`}
               >
                 <span
                   aria-hidden="true"
-                  className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${
-                    pinEnabled ? "left-7" : "left-1"
+                  className={`absolute top-1.5 h-8 w-8 rounded-full shadow transition-all ${
+                    pinEnabled ? "left-[30px] bg-[var(--admin-on-primary)]" : "left-1.5 bg-[var(--admin-muted)]"
                   }`}
                 />
               </button>
@@ -992,7 +990,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
             )}
           </form>
 
-          <p className="eyebrow eyebrow-grey mt-8">Your events</p>
+          <p className="eyebrow mt-8" style={{ color: "var(--admin-muted)" }}>Your events</p>
           <SearchBar className="mt-3" id="event-search" value={eventSearch}
             onChange={setEventSearch} placeholder="Search name or link…"
             resultCount={filteredEvents.length} totalCount={liveEvents.length} />
@@ -1014,10 +1012,11 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                 key={ev.id}
                 type="button"
                 onClick={() => selectEvent(ev)}
-                className="flex min-h-[52px] w-full items-center gap-3 rounded-[14px] px-3.5 py-2.5 text-left text-sm transition"
+                aria-current={ev.id === selectedId ? "true" : undefined}
+                className="flex min-h-[56px] w-full items-center gap-3 rounded-[14px] px-3.5 py-2.5 text-left text-sm transition hover:bg-[var(--admin-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-accent)]"
                 style={{
-                  borderLeft: `3px solid ${ev.id === selectedId ? "#521324" : "transparent"}`,
-                  backgroundColor: ev.id === selectedId ? "#F3E4E7" : "transparent",
+                  borderLeft: `3px solid ${ev.id === selectedId ? "var(--admin-accent)" : "transparent"}`,
+                  backgroundColor: ev.id === selectedId ? "var(--admin-soft)" : "transparent",
                 }}
               >
                 {ev.cover_url ? (
@@ -1025,20 +1024,20 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                     src={resolveUrl(ev.cover_url)}
                     alt=""
                     onError={(e) => { e.currentTarget.style.display = "none"; }}
-                    className="aspect-[4/3] w-14 shrink-0 rounded-[10px] bg-blush object-cover object-[center_18%]"
+                    className="aspect-[4/3] w-14 shrink-0 rounded-[10px] bg-[var(--admin-soft)] object-cover object-[center_18%]"
                     loading="lazy" decoding="async"
                   />
                 ) : (
                   <span
                     aria-hidden="true"
-                    className="flex aspect-[4/3] w-14 shrink-0 items-center justify-center rounded-[10px] bg-blush font-serif text-[18px] text-wine"
+                    className="flex aspect-[4/3] w-14 shrink-0 items-center justify-center rounded-[10px] bg-[var(--admin-soft)] font-serif text-[18px] text-[var(--admin-accent)]"
                   >
                     {ev.name.charAt(0)}
                   </span>
                 )}
                 <span className="min-w-0 flex-1">
                   <span
-                    className={`block truncate ${ev.id === selectedId ? "font-semibold text-ink" : "text-warmgrey"}`}
+                    className={`block truncate ${ev.id === selectedId ? "font-semibold text-ink" : "font-medium text-[var(--admin-text)]"}`}
                   >
                     {ev.name}
                   </span>
@@ -1070,7 +1069,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
             <>
               <div className="card overflow-hidden">
                 <div className="grid sm:grid-cols-[1fr_240px]">
-                  <div className="min-w-0 p-6 sm:p-7">
+                  <div className="min-w-0 p-5 sm:p-7">
                     <h3 style={serif} className="text-[28px] font-normal leading-tight">
                       {selected.name}
                     </h3>
@@ -1079,7 +1078,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                         <span className="inline-flex items-center gap-1 rounded-full bg-sage px-2.5 py-0.5 text-xs font-semibold text-[#1E6B45]">
                           <IconLock size={11} /> PIN {pinReveal ? (selected.pin_display || "••••") : "••••"}
                           <button type="button" onClick={() => setPinReveal((v) => !v)}
-                            className="ml-1 font-bold underline underline-offset-2">
+                            className="-my-1.5 ml-1 inline-flex min-h-[36px] items-center px-1.5 font-bold underline underline-offset-2">
                             {pinReveal ? "Hide" : "Show"}
                           </button>
                         </span>
@@ -1198,16 +1197,16 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                             <input id="selected-event-date" type="date"
                               value={dateDraft} disabled={dateSaving}
                               onChange={(e) => setDateDraft(e.target.value)}
-                              className={`${fieldCls} w-[170px]`} />
+                              className={`${fieldCls} w-[170px] max-w-full`} />
                             <button type="button" disabled={dateSaving || dateDraft === (selected.date || "")}
                               onClick={handleDateSave} className={btnOutlineCls}>
                               {dateSaving ? "Saving…" : "Save date"}
                             </button>
                             {dateDraft !== todayIST() && (
-                              <button type="button" className="text-[13px] font-bold text-wine underline underline-offset-2"
+                              <button type="button" className="inline-flex min-h-[36px] items-center px-1.5 text-[13px] font-bold text-[var(--admin-accent)] underline underline-offset-2"
                                 onClick={() => setDateDraft(todayIST())}>Use today</button>)}
                             {dateDraft && (
-                              <button type="button" className="text-[13px] font-bold text-wine underline underline-offset-2"
+                              <button type="button" className="inline-flex min-h-[36px] items-center px-1.5 text-[13px] font-bold text-[var(--admin-accent)] underline underline-offset-2"
                                 onClick={() => setDateDraft("")}>Clear</button>)}
                           </div>
                           <p className="mt-1.5 text-[12.5px] text-warmgrey">
@@ -1296,10 +1295,10 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                               { is_online: next });
                             setSettingsSaving("");
                           }}
-                          className={`relative h-8 w-14 shrink-0 rounded-full transition disabled:opacity-50 ${selected.is_online !== false ? "bg-wine" : "bg-[#D8CEC0]"}`}
+                          className={`relative h-11 w-[68px] shrink-0 rounded-full border border-[var(--admin-line)] transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-accent)] disabled:opacity-50 ${selected.is_online !== false ? "bg-[var(--admin-primary-bg)]" : "bg-[var(--admin-soft)]"}`}
                         >
                           <span aria-hidden="true"
-                            className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${selected.is_online !== false ? "left-7" : "left-1"}`} />
+                            className={`absolute top-1.5 h-8 w-8 rounded-full shadow transition-all ${selected.is_online !== false ? "left-[30px] bg-[var(--admin-on-primary)]" : "left-1.5 bg-[var(--admin-muted)]"}`} />
                         </button>
                       </div>
                       {selected.cover_media_id && (
@@ -1312,7 +1311,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                               { cover_media_id: null });
                             setSettingsSaving("");
                           }}
-                          className="mt-3 text-[13px] font-bold text-wine underline underline-offset-2">
+                          className="mt-2 inline-flex min-h-[44px] items-center px-1.5 text-[13px] font-bold text-[var(--admin-accent)] underline underline-offset-2">
                           Clear chosen cover photo
                         </button>
                       )}
@@ -1338,7 +1337,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                               placeholder="New 4-digit PIN"
                               aria-label="New event PIN"
                               maxLength={4}
-                              className={`${fieldCls} w-40 text-center font-semibold tracking-[0.3em]`}
+                              className={`${fieldCls} w-40 max-w-full text-center font-semibold tracking-[0.3em]`}
                             />
                             <button
                               type="button"
@@ -1387,7 +1386,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                             placeholder="4-digit PIN"
                             aria-label="New event PIN"
                             maxLength={4}
-                            className={`${fieldCls} w-36 text-center font-semibold tracking-[0.3em]`}
+                            className={`${fieldCls} w-36 max-w-full text-center font-semibold tracking-[0.3em]`}
                           />
                           <button
                             type="button"
@@ -1413,7 +1412,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                       className="mx-auto h-11 w-11 rounded-full border border-hairline object-cover"
                     />
                     <p className="mt-2.5 font-serif text-[20px] leading-tight">
-                      Scan here, get <em className="text-wine">your photos</em>
+                      Scan here, get <em className="text-[var(--admin-accent)]">your photos</em>
                     </p>
                     <div
                       className="mx-auto mt-4 w-40 overflow-hidden rounded-[14px] ring-1 ring-hairline [&>svg]:block [&>svg]:h-auto [&>svg]:w-full"
@@ -1449,7 +1448,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
               </div>
 
               {/* upload */}
-              <div className="card mt-6 p-6 sm:p-7">
+              <div className="card mt-6 p-5 sm:p-7">
                 <h3 style={serif} className="text-[24px] font-normal">
                   Upload event photos
                 </h3>
@@ -1472,7 +1471,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                   />
                 </div>
                 {queuedCount > 0 && (
-                  <p role="status" className="mt-3 rounded-[14px] bg-peach px-4 py-3 text-sm font-medium text-wine">
+                  <p role="status" className="mt-3 rounded-[14px] border border-[var(--admin-line)] bg-[var(--admin-soft)] px-4 py-3 text-sm font-medium text-[var(--admin-text)]">
                     {queuedCount} photo(s) queued — they upload automatically
                     when the current upload finishes.
                   </p>
@@ -1499,7 +1498,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                       <span>
                         Uploading to {uploadEventName}: {progress.done} of {progress.total}…
                       </span>
-                      <span className="font-semibold text-wine">
+                      <span className="font-semibold text-[var(--admin-accent)]">
                         {progress.totalBytes > 0
                           ? Math.min(
                               100,
@@ -1509,9 +1508,9 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                         %
                       </span>
                     </div>
-                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-blush">
+                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--admin-soft)]">
                       <div
-                        className="h-full rounded-full bg-wine transition-all"
+                        className="h-full rounded-full bg-[var(--admin-accent)] transition-all"
                         style={{
                           width: `${
                             progress.totalBytes > 0
@@ -1528,12 +1527,12 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                   </div>
                 )}
                 {uploading && uploadEventId && uploadEventId !== selected.id && (
-                  <p role="status" className="mt-4 rounded-[14px] bg-peach px-4 py-3 text-sm font-medium text-wine">
+                  <p role="status" className="mt-4 rounded-[14px] border border-[var(--admin-line)] bg-[var(--admin-soft)] px-4 py-3 text-sm font-medium text-[var(--admin-text)]">
                     Uploading to {uploadEventName} in the background
                     {progress ? ` (${progress.done}/${progress.total})` : ""}.
                     Photos dropped here queue for {selected.name}.
                     <button type="button" onClick={cancelUpload}
-                      className="ml-2 font-bold underline underline-offset-2">
+                      className="ml-1 inline-flex min-h-[36px] items-center px-1.5 font-bold underline underline-offset-2">
                       Cancel
                     </button>
                   </p>
@@ -1541,19 +1540,19 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
               </div>
 
                             {/* uploaded photos grid */}
-              <div className="card mt-6 p-6 sm:p-7">
+              <div className="card mt-6 p-5 sm:p-7">
                 <div className="flex flex-wrap items-center gap-3">
                   <h3 style={serif} className="text-[24px] font-normal">Uploaded photos</h3>
-                  <span className="rounded-full bg-peach px-2.5 py-0.5 text-xs font-semibold text-wine">
+                  <span className="rounded-full border border-[var(--admin-line)] bg-[var(--admin-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--admin-accent)]">
                     {selected.counts ? eventAdminCounts(selected).total : media.length}
                   </span>
                   <button type="button" onClick={() => loadMedia(selected.id)}
-                    className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-semibold text-wine">
+                    className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-[var(--admin-accent)] transition hover:bg-[var(--admin-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-accent)]">
                     <IconRefresh size={15} /> Refresh
                   </button>
                 </div>
                 {!demo && duplicateReport && (duplicateReport.group_count > 0 || !duplicateReport.complete) && (
-                  <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[rgba(82,19,36,0.22)] bg-peach px-4 py-3 text-sm text-wine">
+                  <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[var(--admin-line)] bg-[var(--admin-soft)] px-4 py-3 text-sm text-[var(--admin-text)]">
                     <span>
                       <strong>
                         {duplicateReport.group_count > 0
@@ -1572,7 +1571,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                         setDuplicateReportOpen(true);
                         refreshDuplicateReport(selected.id);
                       }}
-                      className="inline-flex min-h-[44px] items-center rounded-full bg-wine px-4 text-[12px] font-bold text-white"
+                      className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--admin-primary-bg)] px-4 text-[13px] font-bold text-[var(--admin-on-primary)] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-accent)]"
                     >
                       Review duplicates
                     </button>
@@ -1600,11 +1599,11 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                 {media.length > 0 && (
                   <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
                     {pagedMedia.map((item) => (
-                      <figure key={item.id} className="overflow-hidden rounded-[14px] border border-hairline bg-white">
-                        <div className="relative aspect-square w-full bg-blush">
+                      <figure key={item.id} className="min-w-0 overflow-hidden rounded-[14px] border border-hairline bg-white">
+                        <div className="relative aspect-square w-full bg-[var(--admin-soft)]">
                           {item.thumb_url || item.url ? (
                             <img src={resolveUrl(item.thumb_url || item.url)} alt={item.filename}
-                              className="absolute inset-0 h-full w-full object-cover" loading="lazy" decoding="async" />
+                              className="absolute inset-0 h-full w-full object-cover object-[center_22%]" loading="lazy" decoding="async" />
                           ) : (
                             <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs font-semibold text-warmgrey">
                               {item.status === "failed"
@@ -1612,11 +1611,11 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                                 : "Processing…"}
                             </span>
                           )}
-                          <span className="absolute left-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                          <span className="absolute left-2 top-2 max-w-[46%] truncate rounded-full bg-[rgba(23,18,20,0.72)] px-2 py-0.5 text-[11px] font-semibold text-white">
                             {item.status}
                           </span>
                           {selected.cover_media_id === item.id && (
-                            <span className="absolute bottom-2 left-2 rounded-full bg-wine px-2 py-0.5 text-[11px] font-bold text-ivory">
+                            <span className="absolute bottom-2 left-2 rounded-full bg-[var(--admin-primary-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--admin-on-primary)]">
                               Cover
                             </span>
                           )}
@@ -1624,7 +1623,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                             <span className="absolute bottom-2 right-2 rounded-full bg-[rgba(31,157,99,0.9)] px-2 py-0.5 text-[11px] font-bold text-white"
                               title="DKNOTT logo already present — not printed again">Logo ✓</span>
                           )}
-                          <span className="absolute right-2 top-2 rounded-full bg-[rgba(82,19,36,0.82)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                          <span className="absolute right-2 top-2 max-w-[46%] truncate rounded-full bg-[rgba(82,19,36,0.88)] px-2 py-0.5 text-[11px] font-semibold text-white">
                             {item.index_status === "indexed"
                               ? `${item.face_count} face${item.face_count === 1 ? "" : "s"}`
                               : item.index_status}
@@ -1642,7 +1641,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                                     { cover_media_id: item.id, cover_url: item.url });
                                   setSettingsSaving("");
                                 }}
-                                className="min-h-[36px] flex-1 rounded-full border border-hairline bg-white px-2 text-xs font-semibold text-wine disabled:opacity-50">
+                                className="min-h-[44px] min-w-[72px] flex-1 rounded-full border border-hairline bg-white px-2 text-xs font-semibold text-[var(--admin-accent)] transition hover:bg-[var(--admin-hover)] disabled:opacity-50">
                                 Set cover
                               </button>
                             )}
@@ -1651,13 +1650,13 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                               <button type="button" disabled={mediaBusyId === item.id}
                                 onClick={() => handleReindexMedia(item)}
                                 aria-label={`Retry processing ${item.filename}`}
-                                className="min-h-[44px] flex-1 rounded-full border border-hairline bg-white px-2 text-xs font-semibold text-wine disabled:opacity-50">
+                                className="min-h-[44px] min-w-[72px] flex-1 rounded-full border border-hairline bg-white px-2 text-xs font-semibold text-[var(--admin-accent)] transition hover:bg-[var(--admin-hover)] disabled:opacity-50">
                                 {mediaBusyId === item.id ? "…" : "Retry"}
                               </button>
                             )}
                             <button type="button" disabled={mediaBusyId === item.id}
                               onClick={() => handleDeleteMedia(item)}
-                              className="min-h-[44px] flex-1 rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-2 text-xs font-semibold text-[#B32626] disabled:opacity-50">
+                              className="min-h-[44px] min-w-[72px] flex-1 rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-2 text-xs font-semibold text-[#B32626] disabled:opacity-50">
                               {mediaBusyId === item.id ? "…" : "Delete"}
                             </button>
                           </div>
@@ -1669,7 +1668,7 @@ export default function AdminEvents({ demoMode = false, adminTheme = "dark", onA
                 {visibleMedia.length > pagedMedia.length && (
                   <button type="button"
                     onClick={() => setMediaShown((n) => n + 60)}
-                    className="mt-5 inline-flex min-h-[44px] items-center rounded-full border border-hairline bg-white px-5 text-sm font-semibold text-wine">
+                    className="mt-5 inline-flex min-h-[44px] items-center rounded-full border border-hairline bg-white px-5 text-sm font-semibold text-[var(--admin-accent)] transition hover:bg-[var(--admin-hover)]">
                     Show more ({visibleMedia.length - pagedMedia.length} remaining)
                   </button>
                 )}
@@ -1812,9 +1811,9 @@ function EventUsers({ demo, setConfirmDialog }) {
   };
 
   return (
-    <section className="card mt-10 p-6 sm:p-7" aria-label="Events studio accounts">
+    <section className="card mt-10 p-5 sm:p-7" aria-label="Events studio accounts">
       <h3 style={serif} className="text-[26px] font-normal">
-        Studio <em className="text-wine">accounts</em>
+        Studio <em className="text-[var(--admin-accent)]">accounts</em>
       </h3>
       <p className="mt-1.5 max-w-[640px] text-sm leading-relaxed text-warmgrey">
         People who can sign in to Dknott Events. Admins manage events;
@@ -1827,14 +1826,20 @@ function EventUsers({ demo, setConfirmDialog }) {
         </p>
       )}
       {note && (
-        <p role="status" className="mt-4 rounded-[14px] bg-sage px-4 py-3 text-sm font-medium text-ink">
+        <p role="status" className="mt-4 rounded-[14px] border border-[var(--admin-line)] bg-[var(--admin-soft)] px-4 py-3 text-sm font-medium text-[var(--admin-text)]">
           {note}
         </p>
       )}
       {loading ? (
         <p className="mt-4 text-sm text-warmgrey">Loading accounts…</p>
       ) : users.length > 0 && (
-        <div className="mt-5 overflow-x-auto">
+        <>
+        <p className="mt-4 text-[12.5px] font-medium text-warmgrey lg:hidden">
+          Scroll the table sideways to see account actions <span aria-hidden="true">→</span>
+        </p>
+        <div className="relative mt-2 lg:mt-5">
+          <div tabIndex={0} role="region" aria-label="Events studio accounts table, scrollable"
+            className="overflow-x-auto pb-2 [scrollbar-width:thin] [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[var(--admin-line)]">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead>
               <tr className="border-b border-hairline text-[12px] uppercase tracking-[0.12em] text-warmgrey">
@@ -1871,7 +1876,7 @@ function EventUsers({ demo, setConfirmDialog }) {
                               `Remove admin from ${u.name}?`,
                               "They keep their account but can no longer open the Events studio.",
                               `${u.name} is no longer an admin.`)}
-                            className="min-h-[40px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold text-ink disabled:opacity-50">
+                            className="min-h-[44px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold transition hover:bg-[var(--admin-hover)] text-ink disabled:opacity-50">
                             Remove admin
                           </button>
                         ) : (
@@ -1880,7 +1885,7 @@ function EventUsers({ demo, setConfirmDialog }) {
                               `Make ${u.name} an admin?`,
                               "Admins can create, edit and delete every event in this studio.",
                               `${u.name} is now an admin.`)}
-                            className="min-h-[40px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold text-wine disabled:opacity-50">
+                            className="min-h-[44px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold transition hover:bg-[var(--admin-hover)] text-[var(--admin-accent)] disabled:opacity-50">
                             Make admin
                           </button>
                         )}
@@ -1892,12 +1897,12 @@ function EventUsers({ demo, setConfirmDialog }) {
                               ? "They will be able to sign in again."
                               : "They will be signed out and cannot sign in until reactivated.",
                             u.is_active === false ? `${u.name} reactivated.` : `${u.name} deactivated.`)}
-                          className="min-h-[40px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold text-ink disabled:opacity-50">
+                          className="min-h-[44px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold transition hover:bg-[var(--admin-hover)] text-ink disabled:opacity-50">
                           {u.is_active === false ? "Reactivate" : "Deactivate"}
                         </button>
                         <button type="button" disabled={busyId === u.id}
                           onClick={() => { setResetFor(resetFor === u.id ? null : u.id); setResetPassword(""); }}
-                          className="min-h-[40px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold text-ink disabled:opacity-50">
+                          className="min-h-[44px] rounded-full border border-hairline bg-white px-3.5 text-[13px] font-semibold transition hover:bg-[var(--admin-hover)] text-ink disabled:opacity-50">
                           Reset password
                         </button>
                       </div>
@@ -1909,7 +1914,7 @@ function EventUsers({ demo, setConfirmDialog }) {
                           placeholder="New password (12+ characters)"
                           aria-label={`New password for ${u.name}`}
                           autoComplete="new-password"
-                          className={`${fieldCls} min-w-[220px] flex-1`} />
+                          className={`${fieldCls} min-w-[200px] flex-1`} />
                         <button type="button"
                           disabled={busyId === u.id || resetPassword.length < 12}
                           onClick={async () => {
@@ -1927,7 +1932,10 @@ function EventUsers({ demo, setConfirmDialog }) {
               ))}
             </tbody>
           </table>
+          </div>
+          <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[var(--admin-surface)] to-transparent lg:hidden" />
         </div>
+        </>
       )}
 
       <form onSubmit={handleCreate} className="mt-7 border-t border-hairline pt-5">
@@ -1935,16 +1943,16 @@ function EventUsers({ demo, setConfirmDialog }) {
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
             placeholder="Name" aria-label="New account name" maxLength={120}
-            className={fieldCls} />
+            className={`${fieldCls} w-full min-w-0`} />
           <input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })}
             placeholder="Email" aria-label="New account email" type="email" maxLength={254}
-            className={fieldCls} />
+            className={`${fieldCls} w-full min-w-0`} />
           <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })}
             placeholder="Phone (optional)" aria-label="New account phone" type="tel" maxLength={32}
-            className={fieldCls} />
+            className={`${fieldCls} w-full min-w-0`} />
           <input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })}
             placeholder="Password (12+ characters)" aria-label="New account password"
-            type="password" autoComplete="new-password" className={fieldCls} />
+            type="password" autoComplete="new-password" className={`${fieldCls} w-full min-w-0`} />
           <Dropdown ariaLabel="New account role" value={form.role}
             options={[{ value: "guest", label: "Guest (no studio access)" },
                       { value: "admin", label: "Admin (full studio access)" }]}
