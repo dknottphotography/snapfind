@@ -206,7 +206,7 @@ const GALLERY_SORTS = [
 function GalleryPinReveal({ label, value, hasPin, galleryName, overlay = false }) {
   const [visible, setVisible] = useState(false);
   if (!hasPin && !value) {
-    return <span className="inline-flex min-h-[44px] items-center text-[12px] font-semibold" style={{ color: overlay ? "rgba(255,255,255,.82)" : "var(--admin-muted)" }}>{label === "Guest PIN" ? "Guest PIN off" : "No PIN yet"}</span>;
+    return <span className={`${overlay ? "gallery-pin-off " : ""}inline-flex min-h-[44px] items-center text-[12px] font-bold`} style={{ color: overlay ? "#fff" : "var(--admin-muted)" }}>{label === "Guest PIN" ? "Guest PIN off" : "No PIN yet"}</span>;
   }
   const unavailable = visible && !value;
   return (
@@ -215,7 +215,7 @@ function GalleryPinReveal({ label, value, hasPin, galleryName, overlay = false }
       aria-pressed={visible}
       title={unavailable ? `${label} unavailable — set it once in Gallery settings to display it` : `${visible ? "Hide" : "Show"} ${label}`}
       onClick={(event) => { event.preventDefault(); event.stopPropagation(); setVisible((v) => !v); }}
-      className={overlay ? "gallery-pin-reveal pointer-events-auto inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] font-bold text-white [text-shadow:0_1px_8px_rgba(0,0,0,.85)] transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white" : "gallery-pin-reveal inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] font-bold text-[var(--admin-text)] transition hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]"}>
+      className={overlay ? "gallery-pin-reveal pointer-events-auto inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] font-bold text-white transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white" : "gallery-pin-reveal inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] font-bold text-[var(--admin-text)] transition hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]"}>
       <span>{label} {visible ? (value || "set once") : "••••"}</span>
       {visible ? <IconEyeOff size={16} /> : <IconEye size={16} />}
     </button>
@@ -2430,11 +2430,11 @@ export default function AdminPage() {
                       <span className="pointer-events-none absolute right-2 top-2 z-10 rounded-full bg-[rgba(23,18,20,0.68)] px-2 py-0.5 text-[10.5px] font-bold text-white backdrop-blur-sm">{status}</span>
                       {selected && <span className="pointer-events-none absolute left-2 top-2 z-10 rounded-full bg-[var(--admin-primary-bg)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--admin-on-primary)]">Open</span>}
                       <div className="gallery-hover-overlay pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-transparent px-2.5 pb-2 pt-10 text-white">
-                        <span className="block truncate text-[12px] font-bold uppercase tracking-[0.04em] [text-shadow:0_1px_8px_rgba(0,0,0,.9),0_0_2px_rgba(0,0,0,.9)]" title={g.name}>{g.name}</span>
-                        <span className="mt-1 block text-[12px] leading-snug text-[rgba(255,255,255,.92)] [text-shadow:0_1px_8px_rgba(0,0,0,.9),0_0_2px_rgba(0,0,0,.9)]">
+                        <span className="gallery-overlay-name block truncate text-[12px] uppercase tracking-[0.04em]" title={g.name}>{g.name}</span>
+                        <span className="gallery-overlay-meta mt-1 block text-[12px] leading-snug">
                           {relativeAge(g.updated_at || g.created_at)} · {plural(g.albums_count ?? (g.folders?.length || 0), "album")} · {plural(galleryAdminCounts(g).images, "image")} · {plural(galleryAdminCounts(g).videos, "video")}
                           {galleryAdminCounts(g).label && (
-                            <span className="block font-semibold text-[rgba(255,255,255,.95)]">{galleryAdminCounts(g).label}</span>
+                            <span className="block font-bold">{galleryAdminCounts(g).label}</span>
                           )}
                         </span>
                         <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
