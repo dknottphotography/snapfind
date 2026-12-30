@@ -449,3 +449,14 @@ html[data-admin-theme] .reference-admin button.admin-primary-action:disabled,htm
  .admin-theme-label{display:none}
  .admin-theme-toggle,.admin-sidebar-account-wrap{padding-top:6px}
 }
+
+/* Sidebar close/open toggle 30 Dec. */
+.admin-layout{transition:grid-template-columns .22s ease}
+.admin-sidebar-head{display:flex;min-height:44px;align-items:center;justify-content:space-between;gap:8px;padding:0 4px 6px 10px;font-size:11px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--admin-muted)}
+.admin-sidebar-open{transition:background .16s ease,transform .16s ease}
+.admin-sidebar-open:active{transform:scale(.96)}
+@media(min-width:1024px){
+ .admin-sidebar-head{height:52px;padding:4px 6px 4px 14px;border-bottom:1px solid var(--admin-line)}
+ .admin-sidebar-nav{height:calc(100% - 52px)}
+}
+@media(prefers-reduced-motion:reduce){.admin-layout,.admin-sidebar-open{transition:none}}
