@@ -20,7 +20,20 @@ from observability import log_event, log_exception
 from store import get_store
 
 
-def _mark_failed(store, item, exc, attempts):
+def _cleanup_deleted_derivatives(item):
+    """Delete won the race: remove preview/full/thumb objects the
+    worker may have just written. Original is delete's own job."""
+    try:
+        gallery_s3.delete_media([
+            item.s3_preview_key, item.s3_full_key,
+            getattr(item, "s3_thumb_key", None)
+            or gallery_s3.thumb_key_for_preview(item.s3_preview_key)])
+    except Exception as exc:
+        log_exception("deleted_derivative_cleanup_failed", exc,
+                      media_id=item.id)
+
+
+def _mark_failed(store, item, exc, attempts, expected_status=None):
     """C-01: permanent/exhausted failure NEVER deletes the
     original or the DB row. Row stays status=failed with a
     structured error_code; only an explicit photographer
@@ -36,7 +49,7 @@ def _mark_failed(store, item, exc, attempts):
                           media_id=item.id)
     try:
         code = gallery_s3.error_code_for(exc)
-        store.update_fields("media", item.id, {
+        updated = store.update_fields("media", item.id, {
             "status": "failed",
             "processing_error": str(exc)[:300],
             "processing_error_code": code,
@@ -44,7 +57,13 @@ def _mark_failed(store, item, exc, attempts):
             "reprocess_queued_at": None,
             "processing_attempts": attempts,
             "content_sha256": getattr(item, "content_sha256", "") or "",
-            "perceptual_hash": getattr(item, "perceptual_hash", "") or ""})
+            "perceptual_hash": getattr(item, "perceptual_hash", "") or ""},
+            expected=({"status": expected_status}
+                      if expected_status else None))
+        if not updated:
+            # Deleted/deleting while processing: no failed row, no
+            # re-upload notice, no resurrection.
+            return False
     except Exception as store_exc:
         log_exception("failed_record_failed", store_exc,
                       media_id=item.id)
@@ -92,6 +111,15 @@ def _process_gallery_media(store, item, force=False):
     """Generate derivatives for one gallery media item.
     force=True (async reprocess) regenerates even when status is
     already ready (preview-missing case)."""
+    # Delete means delete: a queued job holding a stale object
+    # must re-check existence/tombstone before storing anything.
+    current = store.get_media(item.id)
+    if current is None:
+        return {"key": item.s3_key, "status": "ignored-deleted"}
+    item = current
+    if item.status == "deleting":
+        return {"key": item.s3_key, "status": "ignored-deleting"}
+    initial_status = item.status or "processing"
     if item.status == "ready" and item.media_type == "photo" and not force:
         return {"key": item.s3_key, "status": "already-ready"}
     try:
@@ -137,10 +165,19 @@ def _process_gallery_media(store, item, force=False):
         }
         if variant:
             fields["wm_variant"] = variant
-        # Field-level + conditional: a record deleted while
-        # processing is never resurrected.
-        if not store.update_fields("media", item.id, fields):
-            return {"key": item.s3_key, "status": "ignored-deleted"}
+        # Field-level + conditional on the status we started from:
+        # a record deleted/deleting while processing is never
+        # resurrected, and derivative objects written during the
+        # race are cleaned up. A row that merely moved to another
+        # live status (duplicate worker) keeps its objects.
+        if not store.update_fields(
+                "media", item.id, fields,
+                expected={"status": initial_status}):
+            current = store.get_media(item.id)
+            if current is None or current.status == "deleting":
+                _cleanup_deleted_derivatives(item)
+                return {"key": item.s3_key, "status": "ignored-deleted"}
+            return {"key": item.s3_key, "status": "ignored-stale"}
         return {"key": item.s3_key, "status": "ready",
                 "poster_status": fields["poster_status"]}
     except Exception as exc:
@@ -149,11 +186,17 @@ def _process_gallery_media(store, item, force=False):
             # Transient: worker counts the attempt, re-raise for
             # Lambda retry. Original + row always kept (C-01).
             try:
-                store.update_fields("media", item.id, {
-                    "processing_attempts": attempts,
-                    "processing_error": str(exc)[:300],
-                    "processing_error_code":
-                        gallery_s3.error_code_for(exc)})
+                if not store.update_fields("media", item.id, {
+                        "processing_attempts": attempts,
+                        "processing_error": str(exc)[:300],
+                        "processing_error_code":
+                            gallery_s3.error_code_for(exc)},
+                        expected={"status": initial_status}):
+                    current = store.get_media(item.id)
+                    if current is None or current.status == "deleting":
+                        _cleanup_deleted_derivatives(item)
+                        return {"key": item.s3_key,
+                                "status": "ignored-deleted"}
             except Exception as store_exc:
                 log_exception("transient_record_failed", store_exc,
                               media_id=item.id)
@@ -162,7 +205,12 @@ def _process_gallery_media(store, item, force=False):
             raise
         log_exception("derivative_failed", exc, media_id=item.id,
                       gallery_id=item.gallery_id, attempts=attempts)
-        _mark_failed(store, item, exc, attempts)
+        if not _mark_failed(store, item, exc, attempts,
+                            expected_status=initial_status):
+            current = store.get_media(item.id)
+            if current is None or current.status == "deleting":
+                _cleanup_deleted_derivatives(item)
+                return {"key": item.s3_key, "status": "ignored-deleted"}
         return {"key": item.s3_key, "status": "failed",
                 "filename": item.filename,
                 "error": "Derivative generation failed; "
@@ -212,6 +260,10 @@ def derivative_handler(event, context):
                 results.append({"id": str(entry.get("media_id")),
                                 "status": "ignored-no-record"})
                 continue
+            if item.status == "deleting":
+                results.append({"id": item.id,
+                                "status": "ignored-deleting"})
+                continue
             if item.index_status not in ("failed", "pending"):
                 results.append({"id": item.id, "status": "already-indexed",
                                 "index_status": item.index_status})
@@ -242,7 +294,8 @@ def derivative_handler(event, context):
                         "index_status": "failed",
                         "index_error": "Photo processing failed; "
                                        "original kept — please "
-                                       "retry or re-upload."})
+                                       "retry or re-upload."},
+                        expected={"status": item.status})
                 except Exception as store_exc:
                     log_exception("event_failure_record_failed",
                                   store_exc, media_id=item.id)

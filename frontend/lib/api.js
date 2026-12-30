@@ -56,6 +56,102 @@ export function resolveUrl(u) {
   return `${API_URL}${u.startsWith("/") ? "" : "/"}${u}`;
 }
 
+
+// ---------- admin media counts ----------
+// Admin primary counts are TOTAL rows (processing/failed included)
+// so list/detail/album/All agree. Deliverable/ready is a separate
+// breakdown; guests only ever see deliverable media/counts.
+const countNum = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+};
+
+export function mediaCountBreakdown(counts, fallback = {}) {
+  const c = counts || {};
+  const total = countNum(c.total ?? fallback.total ?? fallback.media_count);
+  const images = countNum(c.photos ?? c.images ?? fallback.images_count);
+  const videos = countNum(c.videos ?? fallback.videos_count);
+  const deliverable = countNum(
+    c.deliverable ?? fallback.deliverable_count ?? total);
+  const processing = countNum(c.processing);
+  const failed = countNum(c.failed);
+  const quarantined = countNum(c.quarantined);
+  const nonDeliverable = Math.max(
+    0, countNum(c.non_deliverable ?? (total - deliverable)));
+  return {
+    total, images, videos, deliverable, processing, failed,
+    quarantined, nonDeliverable,
+    folders: c.folders || fallback.folders_counts || {},
+    foldersDeliverable: c.folders_deliverable || {},
+    label: nonDeliverable > 0
+      ? `${deliverable} ready · ${nonDeliverable} processing/failed`
+      : "",
+  };
+}
+
+export function galleryAdminCounts(gallery) {
+  if (!gallery) return mediaCountBreakdown(null);
+  return mediaCountBreakdown(gallery.counts, gallery);
+}
+
+export function applyGalleryCounts(gallery, data) {
+  if (!gallery || !data) return gallery;
+  const counts = data.counts || data.gallery?.counts;
+  if (!counts && data.media_count == null &&
+      data.gallery_media_count == null) return gallery;
+  const summary = mediaCountBreakdown(counts, {
+    media_count: data.media_count ?? data.gallery_media_count,
+    images_count: data.images_count,
+    videos_count: data.videos_count,
+    deliverable_count: data.deliverable_count,
+  });
+  return {
+    ...gallery,
+    ...(data.gallery || {}),
+    media_count: summary.total,
+    images_count: summary.images,
+    videos_count: summary.videos,
+    albums_count: data.albums_count ?? data.gallery?.albums_count ??
+      gallery.albums_count,
+    deliverable_count: summary.deliverable,
+    counts: counts || gallery.counts,
+    folders: data.folders || data.gallery?.folders || gallery.folders,
+  };
+}
+
+export function eventAdminCounts(event) {
+  if (!event) return mediaCountBreakdown(null);
+  return mediaCountBreakdown(event.counts || event.stats?.counts, {
+    total: event.photo_count,
+    images_count: event.photo_count,
+    deliverable_count: event.photos_deliverable ??
+      event.stats?.photos_deliverable,
+  });
+}
+
+export function applyEventCounts(event, data) {
+  if (!event || !data) return event;
+  const counts = data.counts || data.stats?.counts;
+  const total = data.photo_count ?? counts?.total ?? data.stats?.photos;
+  if (!counts && total == null) return event;
+  const summary = mediaCountBreakdown(counts, {
+    total, images_count: total,
+    deliverable_count: data.stats?.photos_deliverable,
+  });
+  return {
+    ...event,
+    photo_count: summary.total,
+    counts: counts || event.counts,
+    photos_deliverable: summary.deliverable,
+    photos_processing: summary.processing,
+    photos_failed_media: summary.failed,
+    photos_quarantined: summary.quarantined,
+    photos_indexed: data.stats?.photos_indexed ?? event.photos_indexed,
+    faces: data.stats?.faces ?? event.faces,
+    searches: data.stats?.searches ?? event.searches,
+  };
+}
+
 // ---------- auth storage (separate session per product) ----------
 //
 // Moments (couple galleries) and Dknott Events are separate products
@@ -1074,6 +1170,7 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
   let list = filtered.accepted;
   const allMedia = [];
   let mediaCount = null;
+  let mediaCounts = null;
   const errors = filtered.message ? [filtered.message] : [];
   // Upload all first; duplicate report is checked after processing.
   let done = 0;
@@ -1100,6 +1197,7 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
   const result = (cancelled) => ({
     media: allMedia,
     gallery_media_count: mediaCount,
+    counts: mediaCounts,
     errors,
     ...(cancelled ? { cancelled: true } : {}),
   });
@@ -1195,6 +1293,7 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
         if (data.gallery_media_count != null) {
           mediaCount = data.gallery_media_count;
         }
+        if (data.counts) mediaCounts = data.counts;
         for (const err of data.errors || []) errors.push(uploadErrorText(err));
       } catch (lastErr) {
         errors.push(
@@ -1257,6 +1356,15 @@ function normalizeEvent(raw) {
     searches: e.stats?.searches ?? e.search_count ?? e.searches ?? null,
     search_cap: e.search_cap ?? e.stats?.search_cap ?? null,
     photos_indexed: e.stats?.photos_indexed ?? null,
+    photos_deliverable: e.stats?.photos_deliverable ??
+      e.counts?.deliverable ?? null,
+    photos_processing: e.stats?.photos_processing ??
+      e.counts?.processing ?? null,
+    photos_failed_media: e.stats?.photos_failed_media ??
+      e.counts?.failed ?? null,
+    photos_quarantined: e.stats?.photos_quarantined ??
+      e.counts?.quarantined ?? null,
+    counts: e.counts || e.stats?.counts || null,
     faces: e.stats?.faces ?? null,
     status: e.status || null,
     delete_total: e.delete_total || 0,

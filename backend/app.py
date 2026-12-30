@@ -923,10 +923,21 @@ def _is_deliverable_media(item) -> bool:
     return status == "ready"
 
 
-def _gallery_media_count(gallery, media=None) -> int:
-    """Deliverable count: processing/failed/quarantined excluded."""
+def _gallery_deliverable_count(gallery, media=None) -> int:
+    """Guest/client count: processing/failed/quarantined excluded."""
     rows = _gallery_media(gallery) if media is None else media
-    return len([m for m in rows if _is_deliverable_media(m)])
+    return len([m for m in rows
+                if m.status != "deleting" and _is_deliverable_media(m)])
+
+
+def _gallery_media_count(gallery, media=None) -> int:
+    """Admin primary count: every non-deleting media row.
+
+    Guests must use _gallery_deliverable_count instead. Keeping the
+    admin total here makes list/detail/album/All counts agree even
+    while photos are processing or failed."""
+    rows = _gallery_media(gallery) if media is None else media
+    return len([m for m in rows if m.status != "deleting"])
 
 
 # --- media pagination (28 Dec 2026: full list > Lambda 6 MB sync
@@ -1003,9 +1014,27 @@ def _media_counts(items):
             counts["deliverable"] += 1
             folder_deliverable[folder] = \
                 folder_deliverable.get(folder, 0) + 1
+    counts["images"] = counts["photos"]
+    counts["non_deliverable"] = counts["total"] - counts["deliverable"]
     counts["folders"] = folder_counts
     counts["folders_deliverable"] = folder_deliverable
     return counts
+
+
+def _gallery_count_fields(gallery, media):
+    """Admin count fields shared by list/detail/complete/delete."""
+    rows = [m for m in (media or []) if m.status != "deleting"]
+    counts = _media_counts(rows)
+    folders = gallery_folders(gallery, rows)
+    return {
+        "media_count": counts["total"],
+        "images_count": counts["photos"],
+        "videos_count": counts["videos"],
+        "albums_count": len(folders),
+        "deliverable_count": counts["deliverable"],
+        "counts": counts,
+        "folders": folders,
+    }
 
 
 def _parse_reupload_entries(raw):
@@ -1387,7 +1416,7 @@ def gallery_payload(gallery, access="owner", media=None) -> dict:
             "visitors": (len(gallery_visitors(gallery))
                          if access in ("owner", "edit") else 0),
         },
-        "folders": gallery_folders(gallery, media),
+        **_gallery_count_fields(gallery, media),
         "cover_media_id": gallery.cover_media_id,
         "cover_crop": _gallery_cover_crop(gallery),
         "cover_version": (
@@ -1396,7 +1425,6 @@ def gallery_payload(gallery, access="owner", media=None) -> dict:
         # DP preview (watermarked, presigned ~1h; refreshed on load).
         # Frontend rows prefer stable share.jpg and use this fallback.
         "cover_url": _gallery_cover_url(gallery, media),
-        "media_count": _gallery_media_count(gallery, media),
         "reupload_files": (_failed_reupload_entries(gallery, media) if access in ("owner","edit") else []),
         "created_at": gallery.created_at,
     }
@@ -1748,7 +1776,7 @@ def gallery_public(slug):
             getattr(gallery, "gallery_date", None), gallery.created_at),
         "theme": getattr(gallery, "theme", "") or "",
         "visitor_form_enabled": bool(getattr(gallery, "visitor_form_enabled", False)),
-        "media_count": _gallery_media_count(gallery, media),
+        "media_count": _gallery_deliverable_count(gallery, media),
         # Client request: cover/DP photo displays on PIN page and
         # WhatsApp preview (watermarked preview only, never original).
         "cover_url": _gallery_cover_url(gallery, media),
@@ -2845,6 +2873,83 @@ def delete_gallery_folder(gallery_id):
                     **_delete_progress(total, remaining)}), 202
 
 
+def _tombstone_media(kind, item):
+    """Claim a row for deletion before touching storage.
+
+    Derivative workers update with expected=<status they started
+    from>, so once status=deleting they can neither mark the row
+    ready/failed nor add a re-upload notice. Returns
+    (item_or_none, original_status, claimed)."""
+    getter = (store().get_media if kind == "media"
+              else store().get_event_media)
+    for _ in range(5):
+        current = getter(item.id)
+        if current is None:
+            return None, None, True
+        if current.status == "deleting":
+            return current, "deleting", True
+        original = current.status or "processing"
+        if store().update_fields(
+                kind, current.id, {"status": "deleting"},
+                expected={"status": original}):
+            current.status = "deleting"
+            return current, original, True
+    return getter(item.id), None, False
+
+
+def _restore_tombstoned_media(kind, item, original):
+    if item is not None and original and original != "deleting":
+        store().update_fields(
+            kind, item.id, {"status": original},
+            expected={"status": "deleting"})
+
+
+def _cleanup_reupload_after_delete(gallery, deleted):
+    """Drop the legacy notice entry only when no remaining row with
+    the same filename+folder still needs re-upload."""
+    remaining = [m for m in _gallery_media(gallery)
+                 if m.status != "deleting"]
+    key = (deleted.filename or "photo", deleted.folder or "")
+    if any((m.filename or "photo", m.folder or "") == key
+           for m in remaining):
+        return remaining
+    entries = [e for e in _reupload_entries(gallery)
+               if (e["filename"], e["folder"]) != key]
+    dismissed = [e for e in _dismissed_reupload_entries(gallery)
+                 if (e["filename"], e["folder"]) != key]
+    gallery.reupload_json = json.dumps(entries[-500:])
+    gallery.reupload_dismissed_json = json.dumps(dismissed[-500:])
+    try:
+        _save_fields("galleries", gallery, "reupload_json",
+                     "reupload_dismissed_json")
+    except Exception as exc:
+        log_exception("reupload_notice_failed", exc,
+                      gallery_id=gallery.id)
+    return remaining
+
+
+def _delete_gallery_media_record(gallery, item) -> bool:
+    """Explicit photographer delete, any status.
+
+    Tombstone first (derivative race), then storage, then row.
+    On storage failure the original status is restored so the
+    photo remains visible/retryable instead of vanishing."""
+    claimed, original, ok = _tombstone_media("media", item)
+    if claimed is None:
+        return True
+    if not ok:
+        return False
+    if not _delete_gallery_media_files(claimed):
+        _restore_tombstoned_media("media", claimed, original)
+        return False
+    if gallery.cover_media_id == claimed.id:
+        gallery.cover_media_id = None
+        _save_fields("galleries", gallery, "cover_media_id")
+    store().delete_media(claimed.id)
+    _cleanup_reupload_after_delete(gallery, claimed)
+    return True
+
+
 @app.post("/api/admin/galleries/<gallery_id>/media/bulk")
 @admin_required("moments")
 def bulk_gallery_media(gallery_id):
@@ -2864,28 +2969,36 @@ def bulk_gallery_media(gallery_id):
     if limited:
         return limited
     done = failed = 0
+    deleted_ids = []
     for media_id in ids:
         item = store().get_media(str(media_id))
         if item is None or item.gallery_id != gallery.id:
             continue
         if action == "delete":
-            if not _delete_gallery_media_files(item):
+            if not _delete_gallery_media_record(gallery, item):
                 failed += 1
                 continue
-            if gallery.cover_media_id == item.id:
-                gallery.cover_media_id = None
-            store().delete_media(item.id)
+            deleted_ids.append(item.id)
         else:
+            if item.status == "deleting":
+                continue
             item.folder = _effective_folder(folder, item.media_type)
             _remember_gallery_folder(gallery, item.folder)
             _save_fields("media", item, "folder")
         done += 1
     _save_fields("galleries", gallery, "folders_json", "cover_media_id")
+    remaining = [m for m in _gallery_media(gallery)
+                 if m.status != "deleting"]
+    payload = {"ok": not failed, "done": done, "failed": failed,
+               "deleted_ids": deleted_ids,
+               "reupload_files": _failed_reupload_entries(
+                   gallery, remaining),
+               **_gallery_count_fields(gallery, remaining)}
     if failed:
-        return jsonify({"ok": False, "done": done, "failed": failed,
-                        "error": "Some files could not be deleted "
-                                 "from storage yet; please retry."}), 502
-    return jsonify({"ok": True, "done": done})
+        payload["error"] = ("Some files could not be deleted "
+                            "from storage yet; please retry.")
+        return jsonify(payload), 502
+    return jsonify(payload)
 
 
 @app.put("/api/admin/galleries/<gallery_id>/media/order")
@@ -3969,6 +4082,7 @@ def complete_gallery_media(gallery_id):
     return jsonify({
         "media": [gallery_media_payload(p, admin=True) for p in saved],
         "gallery_media_count": _gallery_media_count(gallery),
+        **_gallery_count_fields(gallery, _gallery_media(gallery)),
         "errors": errors,
     }), (201 if saved else 400)
 
@@ -4073,6 +4187,7 @@ def upload_gallery_media(gallery_id):
     return jsonify({
         "media": [gallery_media_payload(p, admin=True) for p in saved],
         "gallery_media_count": _gallery_media_count(gallery),
+        **_gallery_count_fields(gallery, _gallery_media(gallery)),
         "errors": errors,
     }), (201 if saved else 400)
 
@@ -4517,14 +4632,15 @@ def delete_gallery_media(media_id):
     gallery = store().get_gallery(item.gallery_id)
     if _gallery_access(gallery) not in ("owner", "edit"):
         return jsonify({"error": "Not your gallery."}), 403
-    if not _delete_gallery_media_files(item):
+    if not _delete_gallery_media_record(gallery, item):
         return jsonify({"ok": False, "error": "The file could not be "
                         "deleted from storage yet; please retry."}), 502
-    if gallery.cover_media_id == item.id:
-        gallery.cover_media_id = None
-        _save_fields("galleries", gallery, "cover_media_id")
-    store().delete_media(item.id)
-    return jsonify({"ok": True})
+    remaining = [m for m in _gallery_media(gallery)
+                 if m.status != "deleting"]
+    return jsonify({
+        "ok": True, "deleted_id": item.id, "gallery_id": gallery.id,
+        "reupload_files": _failed_reupload_entries(gallery, remaining),
+        **_gallery_count_fields(gallery, remaining)})
 
 
 def _parse_wm_position(data, current="left"):
@@ -4712,7 +4828,8 @@ def _delete_gallery_media_files(item) -> bool:
         return True
     return gallery_s3.delete_media(
         [item.s3_key, item.s3_preview_key, item.s3_full_key,
-         getattr(item, "s3_thumb_key", None)])
+         getattr(item, "s3_thumb_key", None)
+         or gallery_s3.thumb_key_for_preview(item.s3_preview_key)])
 
 
 # ------------------------------------------------- SnapFind Events
@@ -4740,8 +4857,17 @@ def _event_media(event):
 
 def _event_stats(event, media=None) -> dict:
     media = _event_media(event) if media is None else media
+    media = [m for m in media if m.status != "deleting"]
+    counts = _media_counts(media)
     return {
-        "photos": len([m for m in media if _is_deliverable_media(m)]),
+        # Admin primary count = all rows; guest public count is
+        # computed separately as ready-only in event_public.
+        "photos": counts["total"],
+        "photos_deliverable": counts["deliverable"],
+        "photos_processing": counts["processing"],
+        "photos_failed_media": counts["failed"],
+        "photos_quarantined": counts["quarantined"],
+        "counts": counts,
         "photos_ready": len([m for m in media
                              if m.status == "ready"
                              and not _is_quarantined(m)]),
@@ -4811,6 +4937,10 @@ def event_payload(event, media=None) -> dict:
         "delete_total": int(getattr(event, "delete_total", 0) or 0),
         "delete_done": int(getattr(event, "delete_done", 0) or 0),
         "created_at": event.created_at,
+        "photo_count": len([m for m in media
+                             if m.status != "deleting"]),
+        "counts": _media_counts(
+            [m for m in media if m.status != "deleting"]),
         "stats": _event_stats(event, media),
     }
 
@@ -5520,15 +5650,36 @@ def delete_event_media(media_id):
     event = store().get_event(item.event_id)
     if event is None or event.admin_id != request.current_user.id:
         return jsonify({"error": "Not your event."}), 403
-    if not events_service.delete_faces(event.collection_id, item.face_ids):
+    claimed, original, ok = _tombstone_media("event_media", item)
+    if claimed is None:
+        return jsonify({"ok": True, "deleted_id": item.id,
+                        "stats": _event_stats(event),
+                        "counts": _media_counts(_event_media(event))})
+    if not ok:
+        return jsonify({"ok": False, "error": "The photo is busy "
+                        "processing; please retry delete."}), 409
+    if not events_service.delete_faces(
+            event.collection_id, claimed.face_ids):
+        _restore_tombstoned_media("event_media", claimed, original)
         return jsonify({"ok": False, "error": "Face data could not "
                         "be deleted yet; please retry."}), 502
     if gallery_s3.configured() and not gallery_s3.delete_media(
-            [item.s3_key, item.s3_preview_key, item.s3_full_key]):
+            [claimed.s3_key, claimed.s3_preview_key,
+             claimed.s3_full_key]):
+        _restore_tombstoned_media("event_media", claimed, original)
         return jsonify({"ok": False, "error": "The file could not "
                         "be deleted from storage yet; please retry."}), 502
-    store().delete_event_media(item.id)
-    return jsonify({"ok": True})
+    if getattr(event, "cover_media_id", None) == claimed.id:
+        event.cover_media_id = None
+        _save_fields("events", event, "cover_media_id")
+    store().delete_event_media(claimed.id)
+    remaining = [m for m in _event_media(event)
+                 if m.status != "deleting"]
+    return jsonify({"ok": True, "deleted_id": claimed.id,
+                    "event_id": event.id,
+                    "photo_count": len(remaining),
+                    "counts": _media_counts(remaining),
+                    "stats": _event_stats(event, remaining)})
 
 
 # ------------------------------------------------- guest events (no signup)

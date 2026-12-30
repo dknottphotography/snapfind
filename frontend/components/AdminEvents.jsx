@@ -23,6 +23,8 @@ import {
   filterEventUploadFiles,
   EVENT_UPLOAD_ACCEPT,
   eventShareUrl,
+  eventAdminCounts,
+  applyEventCounts,
   listEventUsers,
   createEventUser,
   updateEventUser,
@@ -266,6 +268,8 @@ export default function AdminEvents({ demoMode = false }) {
       const data = await listEventMedia(eventId);
       if (gen !== mediaGenRef.current) return; // stale: another event won
       setMedia(data.media);
+      setEvents((prev) => prev.map((ev) =>
+        ev.id === eventId ? applyEventCounts(ev, data) : ev));
     } catch (err) {
       if (gen === mediaGenRef.current) setError(err.message);
     } finally {
@@ -381,11 +385,16 @@ export default function AdminEvents({ demoMode = false }) {
     const eventId = selectedIdRef.current;
     setMediaBusyId(item.id); setError("");
     try {
-      if (!demo) await deleteEventMedia(item.id);
+      const data = demo ? null : await deleteEventMedia(item.id);
       if (selectedIdRef.current === eventId)
         setMedia((prev) => prev.filter((m) => m.id !== item.id));
       setEvents((prev) => prev.map((ev) => ev.id === eventId
-        ? { ...ev, photo_count: Math.max(0, (ev.photo_count || 1) - 1) } : ev));
+        ? (demo
+            ? { ...ev, photo_count: Math.max(0, (ev.photo_count || 1) - 1) }
+            : applyEventCounts(ev, data))
+        : ev));
+      if (!demo && !data?.counts) loadMedia(eventId);
+      if (!demo) refreshDuplicateReport(eventId, true);
       setNote("Photo deleted.");
     } catch (err) { throw err; }
     finally { setMediaBusyId(null); }
@@ -1024,7 +1033,8 @@ export default function AdminEvents({ demoMode = false }) {
                     {ev.name}
                   </span>
                   <span className="block text-xs text-warmgrey">
-                    {ev.photo_count ?? 0} photos
+                    {eventAdminCounts(ev).total} photos
+                    {eventAdminCounts(ev).label ? ` · ${eventAdminCounts(ev).label}` : ""}
                     {ev.pin_required ? " · PIN on" : ""}
                     {ev.is_online === false ? " · Offline" : ""}
                     {ev.date ? ` · ${formatDate(ev.date)}` : ""}
@@ -1068,7 +1078,7 @@ export default function AdminEvents({ demoMode = false }) {
                           QR-only access
                         </span>
                       )}
-                      <span>{selected.photo_count ?? 0} photos</span>
+                      <span>{eventAdminCounts(selected).total} photos{eventAdminCounts(selected).label ? ` · ${eventAdminCounts(selected).label}` : ""}</span>
                       {selected.photos_indexed != null && (
                         <span>{selected.photos_indexed} face-indexed</span>
                       )}
@@ -1525,7 +1535,7 @@ export default function AdminEvents({ demoMode = false }) {
                 <div className="flex flex-wrap items-center gap-3">
                   <h3 style={serif} className="text-[24px] font-normal">Uploaded photos</h3>
                   <span className="rounded-full bg-peach px-2.5 py-0.5 text-xs font-semibold text-wine">
-                    {media.length}
+                    {selected.counts ? eventAdminCounts(selected).total : media.length}
                   </span>
                   <button type="button" onClick={() => loadMedia(selected.id)}
                     className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-semibold text-wine">
@@ -1633,7 +1643,7 @@ export default function AdminEvents({ demoMode = false }) {
                             )}
                             <button type="button" disabled={mediaBusyId === item.id}
                               onClick={() => handleDeleteMedia(item)}
-                              className="min-h-[36px] flex-1 rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-2 text-xs font-semibold text-[#B32626] disabled:opacity-50">
+                              className="min-h-[44px] flex-1 rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-2 text-xs font-semibold text-[#B32626] disabled:opacity-50">
                               {mediaBusyId === item.id ? "…" : "Delete"}
                             </button>
                           </div>

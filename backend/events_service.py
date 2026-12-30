@@ -275,6 +275,15 @@ def process_event_media(store, event, media, force_reindex: bool = False):
     status=ready, index_status=failed, index_error recorded, so the
     admin can see/retry it while guests simply don't match it yet.
     """
+    # Delete means delete: re-check before derivatives/faces.
+    current = store.get_event_media(media.id)
+    if current is None:
+        media.status = "deleting"
+        return media
+    media = current
+    if media.status == "deleting":
+        return media
+    initial_status = media.status or "processing"
     if media.status == "ready" and media.index_status in ("indexed", "no_faces") \
             and not force_reindex:
         return media
@@ -384,10 +393,12 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         media.index_error = "Face indexing failed; please retry."
         media.face_count = 0
         media.face_ids = []
-    # Field-level, conditional on the row still existing: a photo
-    # deleted mid-processing is never resurrected.
+    # Field-level, conditional on the status we started from: a
+    # photo deleted/deleting mid-processing is never resurrected;
+    # preview/full objects and faces created during the race are
+    # cleaned up. A merely stale live row keeps its objects.
     media.quarantined = False
-    store.update_fields("event_media", media.id, {
+    updated = store.update_fields("event_media", media.id, {
         "status": media.status, "index_status": media.index_status,
         "index_error": media.index_error, "face_count": media.face_count,
         "face_ids": media.face_ids, "wm_variant": media.wm_variant,
@@ -395,7 +406,19 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         "content_sha256": getattr(media, "content_sha256", "") or "",
         "perceptual_hash": getattr(media, "perceptual_hash", "") or "",
         "quarantined": False,
-    })
+    }, expected={"status": initial_status})
+    if not updated:
+        current = store.get_event_media(media.id)
+        if current is None or current.status == "deleting":
+            try:
+                gallery_s3.delete_media([
+                    media.s3_preview_key, media.s3_full_key])
+            except Exception as cleanup_exc:
+                log_exception("deleted_event_derivative_cleanup_failed",
+                              cleanup_exc, media_id=media.id)
+            if media.face_ids:
+                delete_faces(event.collection_id, media.face_ids)
+            media.status = "deleting"
     return media
 
 
@@ -414,12 +437,15 @@ def process_event_object(store, key: str) -> dict:
         # Expired events accept no new indexing; expiry sweep owns
         # deletion. Prevents delete/expiry races resurrecting faces.
         return {"key": key, "status": "ignored-event-expired"}
+    if media.status == "deleting":
+        return {"key": key, "status": "ignored-deleting"}
     if media.status == "ready" and media.index_status in ("indexed", "no_faces"):
         return {"key": key, "status": "already-ready"}
-    if media.status == "processing":
-        media.status = "uploaded"
+    initial_status = media.status or "processing"
     try:
-        process_event_media(store, event, media)
+        media = process_event_media(store, event, media)
+        if media.status == "deleting":
+            return {"key": key, "status": "ignored-deleted"}
         return {"key": key, "status": "ready",
                 "index_status": media.index_status,
                 "face_count": media.face_count}
@@ -438,7 +464,8 @@ def process_event_object(store, key: str) -> dict:
                     "processing_attempts": attempts,
                     "processing_error": str(exc)[:300],
                     "processing_error_code":
-                        gallery_s3.error_code_for(exc)})
+                        gallery_s3.error_code_for(exc)},
+                    expected={"status": initial_status})
             except Exception as store_exc:
                 log_exception("event_failure_record_failed", store_exc,
                               media_id=media.id)
@@ -455,7 +482,8 @@ def process_event_object(store, key: str) -> dict:
                 "index_status": "failed",
                 "index_error": "Photo processing failed; "
                                "original kept — please retry or "
-                               "re-upload."})
+                               "re-upload."},
+                expected={"status": initial_status})
         except Exception as store_exc:
             log_exception("event_failure_record_failed", store_exc,
                           media_id=media.id)

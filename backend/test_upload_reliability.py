@@ -203,7 +203,9 @@ class UploadReliabilityTest(unittest.TestCase):
         self.assertEqual(admin["counts"]["failed"], 1)
         # Good photo is uploaded, not ready: not deliverable yet.
         self.assertEqual(admin["counts"]["deliverable"], 0)
-        self.assertEqual(complete.get_json()["gallery_media_count"], 0)
+        # Admin primary count is total rows; deliverable stays 0.
+        self.assertEqual(complete.get_json()["gallery_media_count"], 2)
+        self.assertEqual(complete.get_json()["counts"]["deliverable"], 0)
 
         # Even a legacy quarantined row wrongly marked ready is
         # excluded from ZIP and payload URLs.
@@ -236,10 +238,11 @@ class UploadReliabilityTest(unittest.TestCase):
         self.assertEqual(payload["download_url"], "")
         event = self.store.get_event(self.ev["id"])
         stats = self.mod._event_stats(event)
-        self.assertEqual(stats["photos"], 0)
+        self.assertEqual(stats["photos"], 1)  # admin total
+        self.assertEqual(stats["photos_deliverable"], 0)
         self.assertEqual(stats["photos_ready"], 0)
 
-    def test_media_count_deliverable_only(self):
+    def test_media_count_admin_total_deliverable_breakdown(self):
         rows = [
             GalleryMedia(gallery_id=self.g["id"], filename="r.jpg",
                          status="ready"),
@@ -255,7 +258,8 @@ class UploadReliabilityTest(unittest.TestCase):
         for row in rows:
             self.store.put_media(row)
         gallery = self.store.get_gallery(self.g["id"])
-        self.assertEqual(self.mod._gallery_media_count(gallery), 2)
+        self.assertEqual(self.mod._gallery_media_count(gallery), 5)
+        self.assertEqual(self.mod._gallery_deliverable_count(gallery), 2)
         counts = self.mod._media_counts(rows)
         self.assertEqual(counts["total"], 5)
         self.assertEqual(counts["deliverable"], 2)
