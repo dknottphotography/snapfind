@@ -206,6 +206,14 @@ assert.ok(!adminSource.includes("prev && live.some((g) => g.id === prev) ? prev 
 assert.match(adminSource, /selectedGallery \? "hidden" : ""/);
 assert.match(adminSource, /aria-label="Back to galleries"/);
 
+// Gallery PIN eye: masked default, independent reveal, no open on eye.
+assert.match(adminSource, /function GalleryPinReveal/);
+assert.match(adminSource, /aria-label=\{`\$\{visible \? "Hide" : "Show"\} \$\{label\} for \$\{galleryName\}`\}/);
+assert.match(adminSource, /event\.stopPropagation\(\); setVisible/);
+assert.match(adminSource, /min-h-\[44px\] min-w-\[44px\]/);
+assert.match(adminSource, /IconEyeOff/);
+assert.ok(!adminSource.includes('PIN ••••'));
+
 // Admin counts: total primary everywhere, ready breakdown only.
 const shareefCounts = {
   total: 74, photos: 74, images: 74, videos: 0, deliverable: 68,
