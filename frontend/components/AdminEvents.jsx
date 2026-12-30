@@ -917,11 +917,11 @@ export default function AdminEvents({ demoMode = false }) {
               on another day, or clear it to show no date.
               {date !== todayIST() && (
                 <button type="button"
-                  className="ml-1 inline-flex min-h-[36px] items-center px-1.5 font-bold text-[var(--admin-accent)] underline underline-offset-2"
+                  className="ml-1 inline-flex min-h-[44px] items-center px-1.5 font-bold text-[var(--admin-accent)] underline underline-offset-2"
                   onClick={() => setDate(todayIST())}>Use today</button>)}
               {date && (
                 <button type="button"
-                  className="ml-1 inline-flex min-h-[36px] items-center px-1.5 font-bold text-[var(--admin-accent)] underline underline-offset-2"
+                  className="ml-1 inline-flex min-h-[44px] items-center px-1.5 font-bold text-[var(--admin-accent)] underline underline-offset-2"
                   onClick={() => setDate("")}>Clear</button>)}
             </p>
             <label className="mt-4 block text-[13px] font-semibold text-ink" htmlFor="event-retention">
@@ -1078,7 +1078,7 @@ export default function AdminEvents({ demoMode = false }) {
                         <span className="inline-flex items-center gap-1 rounded-full bg-sage px-2.5 py-0.5 text-xs font-semibold text-[#1E6B45]">
                           <IconLock size={11} /> PIN {pinReveal ? (selected.pin_display || "••••") : "••••"}
                           <button type="button" onClick={() => setPinReveal((v) => !v)}
-                            className="-my-1.5 ml-1 inline-flex min-h-[36px] items-center px-1.5 font-bold underline underline-offset-2">
+                            className="-my-1.5 ml-1 inline-flex min-h-[44px] items-center px-1.5 font-bold underline underline-offset-2">
                             {pinReveal ? "Hide" : "Show"}
                           </button>
                         </span>
@@ -1203,10 +1203,10 @@ export default function AdminEvents({ demoMode = false }) {
                               {dateSaving ? "Saving…" : "Save date"}
                             </button>
                             {dateDraft !== todayIST() && (
-                              <button type="button" className="inline-flex min-h-[36px] items-center px-1.5 text-[13px] font-bold text-[var(--admin-accent)] underline underline-offset-2"
+                              <button type="button" className="inline-flex min-h-[44px] items-center px-1.5 text-[13px] font-bold text-[var(--admin-accent)] underline underline-offset-2"
                                 onClick={() => setDateDraft(todayIST())}>Use today</button>)}
                             {dateDraft && (
-                              <button type="button" className="inline-flex min-h-[36px] items-center px-1.5 text-[13px] font-bold text-[var(--admin-accent)] underline underline-offset-2"
+                              <button type="button" className="inline-flex min-h-[44px] items-center px-1.5 text-[13px] font-bold text-[var(--admin-accent)] underline underline-offset-2"
                                 onClick={() => setDateDraft("")}>Clear</button>)}
                           </div>
                           <p className="mt-1.5 text-[12.5px] text-warmgrey">
@@ -1532,7 +1532,7 @@ export default function AdminEvents({ demoMode = false }) {
                     {progress ? ` (${progress.done}/${progress.total})` : ""}.
                     Photos dropped here queue for {selected.name}.
                     <button type="button" onClick={cancelUpload}
-                      className="ml-1 inline-flex min-h-[36px] items-center px-1.5 font-bold underline underline-offset-2">
+                      className="ml-1 inline-flex min-h-[44px] items-center px-1.5 font-bold underline underline-offset-2">
                       Cancel
                     </button>
                   </p>

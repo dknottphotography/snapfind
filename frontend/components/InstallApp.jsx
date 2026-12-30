@@ -90,7 +90,7 @@ function InstallHelp({ platform, onClose }) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[90] flex items-end justify-center bg-[rgba(23,18,20,0.45)] p-4 sm:items-center"
+      className="admin-portal fixed inset-0 z-[90] flex items-end justify-center bg-[rgba(23,18,20,0.45)] p-4 sm:items-center"
       role="presentation"
       onClick={onClose}
     >
