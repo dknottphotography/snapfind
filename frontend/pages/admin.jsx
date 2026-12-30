@@ -2194,15 +2194,15 @@ export default function AdminPage() {
       <div className="reference-admin min-h-screen" data-admin-theme={adminTheme}>
         <StudioHeader dark={adminTheme==="dark"} studioName="Dknott Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
 
-        <div className="mx-auto grid w-full max-w-[1920px] grid-cols-[minmax(0,1fr)] gap-3 px-3 pb-12 pt-[76px] sm:px-5 sm:pt-[76px] lg:grid-cols-[72px_minmax(0,1fr)] lg:gap-3 ">
+        <div className="mx-auto grid w-full max-w-[1920px] grid-cols-[minmax(0,1fr)] gap-3 px-3 pb-12 pt-[76px] sm:px-5 sm:pt-[76px] lg:grid-cols-[184px_minmax(0,1fr)] lg:gap-3 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="admin-sidebar-scroll relative z-10 min-w-0 lg:sticky rounded-[12px] border border-[var(--admin-line)] bg-[var(--admin-bg)] p-1.5 lg:top-[76px] lg:max-h-[calc(100dvh-88px)] lg:w-[72px] lg:shrink-0 lg:self-start lg:overflow-y-auto lg:border-0 lg:bg-transparent lg:p-0">
+          <aside className="admin-sidebar relative z-10 min-w-0 rounded-[14px] border border-[var(--admin-line)] bg-[var(--admin-surface)] p-2 lg:sticky lg:top-[76px] lg:h-[calc(100dvh-88px)] lg:w-[184px] lg:shrink-0 lg:self-start lg:overflow-hidden lg:p-0">
             {/* Fixed 64px rail: no hover expansion, transition or
               backdrop — it cannot stick, overlay or reflow the grid
               while uploads saturate the main thread. Labels are
               native title tooltips on desktop; chips keep labels
               on mobile. Pointer events pause during upload. */}
-            <nav aria-label="Studio" aria-disabled={galleryUploading || undefined} className={`flex flex-wrap items-center gap-1.5 lg:w-[72px] lg:flex-col lg:items-stretch lg:flex-nowrap lg:rounded-[12px] lg:border lg:border-[var(--admin-line)] lg:bg-[var(--admin-surface)] lg:p-1.5 ${galleryUploading ? "pointer-events-none" : ""}`}>
+            <nav aria-label="Studio" aria-disabled={galleryUploading || undefined} className={`admin-sidebar-nav ${galleryUploading ? "pointer-events-none" : ""}`}>
               {[
                 {
                   head: "Workspace",
@@ -2270,7 +2270,7 @@ export default function AdminPage() {
                   ],
                 },
               ].map((group) => (
-                <div key={group.head} className="contents lg:block lg:pb-3">
+                <div key={group.head} className="admin-sidebar-group">
                   <p className="hidden">
                     {group.head}
                   </p>
@@ -2284,30 +2284,30 @@ export default function AdminPage() {
                       aria-current={item.active && !item.dialog ? "page" : undefined}
                       aria-haspopup={item.dialog ? "dialog" : undefined}
                       aria-expanded={item.dialog ? (item.label === "Logo settings" ? logoOpen : settingsOpen) : undefined}
-                      className={`flex min-h-[44px] shrink-0 snap-start items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-2.5 py-2 text-[12.5px] lg:w-full lg:justify-center lg:gap-0 lg:snap-align-none lg:shrink lg:border-0 lg:px-0 ${
+                      className={`admin-sidebar-item ${
                         item.active
                           ? "admin-active font-semibold"
-                          : "border-[var(--admin-line)] bg-[var(--admin-surface)] font-medium text-[var(--admin-text)] hover:bg-[var(--admin-hover)] lg:bg-transparent"
+                          : "font-medium text-[var(--admin-text)] hover:bg-[var(--admin-hover)]"
                       }`}
                     >
                       <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">{item.icon}</span>
-                      <span className="lg:hidden">{item.label}</span>
+                      <span className="admin-sidebar-label">{item.label}</span>
                     </button>
                   ))}
                 </div>
               ))}
               <AdminThemeToggle theme={adminTheme} onChange={setAdminTheme} />
-              <div className="contents lg:block lg:border-t lg:border-hairline lg:pt-3">
+              <div className="admin-sidebar-account-wrap">
                 <p className="hidden">
                   Account
                 </p>
-                <div className="flex shrink-0 items-center gap-2 px-1 lg:justify-center lg:gap-0 lg:px-0 lg:pb-2" title={me?.email || me?.name || "Account"}>
-                  <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-wine text-sm font-bold text-ivory">
+                <div className="admin-sidebar-account" title={me?.email || me?.name || "Account"}>
+                  <span aria-hidden="true" className="admin-sidebar-avatar">
                     {(me?.name || "D").trim().charAt(0).toUpperCase()}
                   </span>
-                  <span className="min-w-0 min-w-0 flex-1 text-sm text-[var(--admin-muted)] lg:hidden">
+                  <span className="admin-sidebar-account-text">
                     <span className="block truncate font-semibold text-[var(--admin-text)]">{me?.name || "Admin"}</span>
-                    {me?.email ? <span className="block break-all text-[13px] leading-snug">{me.email}</span> : null}
+                    {me?.email ? <span className="admin-sidebar-email">{me.email}</span> : null}
                   </span>
                 </div>
               </div>
@@ -2397,7 +2397,7 @@ export default function AdminPage() {
               </div>
 
               {galleriesView === "grid" ? (
-              <div className="mt-2 grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-7">
+              <div className="mt-2 grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,1fr))] xl:grid-cols-[repeat(7,minmax(0,1fr))]">
                 {renderCreateGallery("grid")}
                 {galleries.length === 0 && (
                   <div className="col-span-full rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
@@ -2418,7 +2418,7 @@ export default function AdminPage() {
                   const status = g.is_live !== false ? "Online" : g.is_online === false ? "Offline" : "Expired";
                   return (
                     <div key={g.id}
-                      className={`gallery-hover-card group relative aspect-[4/5] cursor-pointer overflow-hidden rounded-[10px] border bg-[var(--admin-surface)] text-left transition ${
+                      className={`gallery-hover-card group relative aspect-[4/5] w-full min-w-0 cursor-pointer overflow-hidden rounded-[10px] border bg-[var(--admin-surface)] text-left transition ${
                         selected ? "border-[var(--admin-accent)] ring-2 ring-[var(--admin-accent)]" : "border-[var(--admin-line)] hover:border-[var(--admin-accent)]"}`}>
                       <button type="button" aria-pressed={selected}
                         aria-label={`Open gallery ${g.name}`}
