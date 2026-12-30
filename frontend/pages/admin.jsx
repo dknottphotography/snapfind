@@ -61,6 +61,8 @@ import {
   updateGallerySettings,
   getLogoSettings,
   resolveUrl,
+  galleryAdminCounts,
+  applyGalleryCounts,
 } from "../lib/api";
 
 // Moments Photographer Studio (couple galleries only; Dknott Events
@@ -592,6 +594,52 @@ export default function AdminPage() {
   const uploadAlbumLabel =
     activeFolderFilter === "All" ? "General (unfiled)" : activeFolderFilter;
   const gallerySearchActive = gallerySearch.trim().length > 0;
+  // Admin primary counts: server TOTAL rows + local optimistic
+  // tiles not yet registered. Deliverable/ready is breakdown only.
+  const localMedia = galleryMedia.filter((m) => m.local_preview);
+  const serverCounts = galleryAdminCounts(selectedGallery);
+  const hasServerCounts = !!selectedGallery?.counts;
+  const selectedCounts = hasServerCounts ? {
+    ...serverCounts,
+    total: serverCounts.total + localMedia.length,
+    images: serverCounts.images +
+      localMedia.filter((m) => m.media_type !== "video").length,
+    videos: serverCounts.videos +
+      localMedia.filter((m) => m.media_type === "video").length,
+    processing: serverCounts.processing + localMedia.length,
+    nonDeliverable: serverCounts.nonDeliverable + localMedia.length,
+    label: (serverCounts.nonDeliverable + localMedia.length) > 0
+      ? `${serverCounts.deliverable} ready · ${serverCounts.nonDeliverable + localMedia.length} processing/failed`
+      : "",
+  } : {
+    total: galleryMedia.length,
+    images: galleryMedia.filter((m) => m.media_type !== "video").length,
+    videos: galleryMedia.filter((m) => m.media_type === "video").length,
+    deliverable: galleryMedia.filter((m) => m.status === "ready" ||
+      (m.media_type === "video" && m.status === "uploaded")).length,
+    processing: galleryMedia.filter((m) =>
+      ["processing", "uploaded"].includes(m.status)).length,
+    failed: galleryMedia.filter((m) => m.status === "failed").length,
+    quarantined: galleryMedia.filter((m) => m.quarantined).length,
+    nonDeliverable: 0, folders: {}, foldersDeliverable: {}, label: "",
+  };
+  if (!hasServerCounts) {
+    selectedCounts.nonDeliverable = Math.max(
+      0, selectedCounts.total - selectedCounts.deliverable);
+    selectedCounts.label = selectedCounts.nonDeliverable > 0
+      ? `${selectedCounts.deliverable} ready · ${selectedCounts.nonDeliverable} processing/failed`
+      : "";
+  }
+  const albumCount = (album) => {
+    const local = localMedia.filter(
+      (m) => (m.folder || "General") === album).length;
+    if (hasServerCounts && serverCounts.folders &&
+        Object.prototype.hasOwnProperty.call(serverCounts.folders, album)) {
+      return Number(serverCounts.folders[album] || 0) + local;
+    }
+    return galleryMedia.filter(
+      (m) => (m.folder || "General") === album).length;
+  };
   const liveGalleries = galleries.filter((g) => g.status !== "deleting");
   const filteredGalleries = liveGalleries.filter((g) =>
     matchesQuery(gallerySearch, g.name, g.slug, g.pin_display,
@@ -601,7 +649,7 @@ export default function AdminPage() {
     const num = (g, k) => Number(g[k] || 0);
     let cmp = 0;
     if (gallerySort === "name") cmp = String(a.name || "").localeCompare(String(b.name || ""));
-    else if (gallerySort === "albums") cmp = num(a, "albums_count") - num(b, "albums_count");
+    else if (gallerySort === "albums") cmp = (a.albums_count ?? a.folders?.length ?? 0) - (b.albums_count ?? b.folders?.length ?? 0);
     else if (gallerySort === "images") cmp = num(a, "images_count") - num(b, "images_count") || num(a, "media_count") - num(b, "media_count");
     else if (gallerySort === "created") cmp = String(a.created_at || "").localeCompare(String(b.created_at || ""));
     else cmp = String(a.updated_at || a.created_at || "").localeCompare(String(b.updated_at || b.created_at || ""));
@@ -789,14 +837,12 @@ export default function AdminPage() {
       setGalleries((prev) =>
         prev.map((g) =>
           g.id === galleryId
-            ? {
+            ? applyGalleryCounts({
                 ...g,
-                media_count: data.counts?.deliverable ?? g.media_count,
                 has_passcode: data.has_passcode ?? g.has_passcode,
                 gallery_url: data.gallery_url ?? g.gallery_url,
                 cover_media_id: data.cover_media_id ?? g.cover_media_id,
-                folders: data.gallery?.folders ?? g.folders,
-              }
+              }, data)
             : g
         )
       );
@@ -1532,6 +1578,7 @@ export default function AdminPage() {
           ? `${m.filename} queued — preview will appear shortly.`
           : `${m.filename} reprocessed — preview is ready.`);
         if (wmEditingId === m.id) startPreview(data.media);
+        refreshGallery(selectedGalleryId, true);
       }
     } catch (err) {
       // C-01: failed photo + original are kept; tile stays.
@@ -1576,6 +1623,7 @@ export default function AdminPage() {
           ? `Retry finished: ${fixed} fixed, ${stillFailed} still failed.`
           : `Retry finished: ${fixed} photo(s) fixed.`);
       if (stillFailed) setError(`Please re-upload the photo(s) listed above.`);
+      refreshGallery(selectedGalleryId, true);
     } catch (err) {
       setError(`Auto-retry stopped: ${err.message}`);
     } finally { setRetryAll(null); }
@@ -1793,11 +1841,12 @@ export default function AdminPage() {
       });
       setGalleries((prev) =>
         prev.map((g) =>
-          g.id === selectedGalleryId
-            ? { ...g, media_count: data.gallery_media_count ?? g.media_count }
-            : g
+          g.id === selectedGalleryId ? applyGalleryCounts(g, data) : g
         )
       );
+      // Reconcile grid/counts/notices with the server after upload;
+      // local tiles were already cleared, so no double count.
+      refreshGallery(selectedGalleryId, true);
       const errs = data.errors || [];
       const savedCount = data.media?.length || 0;
       const processingCount = (data.media || []).filter(
@@ -1866,22 +1915,33 @@ export default function AdminPage() {
   };
   const deleteGalleryItemNow = async (item) => {
     setError("");
+    const galleryId = selectedGalleryId;
     try {
-      await deleteGalleryMedia(item.id);
+      const data = await deleteGalleryMedia(item.id);
+      // Processing/failed delete: remove everywhere immediately.
+      // Server counts are authoritative (total -1, ready unchanged
+      // when the deleted photo was not ready).
       setGalleryMedia((prev) => prev.filter((m) => m.id !== item.id));
+      setSelectedMedia((prev) => prev.filter((id) => id !== item.id));
+      if (menuItem?.id === item.id) setMenuItem(null);
+      if (viewerItem?.id === item.id) setViewerIndex(null);
+      if (Array.isArray(data?.reupload_files)) {
+        setReuploadFiles(data.reupload_files);
+      }
       setCoverNote("");
       setGalleries((prev) =>
         prev.map((g) =>
-          g.id === selectedGalleryId
-            ? {
+          g.id === galleryId
+            ? applyGalleryCounts({
                 ...g,
-                media_count: Math.max(0, (g.media_count || 1) - 1),
                 cover_media_id:
                   item.id === g.cover_media_id ? null : g.cover_media_id,
-              }
+              }, data)
             : g
         )
       );
+      if (!data?.counts) refreshGallery(galleryId, true);
+      refreshDuplicateReport(galleryId, true);
     } catch (err) {
       throw err;
     }
@@ -2150,7 +2210,7 @@ export default function AdminPage() {
                     "Photos & videos",
                   ],
                   [liveGalleries.filter((g) => g.has_passcode).length, "PINs set"],
-                  [galleryMedia.length, "In selected gallery"],
+                  [selectedCounts.total, "In selected gallery"],
                 ].map(([n, label]) => (
                   <div key={label} className="card min-w-0 px-4 py-4 sm:p-5">
                     <p className="font-serif text-[32px] leading-none text-ink sm:text-[38px]">{n}</p>
@@ -2311,7 +2371,10 @@ label,
                       <span className="block px-3.5 py-3">
                         <span style={serif} className="block truncate text-[17px] leading-tight" title={g.name}>{g.name}</span>
                         <span className="mt-1 block text-[12px]" style={{ color: MUTED }}>
-                          {relativeAge(g.updated_at || g.created_at)} · {plural(g.albums_count ?? (g.folders?.length || 0), "album")} · {plural(g.images_count ?? g.media_count ?? 0, "image")} · {plural(g.videos_count ?? 0, "video")}
+                          {relativeAge(g.updated_at || g.created_at)} · {plural(g.albums_count ?? (g.folders?.length || 0), "album")} · {plural(galleryAdminCounts(g).images, "image")} · {plural(galleryAdminCounts(g).videos, "video")}
+                          {galleryAdminCounts(g).label && (
+                            <span className="block font-semibold text-wine">{galleryAdminCounts(g).label}</span>
+                          )}
                         </span>
                         <span className="mt-1 block text-[12px] font-semibold" style={{ color: PAPER }}>
                           {g.pin_display ? `PIN ${g.pin_display}` : g.has_passcode ? "PIN ••••" : "No PIN yet"}
@@ -2351,7 +2414,7 @@ label,
                       ? { label: "Offline", bg: "#F6E7DA", fg: "#8A5A12", dot: "#C98A1B" }
                       : { label: "Expired", bg: "#F3E4E7", fg: "#8A2438", dot: "#B32626" };
                   const dateLabel = formatGalleryDate(g.gallery_date);
-                  const fileCount = g.media_count ?? 0;
+                  const fileCount = galleryAdminCounts(g).total;
                   const pinChips = (
                     <>
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-white px-2.5 py-1 text-xs font-bold" style={{ color: PAPER }}>
@@ -2403,7 +2466,7 @@ label,
                         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]" style={{ color: MUTED }}>
                           <span>{relativeAge(g.updated_at || g.created_at) || dateLabel}</span>
                           <span aria-hidden="true">·</span>
-                          <span>{plural(g.albums_count ?? (g.folders?.length || 0), "album")} · {plural(g.images_count ?? fileCount, "image")} · {plural(g.videos_count ?? 0, "video")}</span>
+                          <span>{plural(g.albums_count ?? (g.folders?.length || 0), "album")} · {plural(galleryAdminCounts(g).images, "image")} · {plural(galleryAdminCounts(g).videos, "video")}{galleryAdminCounts(g).label ? ` · ${galleryAdminCounts(g).label}` : ""}</span>
                           <span className="inline-flex items-center gap-1.5 font-bold sm:hidden" style={{ color: status.fg }}>
                             <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: status.dot }} />
                             {status.label}
@@ -2551,7 +2614,7 @@ label,
                           </span>
                         )}
                         <span className="text-[13px]" style={{ color: MUTED }}>
-                          {galleryMedia.length} file{galleryMedia.length === 1 ? "" : "s"} in this gallery
+                          {selectedCounts.total} file{selectedCounts.total === 1 ? "" : "s"} in this gallery{selectedCounts.label ? ` · ${selectedCounts.label}` : ""}
                         </span>
                       </div>
 
@@ -2792,8 +2855,9 @@ label,
                       <div className="min-w-[170px] flex-1">
                         <h2 style={serif} className="truncate text-[24px] font-normal leading-tight sm:text-[28px]">{selectedGallery.name}</h2>
                         <p className="text-[12.5px] text-[var(--ws-muted)]">
-                          {plural(galleryMedia.filter((m) => m.media_type !== "video").length, "image")}
-                          {galleryMedia.some((m) => m.media_type === "video") ? ` · ${plural(galleryMedia.filter((m) => m.media_type === "video").length, "video")}` : ""}
+                          {plural(selectedCounts.images, "image")}
+                          {selectedCounts.videos ? ` · ${plural(selectedCounts.videos, "video")}` : ""}
+                          {selectedCounts.label ? ` · ${selectedCounts.label}` : ""}
                         </p>
                       </div>
                       {canEditGallery && (
@@ -2836,8 +2900,8 @@ label,
                       </span>
                     </div>
                     <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Gallery sections">
-                      {[["albums", "Albums", galleryFoldersPresent.length],
-                        ["videos", "Videos", galleryMedia.filter((m) => m.media_type === "video").length],
+                      {[["albums", "Albums", selectedGallery.albums_count ?? galleryFoldersPresent.length],
+                        ["videos", "Videos", selectedCounts.videos],
                         ["insights", "Insights", null]].map(([key, label, count]) => (
                         <button key={key} type="button" role="tab" aria-selected={detailTab === key}
                           onClick={() => {
@@ -2897,7 +2961,7 @@ label,
                         value={mediaSearch} onChange={setMediaSearch} shortcut={false}
                         placeholder="Search photos or folders…"
                         resultCount={visibleGalleryMedia.length}
-                        totalCount={folderFilteredMedia.length} />
+                        totalCount={activeFolderFilter === "All" ? selectedCounts.total : albumCount(activeFolderFilter)} />
                     )}
                     {detailTab !== "insights" && mediaSearch.trim() && searchedFolders.length > 0 && (
                       <FolderMatchChips
@@ -2912,7 +2976,7 @@ label,
                             || galleryCoverUrl(selectedGallery.slug, selectedGallery.cover_version || selectedGallery.cover_media_id);
                           return {
                             name: f,
-                            count: items.length,
+                            count: albumCount(f),
                             cover: albumCover || dpCover,
                             fallbackCover: coverItem?.clean_url || dpCover || null,
                           };
@@ -2947,7 +3011,7 @@ label,
                                   </span>)}
                                 <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(23,18,20,0.72))] px-2.5 pb-1.5 pt-5">
                                   <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-white">{f}</span>
-                                  <span className="block text-[11px] text-[rgba(255,255,255,0.85)]">{items.length} photo{items.length === 1 ? "" : "s"}</span>
+                                  <span className="block text-[11px] text-[rgba(255,255,255,0.85)]">{albumCount(f)} photo{albumCount(f) === 1 ? "" : "s"}</span>
                                 </span>
                               </span>
                             </button>
@@ -3166,7 +3230,7 @@ label,
                                       total: d.total || d.deleted || 0, done: d.done || 0, percent: d.percent || 0 });
                                     showAdminToast(`Deleting album ${d.folder} in the background…`);
                                   }
-                                  if (!demoAdmin) refreshGallery(selectedGalleryId);
+                                  if (!demoAdmin) { refreshGallery(selectedGalleryId); refreshDuplicateReport(selectedGalleryId, true); }
                                 } catch (e) {
                                   setFolderDelete((fd) => fd && { ...fd, busy: false, error: e.message });
                                 }
@@ -3184,11 +3248,11 @@ label,
                           className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-3.5 text-sm font-semibold transition ${
                             activeFolderFilter === "All" ? "bg-[var(--ws-card)] shadow-soft ring-1 ring-[var(--ws-line)]" : "hover:bg-[var(--ws-soft)]"}`}>
                           All
-                          <span className="rounded-full bg-[var(--ws-soft)] px-2 py-0.5 text-[11px] font-bold">{galleryMedia.length}</span>
+                          <span className="rounded-full bg-[var(--ws-soft)] px-2 py-0.5 text-[11px] font-bold">{selectedCounts.total}</span>
                         </button>
                         {activeFolderFilter !== "All" && (
                           <span className="text-sm font-semibold text-[var(--ws-muted)]">
-                            {activeFolderFilter} · {albumItems(activeFolderFilter).length}
+                            {activeFolderFilter} · {albumCount(activeFolderFilter)}
                             {albumMetaFor(activeFolderFilter).locked ? " · Locked for guests" : ""}
                           </span>
                         )}
@@ -3308,7 +3372,7 @@ label,
                               ? { background: "var(--ws-soft2)", color: "var(--ws-muted)", borderColor: "var(--ws-line)" }
                               : { background: "var(--ws-btn)", color: "var(--ws-on-accent)", borderColor: "transparent" }}
                             disabled={bulkBusy || !selectedMedia.length || !bulkFolder}
-                            onClick={async () => { if (demoBlocked("moving photos")) return; setBulkBusy(true); try { await bulkGalleryMedia(selectedGalleryId, "move", selectedMedia, bulkFolder); setSelectedMedia([]); refreshGallery(selectedGalleryId); showAdminToast(`Moved to ${bulkFolder}.`); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
+                            onClick={async () => { if (demoBlocked("moving photos")) return; setBulkBusy(true); try { const d = await bulkGalleryMedia(selectedGalleryId, "move", selectedMedia, bulkFolder); setSelectedMedia([]); setGalleries((prev) => prev.map((g) => g.id === selectedGalleryId ? applyGalleryCounts(g, d) : g)); refreshGallery(selectedGalleryId); showAdminToast(`Moved to ${bulkFolder}.`); } catch (e) { setError(e.message); } finally { setBulkBusy(false); } }}>
                             Move</button>
                           <button type="button" aria-describedby="bulk-action-hint"
                             className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-full border px-5 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed"
@@ -3322,7 +3386,7 @@ label,
                                 setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
                                 setBulkBusy(true);
                                 if (demoBlocked("deleting photos")) { setConfirmDialog(null); return; }
-                                try { await bulkGalleryMedia(selectedGalleryId, "delete", selectedMedia); setSelectedMedia([]); refreshGallery(selectedGalleryId); setConfirmDialog(null); }
+                                try { const ids = [...selectedMedia]; const d = await bulkGalleryMedia(selectedGalleryId, "delete", ids); const gone = new Set(d.deleted_ids?.length ? d.deleted_ids : ids); setGalleryMedia((prev) => prev.filter((m) => !gone.has(m.id))); if (Array.isArray(d.reupload_files)) setReuploadFiles(d.reupload_files); setGalleries((prev) => prev.map((g) => g.id === selectedGalleryId ? applyGalleryCounts(g, d) : g)); setSelectedMedia([]); refreshGallery(selectedGalleryId); refreshDuplicateReport(selectedGalleryId, true); setConfirmDialog(null); }
                                 catch (e) { setConfirmDialog((d) => d && { ...d, busy: false, error: e.message }); }
                                 finally { setBulkBusy(false); }
                               },
@@ -3389,6 +3453,25 @@ label,
                         <div role="alert" className="relative mt-4 rounded-[14px] border border-[#E5B4B4] bg-[#FDF0F0] py-3 pl-4 pr-14 text-sm leading-relaxed text-[#7A1F1F]">
                           <strong>Please re-upload {failedMedia.length} photo{failedMedia.length === 1 ? "" : "s"}:</strong>{" "}
                           <span className="break-words">{failedMedia.map((m) => m.filename).join(", ")}</span>
+                          {canEditGallery && (
+                            <span className="mt-2 flex flex-wrap gap-2">
+                              {failedMedia.map((entry, i) => {
+                                const row = galleryMedia.find((m) =>
+                                  m.status === "failed" &&
+                                  m.filename === entry.filename &&
+                                  (m.folder || "") === (entry.folder || ""));
+                                return row ? (
+                                  <button key={`${entry.filename}-${entry.folder}-${i}`}
+                                    type="button"
+                                    onClick={() => handleDeleteGalleryItem(row)}
+                                    aria-label={`Delete failed photo ${entry.filename}`}
+                                    className="min-h-[44px] rounded-full border border-[rgba(214,69,69,0.45)] bg-white px-3 text-[12px] font-bold text-[#B32626]">
+                                    Delete {entry.filename}
+                                  </button>
+                                ) : null;
+                              })}
+                            </span>
+                          )}
                           {canEditGallery && (
                             <button type="button" aria-label="Dismiss re-upload notice"
                               title="Dismiss re-upload notice"
@@ -3472,6 +3555,17 @@ label,
                                 <span className="max-w-full truncate text-xs" style={{ color: "var(--ws-muted)" }}>
                                   {m.filename}
                                 </span>
+                                <span className="text-[11px] font-bold uppercase tracking-wide text-wine">
+                                  {m.status === "uploaded" ? "Uploaded · processing" : "Processing"}
+                                </span>
+                                {canEditGallery && !m.local_preview && (
+                                  <button type="button"
+                                    onClick={() => handleDeleteGalleryItem(m)}
+                                    aria-label={`Delete processing photo ${m.filename}`}
+                                    className="mt-1 min-h-[44px] rounded-full border border-[rgba(214,69,69,0.45)] bg-[#FDF1F1] px-4 text-[12px] font-bold text-[#B32626]">
+                                    Delete
+                                  </button>
+                                )}
                               </div>
                             ) : m.media_type === "video" ? (
                               <video
@@ -3571,7 +3665,7 @@ label,
                               onClick={() => setMenuItem(m)}
                               aria-label={`Settings for ${m.filename}`}
                               title="Photo settings"
-                              className="absolute right-3 top-3 hidden h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:opacity-90 focus-visible:opacity-100 sm:flex sm:opacity-0 sm:group-hover:opacity-100"
+                              className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:opacity-90 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
                               style={{ backgroundColor: "rgba(23,18,20,0.72)" }}
                             >
                               ⋯

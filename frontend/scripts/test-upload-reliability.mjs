@@ -200,4 +200,58 @@ assert.match(adminSource, /dismissGalleryReupload\(galleryId, entries\)/);
 assert.match(adminSource, /Could not dismiss the re-upload notice/);
 assert.match(source, /\/reupload-dismiss/);
 
-console.log("upload reliability + duplicate report + re-upload dismiss frontend tests passed");
+// Admin counts: total primary everywhere, ready breakdown only.
+const shareefCounts = {
+  total: 74, photos: 74, images: 74, videos: 0, deliverable: 68,
+  processing: 4, failed: 2, quarantined: 1, non_deliverable: 6,
+  folders: { General: 74 }, folders_deliverable: { General: 68 },
+};
+let summary = api.mediaCountBreakdown(shareefCounts);
+assert.equal(summary.total, 74);
+assert.equal(summary.images, 74);
+assert.equal(summary.videos, 0);
+assert.equal(summary.deliverable, 68);
+assert.equal(summary.nonDeliverable, 6);
+assert.equal(summary.label, "68 ready · 6 processing/failed");
+assert.equal(api.mediaCountBreakdown({ total: 3, photos: 3, deliverable: 3 }).label, "");
+let gallery = api.applyGalleryCounts(
+  { id: "g1", media_count: 68, images_count: 68, videos_count: 0 },
+  { counts: shareefCounts, albums_count: 1, folders: ["General"] });
+assert.equal(gallery.media_count, 74);
+assert.equal(gallery.images_count, 74);
+assert.equal(gallery.albums_count, 1);
+assert.equal(api.galleryAdminCounts(gallery).label,
+  "68 ready · 6 processing/failed");
+// Delete processing: total drops, ready stays.
+gallery = api.applyGalleryCounts(gallery, { counts: {
+  ...shareefCounts, total: 73, photos: 73, images: 73,
+  processing: 3, non_deliverable: 5,
+  folders: { General: 73 } } });
+assert.equal(gallery.media_count, 73);
+assert.equal(api.galleryAdminCounts(gallery).deliverable, 68);
+assert.equal(api.galleryAdminCounts(gallery).label,
+  "68 ready · 5 processing/failed");
+let event = api.applyEventCounts(
+  { id: "e1", photo_count: 1 },
+  { photo_count: 4, counts: { total: 4, photos: 4, deliverable: 1,
+      processing: 2, failed: 1, non_deliverable: 3 },
+    stats: { photos: 4, photos_deliverable: 1, photos_indexed: 1 } });
+assert.equal(event.photo_count, 4);
+assert.equal(api.eventAdminCounts(event).label,
+  "1 ready · 3 processing/failed");
+for (const label of [
+  "selectedCounts.total", "selectedCounts.images",
+  "selectedCounts.label", "albumCount(f)",
+  "albumCount(activeFolderFilter)", "applyGalleryCounts",
+  "galleryAdminCounts(g).label",
+]) {
+  assert.ok(adminSource.includes(label), `admin counts missing ${label}`);
+}
+assert.ok(!adminSource.includes("data.counts?.deliverable ?? g.media_count"));
+assert.ok(!adminSource.includes("(g.media_count || 1) - 1"));
+assert.ok(eventsSource.includes("eventAdminCounts(ev).total"));
+assert.ok(eventsSource.includes("applyEventCounts(ev, data)"));
+assert.ok(!eventsSource.includes("(ev.photo_count || 1) - 1") ||
+  eventsSource.includes("demo"));
+
+console.log("upload reliability + duplicate report + re-upload dismiss + admin counts frontend tests passed");
