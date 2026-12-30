@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import StudioHeader from "../components/StudioHeader";
+import { useAdminTheme, AdminThemeToggle } from "../components/AdminTheme";
 import GallerySettings from "../components/GallerySettings";
 import LogoSettings from "../components/LogoSettings";
 import SearchBar, { matchesQuery, FolderMatchChips } from "../components/SearchBar";
@@ -50,6 +51,7 @@ import {
   listUsers,
   updateUser,
   bulkGalleryMedia,
+  reorderGalleryMedia,
   setMediaEdit,
   deleteGalleryFolder,
   createGalleryFolder,
@@ -63,6 +65,7 @@ import {
   resolveUrl,
   galleryAdminCounts,
   applyGalleryCounts,
+  isDemoMode,
 } from "../lib/api";
 
 // Moments Photographer Studio (couple galleries only; Dknott Events
@@ -160,19 +163,19 @@ function GalleryCardCover({ gallery, variant = "grid", children = null }) {
   if (!src || failed) {
     return (
       <span className={variant === "grid"
-        ? "relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-[linear-gradient(135deg,#521324,#8A4B5E)]"
+        ? "relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-[var(--admin-hover)] text-[rgba(250,247,242,0.45)]"
         : "relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:h-16 sm:w-24 sm:rounded-[16px]"}>
-        <span style={serif} className={variant === "grid" ? "text-2xl text-ivory" : "text-lg text-ivory"}>{galleryInitials(gallery.name)}</span>
+        <span aria-hidden="true" className={variant === "grid" ? "text-3xl" : "text-lg"}>▱</span><span className="sr-only">{galleryInitials(gallery.name)}</span>
         {children}
       </span>
     );
   }
   return (
     <span className={variant === "grid"
-      ? "relative block overflow-hidden bg-[linear-gradient(135deg,#521324,#8A4B5E)]"
+      ? "relative block aspect-[16/10] overflow-hidden bg-[var(--admin-hover)]"
       : "relative block shrink-0 overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:rounded-[16px]"}>
       <img src={src} alt="" loading="lazy" onError={onError}
-        className={variant === "grid" ? "block h-auto w-full" : "block h-auto w-auto max-h-14 max-w-[72px] sm:max-h-16 sm:max-w-24"} />
+        className={variant === "grid" ? "block h-full w-full object-cover" : "block h-auto w-auto max-h-14 max-w-[72px] sm:max-h-16 sm:max-w-24"} />
       {children}
     </span>
   );
@@ -215,6 +218,7 @@ function QrImage({ src, alt }) {
 
 export default function AdminPage() {
   const router = useRouter();
+  const [adminTheme, setAdminTheme] = useAdminTheme();
   const [me, setMe] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [notAdmin, setNotAdmin] = useState(false);
@@ -292,6 +296,11 @@ export default function AdminPage() {
   const addDragDepthRef = useRef(0);
   const [viewerIndex, setViewerIndex] = useState(null);
   const [viewerMenuOpen, setViewerMenuOpen] = useState(false);
+  const [viewerZoom, setViewerZoom] = useState(1);
+  const [rearrangeMode, setRearrangeMode] = useState(false);
+  const [rearrangeIds, setRearrangeIds] = useState([]);
+  const [rearrangeBusy, setRearrangeBusy] = useState(false);
+  const dragMediaIdRef = useRef(null);
   const [brokenPreviewIds, setBrokenPreviewIds] = useState(() => new Set());
   const [mediaRatios, learnMediaRatio] = useLearnedRatios();
   const [reprocessingId, setReprocessingId] = useState(null);
@@ -387,7 +396,7 @@ export default function AdminPage() {
   // Edit menu, album menu, dialogs, toast.
   const [gallerySort, setGallerySort] = useState("updated");
   const [gallerySortDir, setGallerySortDir] = useState("desc");
-  const [galleriesView, setGalleriesView] = useState("list"); // list | grid
+  const [galleriesView, setGalleriesView] = useState("grid"); // list | grid
   const [detailTab, setDetailTab] = useState("albums"); // albums | videos | insights
   const [editMenuOpen, setEditMenuOpen] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
@@ -492,14 +501,14 @@ export default function AdminPage() {
       setDemoAdmin(true);
       setError("");
       setMe({ name: "Dknott", email: "demo preview", role: "admin", product: "moments" });
-      const demoMedia = Array.from({ length: 16 }, (_, i) => ({
+      const demoMedia = Array.from({ length: 36 }, (_, i) => ({
         id: `demo-media-${i + 1}`,
         filename: `demo-photo-${i + 1}.jpg`,
         media_type: i % 5 === 4 ? "video" : "photo",
         size_bytes: (i + 1) * 734003,
         created_at: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(),
         folder: ["Pre-Wedding","Haldi","Wedding","Reception"][i % 4],
-        status: "ready", width: 700, height: [900,520,700,460][i % 4],
+        status: i===34?"failed":i===35?"processing":"ready", media_type: i===33?"video":"photo", filename: i===34?"DKN_FAILED_034.jpg":i===35?"DKN_PROCESSING_035.jpg":`DKN_${1000+i}.jpg`, processing_error: i===34?"Preview failed — original kept.":null, width: 700, height: [900,520,700,460][i % 4],
         display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,${["h_900","h_520","h_700","h_460"][i % 4]},c_fill,g_auto,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         clean_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
@@ -512,6 +521,12 @@ export default function AdminPage() {
         { id: "demo-gallery-4", name: "Sravya & Shankar With A Very Long Gallery Name For Wrapping", slug: "sravya-shankar", media_count: 0, albums_count: 0, images_count: 0, videos_count: 0, has_passcode: false, gallery_date: "2026-12-01", created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z", is_online: true, is_live: true, gallery_url: "/couple-gallery?gallery=sravya-shankar", folders: [], cover_url: null },
         { id: "demo-gallery-5", name: "Priya & Sanjeev", slug: "priya-sanjeev", media_count: 512, albums_count: 8, images_count: 500, videos_count: 12, has_passcode: true, pin_display: "9876", gallery_date: "2025-12-24", created_at: "2025-12-24T10:00:00Z", updated_at: "2025-12-24T10:00:00Z", is_online: true, is_live: false, expiry_date: "2026-01-01", gallery_url: "/couple-gallery?gallery=priya-sanjeev", folders: ["Wedding"], cover_url: demoCover("v1788940079/DKN_6907.jpg") },
       ]);
+      setGalleries((prev)=>[...prev,...Array.from({length:16},(_,i)=>({id:`demo-extra-${i}`,name:["Reshma | Prakash","Pooja | Sai Charan","Mahesh | Mounika","Sravya | Akhil","Bharat | Gayathri","Anusha | Nikhil","Yashwanth | Sujin","Sathwika | Kavya","Priya | Sandeep","Keerthana | Charan","Shivani | Durga","Harshini | Kiran","Kavya | Dinesh","Likhitha | Chaitanya","Mounika | Sai","Vineela | Sravan"][i],slug:`demo-extra-${i}`,media_count:120+i*37,albums_count:2+(i%6),images_count:118+i*37,videos_count:i%3,has_passcode:i%4!==0,pin_display:i%4!==0?String(1000+i):null,created_at:"2026-12-10T10:00:00Z",updated_at:"2026-12-20T10:00:00Z",is_online:i%5!==0,is_live:i%5!==0,folders:["Wedding"],cover_url:i%6===5?null:demoCover(["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i%4])}))]);
+      if(router.query.view==="list"||router.query.view==="grid") setGalleriesView(router.query.view);
+      if(router.query.share==="1") setTimeout(()=>setShareOpen(true),500);
+      if(router.query.viewer==="1") setTimeout(()=>setViewerIndex(4),600);
+      if(router.query.focus==="detail") setTimeout(()=>document.getElementById("gallery-photos")?.scrollIntoView(),700);
+      if(router.query.rearrange==="1") setTimeout(()=>{setRearrangeIds(demoMedia.map(m=>m.id));setRearrangeMode(true);},600);
       setSelectedGalleryId("demo-gallery");
       if (router.query.settings === "1") setSettingsOpen(true);
       setGalleryMedia(demoMedia);
@@ -555,19 +570,22 @@ export default function AdminPage() {
   // View-only collaborators can preview/share; every edit control is
   // hidden or disabled for them (backend also rejects writes).
   const canEditGallery = selectedGallery?.access !== "view";
-  const wsTheme = resolveGalleryTheme(selectedGallery?.theme) || GALLERY_THEMES.find((t)=>t.id==="wine");
-  const wsVars = {
-    backgroundColor: wsTheme.ground, backgroundImage: wsTheme.gradient, color: wsTheme.text,
-    transition: "background-color .45s ease, color .45s ease",
-    "--ws-text": wsTheme.text, "--ws-muted": wsTheme.muted, "--ws-line": wsTheme.line,
-    "--ws-card": wsTheme.card, "--ws-accent": wsTheme.accent,
-    "--ws-on-accent": wsTheme.onAccent || wsTheme.ground,
-    "--ws-btn": wsTheme.buttonGradient || wsTheme.accent,
-    "--ws-soft": wsTheme.dark ? "rgba(255,255,255,0.14)" : "rgba(23,18,20,0.07)",
-    "--ws-ground": wsTheme.ground,
-    "--ws-soft2": wsTheme.dark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.55)",
+  const wsTheme = { id:`reference-${adminTheme}`, dark:adminTheme==="dark" };
+  const wsVars = adminTheme === "dark" ? {
+    backgroundColor:"#181818", color:"rgba(250,247,242,0.96)",
+    "--ws-text":"rgba(250,247,242,0.96)", "--ws-muted":"rgba(250,247,242,0.62)",
+    "--ws-line":"rgba(250,247,242,0.14)", "--ws-card":"#202020",
+    "--ws-accent":"#D8A7B4", "--ws-on-accent":"#171214", "--ws-btn":"#FAF7F2",
+    "--ws-soft":"rgba(250,247,242,0.09)", "--ws-ground":"#181818",
+    "--ws-soft2":"rgba(250,247,242,0.055)",
+  } : {
+    backgroundColor:"#FAF7F2", color:"#21181C",
+    "--ws-text":"#21181C", "--ws-muted":"rgba(33,24,28,0.66)",
+    "--ws-line":"rgba(82,19,36,0.16)", "--ws-card":"#FFFFFF",
+    "--ws-accent":"#7A1E38", "--ws-on-accent":"#FAF7F2", "--ws-btn":"#521324",
+    "--ws-soft":"rgba(82,19,36,0.07)", "--ws-ground":"#FAF7F2",
+    "--ws-soft2":"rgba(82,19,36,0.045)",
   };
-
   // Gallery folders: chosen at upload time, used to organise the grid.
   const GALLERY_FOLDERS = [
     "General",
@@ -757,7 +775,7 @@ export default function AdminPage() {
 
   // ---- couple's galleries ----
   const loadGalleries = async () => {
-    if (demoAdmin || router.query.demo === "1") return [];
+    if (demoAdmin || router.query.demo === "1" || isDemoMode()) return [];
     try {
       const data = await listGalleries();
       const list = data.galleries || [];
@@ -2068,8 +2086,8 @@ export default function AdminPage() {
 
   if (notAdmin) {
     return (
-      <div className="min-h-screen bg-ivory text-ink">
-        <StudioHeader studioName="Dknott Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
+      <div className="reference-admin min-h-screen" data-admin-theme={adminTheme}>
+        <StudioHeader dark={adminTheme==="dark"} studioName="Dknott Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
         <div className="mx-auto max-w-xl px-5 pb-24 pt-32 text-center sm:px-8">
           <h1 style={serif} className="text-4xl font-normal">Admins only</h1>
           <p className="mt-3 text-sm leading-relaxed" style={{ color: MUTED }}>
@@ -2088,24 +2106,64 @@ export default function AdminPage() {
     );
   }
 
+  const renderCreateGallery = (variant = "grid") => (
+    <form onSubmit={handleCreateGallery}
+                    className={`reference-create relative flex overflow-hidden rounded-[8px] border ${variant === "grid" ? "min-h-[196px] flex-col justify-between p-3" : "flex-wrap items-center gap-3 px-3 py-2.5"}`}
+                    style={{
+                      backgroundColor: "var(--admin-surface)",
+                      backgroundImage: "none",
+                      borderColor: "var(--admin-line)", color: "var(--admin-text)",
+                      "--ws-text": "var(--admin-text)", "--ws-muted": "var(--admin-muted)", "--ws-line": "var(--admin-line)",
+                      "--ws-card": "var(--admin-bg)", "--ws-accent": "var(--admin-accent)",
+                      "--ws-on-accent": "var(--admin-on-primary)",
+                      "--ws-btn": "var(--admin-primary-bg)",
+                      "--ws-soft": "var(--admin-soft)",
+                    }}>
+                      <span className="relative block min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border" style={{ borderColor: "var(--ws-line)", backgroundColor: "var(--ws-soft)", color: "var(--ws-text)" }}><IconPlus size={17} /></span>
+                          <span className="text-[10.5px] font-bold uppercase tracking-[0.1em] whitespace-nowrap" style={{ color: "var(--ws-accent)" }}>Create Gallery</span>
+                        </span>
+                      <span className="block min-w-0">
+                                                <span className="mt-1.5 block text-[13px] leading-snug" style={{ color: "var(--ws-muted)" }}>
+                          Name only. Albums, PIN and sharing come next.
+                        </span>
+                        <span className="relative mt-3 block">
+                          <label htmlFor="new-gallery-name" className="sr-only">Couple&apos;s name</label>
+                          <input id="new-gallery-name" value={newGalleryName}
+                            onChange={(e) => setNewGalleryName(e.target.value)}
+                            placeholder="Couple name" maxLength={120}
+                            className="h-11 w-full rounded-[8px] border px-3 text-[15px] font-medium outline-none transition placeholder:text-[var(--ws-muted)] focus:ring-2 focus:ring-[var(--ws-line)]"
+                            style={{ color: "var(--ws-text)", backgroundColor: "var(--ws-card)", borderColor: "var(--ws-line)" }} />
+                          <button type="submit" aria-label="Create gallery"
+                            disabled={galleryCreating || !newGalleryName.trim()}
+                            className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1 rounded-[8px] px-4 text-sm font-bold transition disabled:opacity-40"
+                            style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}>
+                            {galleryCreating ? "Creating…" : "+ Create"}
+                          </button>
+                        </span>
+                      </span>
+                    </span>
+                  </form>
+  );
+
   return (
     <>
       <Head>
         <title>Dknott</title>
       </Head>
-      <div className="min-h-screen bg-ivory text-ink">
-        <StudioHeader studioName="Dknott Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
+      <div className="reference-admin min-h-screen" data-admin-theme={adminTheme}>
+        <StudioHeader dark={adminTheme==="dark"} studioName="Dknott Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
 
-        <div className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-16 pt-[88px] sm:px-8 sm:pt-24 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-6 ">
+        <div className="mx-auto grid w-full max-w-[1920px] grid-cols-[minmax(0,1fr)] gap-3 px-3 pb-12 pt-[76px] sm:px-5 sm:pt-[76px] lg:grid-cols-[72px_minmax(0,1fr)] lg:gap-3 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="relative z-30 min-w-0 lg:sticky lg:top-24 lg:min-h-[540px] lg:w-[64px] lg:shrink-0 lg:self-start">
-            <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-10 items-center justify-end bg-[linear-gradient(90deg,transparent,#FAF7F2)] pr-0.5 text-warmgrey lg:hidden">›</span>
+          <aside className="relative z-30 min-w-0 lg:sticky lg:top-[76px] lg:min-h-[540px] lg:w-[72px] lg:shrink-0 lg:self-start">
             {/* Fixed 64px rail: no hover expansion, transition or
               backdrop — it cannot stick, overlay or reflow the grid
               while uploads saturate the main thread. Labels are
               native title tooltips on desktop; chips keep labels
               on mobile. Pointer events pause during upload. */}
-            <nav aria-label="Studio" aria-disabled={galleryUploading || undefined} className={`-mx-4 flex snap-x snap-proximity gap-2 overflow-x-auto px-4 pb-1 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:w-[64px] lg:snap-none lg:flex-col lg:overflow-hidden lg:rounded-[24px] lg:border lg:border-hairline lg:bg-ivory lg:p-2 lg:shadow-soft ${galleryUploading ? "pointer-events-none" : ""}`}>
+            <nav aria-label="Studio" aria-disabled={galleryUploading || undefined} className={`-mx-3 flex snap-x snap-proximity items-center gap-1.5 overflow-x-auto px-3 pb-1 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:w-[72px] lg:snap-none lg:flex-col lg:items-stretch lg:overflow-visible lg:rounded-[12px] lg:border lg:border-[var(--admin-line)] lg:bg-[var(--admin-surface)] lg:p-1.5 ${galleryUploading ? "pointer-events-none" : ""}`}>
               {[
                 {
                   head: "Workspace",
@@ -2177,18 +2235,19 @@ export default function AdminPage() {
                       aria-current={item.active && !item.dialog ? "page" : undefined}
                       aria-haspopup={item.dialog ? "dialog" : undefined}
                       aria-expanded={item.dialog ? (item.label === "Logo settings" ? logoOpen : settingsOpen) : undefined}
-                      className={`flex min-h-[48px] shrink-0 snap-start items-center gap-3 whitespace-nowrap rounded-full border px-4 py-2 text-sm lg:w-full lg:justify-center lg:gap-0 lg:snap-align-none lg:shrink lg:rounded-[16px] lg:border-0 lg:px-0 ${
+                      className={`flex min-h-[44px] shrink-0 snap-start items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-2.5 py-2 text-[12.5px] lg:w-full lg:justify-center lg:gap-0 lg:snap-align-none lg:shrink lg:border-0 lg:px-0 ${
                         item.active
-                          ? "border-wine bg-wine font-semibold text-ivory lg:shadow-soft"
-                          : "border-hairline bg-white font-medium text-ink hover:border-[#CFC2B2] lg:bg-transparent lg:hover:bg-white"
+                          ? "border-[rgba(250,247,242,0.2)] bg-[var(--admin-text)] font-semibold text-[#171214]"
+                          : "border-[var(--admin-line)] bg-[var(--admin-surface)] font-medium text-[var(--admin-text)] hover:bg-[var(--admin-hover)] lg:bg-transparent"
                       }`}
                     >
-                      <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center">{item.icon}</span>
+                      <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">{item.icon}</span>
                       <span className="lg:hidden">{item.label}</span>
                     </button>
                   ))}
                 </div>
               ))}
+              <AdminThemeToggle theme={adminTheme} onChange={setAdminTheme} />
               <div className="contents lg:block lg:border-t lg:border-hairline lg:pt-3">
                 <p className="hidden">
                   Account
@@ -2207,56 +2266,8 @@ export default function AdminPage() {
           </aside>
 
           <main className="min-w-0">
-            <div className="flex flex-wrap items-end justify-between gap-x-5 gap-y-4">
-              <div className="min-w-0">
-                <p className="eyebrow eyebrow-grey">
-                  {new Date().toLocaleDateString("en-IN", {
-                    weekday: "long",
-                    day: "numeric",
-                    month: "long",
-                    year: "numeric",
-                  })}
-                </p>
-                <h1 style={serif} className="mt-2 text-[34px] font-normal leading-[1.1] sm:text-[48px]">
-                  {(() => {
-                    const h = new Date().getHours();
-                    const greet =
-                      h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
-                    return (
-                      <>
-                        {greet},{" "}
-                        <em className="text-wine">{me?.name?.split(" ")[0] || "Dknott"}.</em>
-                      </>
-                    );
-                  })()}
-                </h1>
-                <p className="mt-2 text-[15px] text-warmgrey">
-                  Create private galleries, set PINs and share links with your couples.
-                  {demoAdmin && (
-                    <span className="ml-2.5 rounded-full bg-peach px-2.5 py-0.5 align-middle text-[11px] font-bold uppercase tracking-[0.14em] text-wine">
-                      Demo preview
-                    </span>
-                  )}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setTab("gallery");
-                  setTimeout(() => {
-                    const el = document.getElementById("new-gallery-name");
-                    el?.scrollIntoView({ behavior: "smooth", block: "center" });
-                    el?.focus();
-                  }, 60);
-                }}
-                className="btn-primary w-full shrink-0 sm:w-auto"
-              >
-                + New gallery
-              </button>
-            </div>
-
             {tab === "gallery" && (
-              <div className="mt-6 grid grid-cols-2 gap-2.5 sm:mt-8 sm:gap-4 xl:grid-cols-4">
+              <div className="hidden">
                 {[
                   [liveGalleries.length, "Galleries"],
                   [
@@ -2302,102 +2313,47 @@ export default function AdminPage() {
           )}
 
           {tab === "gallery" && (
-          <div className="mt-7 sm:mt-8">
+          <div className="mt-3">
             {/* ------- YOUR GALLERIES: long full-width rows ------- */}
             <section id="your-galleries" aria-label="Your galleries" className="scroll-mt-28">
-              <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-                <div className="min-w-0">
-                  <p className="eyebrow eyebrow-grey">Your galleries</p>
-                  <p className="mt-1.5 text-sm text-warmgrey">
-                    Tap a gallery to open it below.
-                  </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <h2 className="text-sm font-bold uppercase tracking-[0.08em]">Galleries</h2>
+                  <span className="rounded-[6px] border border-[var(--admin-line)] bg-[var(--admin-surface)] px-2 py-1 text-[11px] font-bold text-[var(--admin-muted)]">
+                    {liveGalleries.length} {liveGalleries.length === 1 ? "gallery" : "galleries"}
+                  </span>
+                  {demoAdmin && <span className="hidden rounded-[6px] bg-peach px-2 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-wine sm:inline">Demo preview</span>}
                 </div>
-                <span className="rounded-full border border-hairline bg-white px-3 py-1 text-xs font-bold text-warmgrey">
-                  {liveGalleries.length} {liveGalleries.length === 1 ? "gallery" : "galleries"}
-                </span>
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center gap-2.5">
                 <Dropdown value={gallerySort} ariaLabel={`Sort galleries, currently ${GALLERY_SORTS.find(([k]) => k === gallerySort)?.[1]} ${gallerySortDir === "asc" ? "ascending" : "descending"}. Tap the same sort again to reverse.`}
-                  options={GALLERY_SORTS.map(([value, label]) => ({
-                    value,
-label,
-                  }))}
+                  options={GALLERY_SORTS.map(([value, label]) => ({ value, label }))}
                   onChange={pickGallerySort}
-                  buttonClassName="rounded-full" className="shrink-0" />
-                <span className="text-[12.5px] font-semibold text-warmgrey" aria-hidden="true">
-                  {gallerySort === "name"
-                    ? (gallerySortDir === "asc" ? "A → Z" : "Z → A")
-                    : gallerySort === "albums" || gallerySort === "images"
-                      ? (gallerySortDir === "asc" ? "Fewest first" : "Most first")
-                      : (gallerySortDir === "asc" ? "Oldest first" : "Newest first")}
+                  buttonClassName="rounded-[10px]" className="order-3 shrink-0 sm:order-none" />
+                <span className="hidden text-[12px] font-semibold text-warmgrey xl:inline" aria-hidden="true">
+                  {gallerySort === "name" ? (gallerySortDir === "asc" ? "A → Z" : "Z → A") : gallerySort === "albums" || gallerySort === "images" ? (gallerySortDir === "asc" ? "Fewest first" : "Most first") : (gallerySortDir === "asc" ? "Oldest first" : "Newest first")}
                 </span>
-                <SearchBar className="min-w-[180px] flex-1 sm:max-w-xs" id="gallery-search" value={gallerySearch}
-                  onChange={setGallerySearch}
-                  placeholder="Search name or PIN…"
+                <SearchBar className="order-5 min-w-[170px] flex-1 basis-full sm:order-none sm:basis-auto sm:max-w-xs" id="gallery-search" value={gallerySearch}
+                  onChange={setGallerySearch} placeholder="Search name or PIN…"
                   resultCount={filteredGalleries.length} totalCount={galleries.length} />
-                <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-hairline bg-white p-1" role="group" aria-label="Galleries view">
+                <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-[10px] border border-[var(--admin-line)] bg-[var(--admin-surface)] p-0.5" role="group" aria-label="Galleries view">
                   {[["list", "List view", "☰"], ["grid", "Grid view", "▦"]].map(([v, label, glyph]) => (
                     <button key={v} type="button" aria-label={label} aria-pressed={galleriesView === v}
                       onClick={() => pickGalleriesView(v)}
-                      className={`flex h-11 w-11 items-center justify-center rounded-full text-[15px] transition ${
-                        galleriesView === v ? "bg-wine font-bold text-ivory" : "text-warmgrey hover:text-ink"}`}>
+                      className={`flex h-11 w-11 items-center justify-center rounded-[8px] text-[15px] transition ${galleriesView === v ? "bg-[var(--admin-text)] font-bold text-[#171214]" : "text-[var(--admin-muted)] hover:text-[var(--admin-text)]"}`}>
                       {glyph}
                     </button>
                   ))}
                 </span>
+                <button type="button" onClick={() => { const el = document.getElementById("new-gallery-name"); el?.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => el?.focus(), 120); }}
+                  className="reference-primary min-h-[44px] shrink-0 rounded-[10px] px-3.5 text-sm font-bold">+ Gallery</button>
               </div>
 
-              <form onSubmit={handleCreateGallery}
-                className="relative mt-3 overflow-hidden rounded-[24px] border px-5 py-5 shadow-soft sm:px-7 sm:py-6"
-                style={{
-                  backgroundColor: "#FAF7F2",
-                  backgroundImage: "linear-gradient(115deg,#FAF7F2 0%,#F6EFE6 100%)",
-                  borderColor: "#E7DFD6", color: "#171214",
-                  "--ws-text": "#171214", "--ws-muted": "#6F6259", "--ws-line": "#E7DFD6",
-                  "--ws-card": "#FFFFFF", "--ws-accent": "#521324",
-                  "--ws-on-accent": "#FAF7F2",
-                  "--ws-btn": "linear-gradient(115deg,#3D0D1B 0%,#521324 52%,#7A1E38 100%)",
-                  "--ws-soft": "rgba(82,19,36,0.07)",
-                }}>
-                <span aria-hidden="true" className="pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full border" style={{ borderColor: "var(--ws-line)" }} />
-                <span aria-hidden="true" className="pointer-events-none absolute -right-2 -top-8 h-32 w-32 rounded-full border" style={{ borderColor: "var(--ws-line)" }} />
-                <span aria-hidden="true" className="pointer-events-none absolute bottom-0 right-24 hidden h-24 w-24 translate-y-1/2 rounded-full sm:block"
-                  style={{ background: "radial-gradient(circle, rgba(82,19,36,0.18), transparent 70%)" }} />
-                <span className="relative flex items-start gap-4">
-                  <span aria-hidden="true" className="mt-1 hidden h-12 w-12 shrink-0 items-center justify-center rounded-full border sm:flex" style={{ borderColor: "var(--ws-line)", backgroundColor: "var(--ws-soft)", color: "var(--ws-text)" }}>
-                    <IconPlus size={20} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[10.5px] font-bold uppercase tracking-[0.22em]" style={{ color: "var(--ws-accent)" }}>New story</span>
-                    <span className="mt-1 block font-serif text-[26px] leading-none sm:text-[30px]" style={{ color: "var(--ws-text)" }}>Create Gallery</span>
-                    <span className="mt-1.5 block text-[13px] leading-snug" style={{ color: "var(--ws-muted)" }}>
-                      One name is all it takes — albums, PIN and sharing come next.
-                    </span>
-                    <span className="relative mt-4 block max-w-xl">
-                      <label htmlFor="new-gallery-name" className="sr-only">Couple&apos;s name</label>
-                      <input id="new-gallery-name" value={newGalleryName}
-                        onChange={(e) => setNewGalleryName(e.target.value)}
-                        placeholder="Couple's name" maxLength={120}
-                        className="h-14 w-full rounded-full border pl-5 pr-[128px] text-[15px] font-medium shadow-inner outline-none transition placeholder:text-[var(--ws-muted)] focus:ring-4 focus:ring-[var(--ws-line)] sm:pr-[140px]"
-                        style={{ color: "var(--ws-text)", backgroundColor: "var(--ws-card)", borderColor: "var(--ws-line)" }} />
-                      <button type="submit" aria-label="Create gallery"
-                        disabled={galleryCreating || !newGalleryName.trim()}
-                        className="absolute right-1.5 top-1/2 flex h-11 -translate-y-1/2 items-center justify-center gap-1 rounded-full px-4 text-sm font-bold transition disabled:opacity-40 sm:px-5"
-                        style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}>
-                        {galleryCreating ? "Creating…" : "+ Create"}
-                      </button>
-                    </span>
-                  </span>
-                </span>
-              </form>
-
               {galleriesView === "grid" ? (
-              <div className="mt-3 grid grid-cols-2 items-start gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+              <div className="mt-2 grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-7">
+                {renderCreateGallery("grid")}
                 {galleries.length === 0 && (
                   <div className="col-span-full rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
                     <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
-                      No galleries yet. Create the first one above — all it needs is the couple&apos;s name.
+                      No galleries yet. Create the first one in the tile beside this message.
                     </p>
                   </div>
                 )}
@@ -2416,21 +2372,21 @@ label,
                       aria-label={`Open gallery ${g.name}`}
                       onClick={() => { setSelectedGalleryId(g.id); setGalleryFolderFilter("All"); setMediaSearch("");
                         setTimeout(() => document.getElementById("gallery-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }}
-                      className={`group overflow-hidden rounded-[18px] border bg-white text-left transition hover:shadow-soft ${
-                        selected ? "border-[rgba(82,19,36,0.45)] ring-2 ring-[rgba(82,19,36,0.25)]" : "border-hairline hover:border-[#CFC2B2]"}`}>
+                      className={`group overflow-hidden rounded-[8px] border bg-[var(--admin-surface)] text-left transition hover:bg-[var(--admin-hover)] ${
+                        selected ? "border-[rgba(250,247,242,0.75)] ring-1 ring-[rgba(250,247,242,0.75)]" : "border-[var(--admin-line)] hover:border-[rgba(250,247,242,0.28)]"}`}>
                       <GalleryCardCover gallery={g} variant="grid">
                         <span className="absolute right-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[10.5px] font-bold text-white">{status}</span>
                         {selected && <span className="absolute left-2 top-2 rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ivory">Open</span>}
                       </GalleryCardCover>
-                      <span className="block px-3.5 py-3">
-                        <span style={serif} className="block truncate text-[17px] leading-tight" title={g.name}>{g.name}</span>
-                        <span className="mt-1 block text-[12px]" style={{ color: MUTED }}>
+                      <span className="block px-2 py-2">
+                        <span className="block truncate text-[11px] font-bold uppercase tracking-[0.04em]" title={g.name}>{g.name}</span>
+                        <span className="mt-1 block text-[12px]" style={{ color: "var(--admin-muted)" }}>
                           {relativeAge(g.updated_at || g.created_at)} · {plural(g.albums_count ?? (g.folders?.length || 0), "album")} · {plural(galleryAdminCounts(g).images, "image")} · {plural(galleryAdminCounts(g).videos, "video")}
                           {galleryAdminCounts(g).label && (
                             <span className="block font-semibold text-wine">{galleryAdminCounts(g).label}</span>
                           )}
                         </span>
-                        <span className="mt-1 block text-[12px] font-semibold" style={{ color: PAPER }}>
+                        <span className="mt-1 block text-[12px] font-semibold" style={{ color: "var(--admin-text)" }}>
                           {g.pin_display ? `PIN ${g.pin_display}` : g.has_passcode ? "PIN ••••" : "No PIN yet"}
                           {g.guest_pin_display ? ` · Guest ${g.guest_pin_display}` : ""}
                         </span>
@@ -2440,7 +2396,8 @@ label,
                 })}
               </div>
               ) : (
-              <div className={`mt-3 space-y-2.5 ${filteredGalleries.length > 5 ? "xl:max-h-[540px] xl:overflow-y-auto xl:pr-1" : ""}`}>
+              <div className={`mt-2 space-y-1.5 ${filteredGalleries.length > 5 ? "xl:max-h-[540px] xl:overflow-y-auto xl:pr-1" : ""}`}>
+                {renderCreateGallery("list")}
                 {galleries.length > 0 && filteredGalleries.length === 0 && (
                   <div className="rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
                     <p className="text-sm font-medium" style={{ color: PAPER }}>
@@ -2455,7 +2412,7 @@ label,
                 {galleries.length === 0 && (
                   <div className="rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
                     <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
-                      No galleries yet. Create the first one below — all it
+                      No galleries yet. Create the first one above — all it
                       needs is the couple&apos;s name.
                     </p>
                   </div>
@@ -2495,10 +2452,10 @@ label,
                             ?.scrollIntoView({ behavior: "smooth", block: "start" });
                         }, 60);
                       }}
-                      className={`group relative flex w-full items-center gap-3.5 overflow-hidden rounded-[20px] border px-3.5 py-3.5 text-left transition sm:gap-5 sm:px-5 sm:py-4 ${
+                      className={`group relative flex w-full items-center gap-3 overflow-hidden rounded-[8px] border px-2.5 py-2 text-left transition sm:gap-4 sm:px-3 ${
                         selected
-                          ? "border-[rgba(82,19,36,0.45)] bg-wine-soft shadow-soft"
-                          : "border-hairline bg-white hover:border-[#CFC2B2] hover:shadow-soft"
+                          ? "border-[rgba(250,247,242,0.55)] bg-[var(--admin-hover)]"
+                           : "border-[var(--admin-line)] bg-[var(--admin-surface)] hover:bg-[var(--admin-hover)]"
                       }`}
                     >
                       {selected && (
@@ -2508,7 +2465,7 @@ label,
 
                       <span className="min-w-0 flex-1">
                         <span className="flex min-w-0 items-center gap-2.5">
-                          <span style={serif} className="truncate text-[20px] leading-tight sm:text-[23px]" >
+                          <span className="truncate text-[13px] font-bold uppercase tracking-[0.04em]">
                             {g.name}
                           </span>
                           {selected && (
@@ -2897,17 +2854,17 @@ label,
                       panel (Manage group) as a settings window. */}
 
                   {/* photos & videos — ve.ai-inspired album workspace, wine/ivory */}
-                  <div id="gallery-photos" data-theme={wsTheme.id} style={wsVars} className="mt-7 scroll-mt-24 overflow-hidden rounded-[28px] p-4 shadow-float sm:p-6">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
+                  <div id="gallery-photos" data-theme={wsTheme.id} style={wsVars} className="mt-2 scroll-mt-20 overflow-hidden rounded-[10px] border border-[var(--admin-line)] p-2.5 sm:p-3">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
                       <button type="button" aria-label="Back to galleries"
                         onClick={() => document.querySelector('[aria-label="Your galleries"]')?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl font-bold transition hover:bg-[var(--ws-soft)]">‹</button>
-                      <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ws-soft)] font-serif text-lg">
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-xl font-bold transition hover:bg-[var(--ws-soft)]">‹</button>
+                      <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ws-soft)] font-serif text-base">
                         {galleryInitials(selectedGallery.name)}
                         <CoverImage fit="cover-top" src={galleryCoverUrl(selectedGallery.slug, selectedGallery.cover_version || selectedGallery.cover_media_id) || selectedGallery.cover_url} fallbackSrc={selectedGallery.cover_url || null} />
                       </span>
                       <div className="min-w-[170px] flex-1">
-                        <h2 style={serif} className="truncate text-[24px] font-normal leading-tight sm:text-[28px]">{selectedGallery.name}</h2>
+                        <h2 className="truncate text-[17px] font-bold uppercase tracking-[0.03em]">{selectedGallery.name}</h2>
                         <p className="text-[12.5px] text-[var(--ws-muted)]">
                           {plural(selectedCounts.images, "image")}
                           {selectedCounts.videos ? ` · ${plural(selectedCounts.videos, "video")}` : ""}
@@ -2918,7 +2875,7 @@ label,
                       <span className="relative">
                         <button type="button" aria-haspopup="menu" aria-expanded={editMenuOpen}
                           onClick={() => { setEditMenuOpen(!editMenuOpen); setAlbumMenuOpen(false); }}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-3 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
                           <IconSliders size={16}/> Edit</button>
                         {editMenuOpen && (
                           <span role="menu" aria-label="Edit gallery" className="absolute left-0 right-auto top-full z-40 mt-1 block w-60 max-w-[calc(100vw-3rem)] overflow-hidden rounded-[16px] border border-hairline bg-white py-1.5 text-ink shadow-float sm:left-auto sm:right-0">
@@ -2938,9 +2895,9 @@ label,
                       </span>
                       )}
                       <button type="button" onClick={() => setShareOpen(true)}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-3 text-sm font-semibold transition hover:bg-[var(--ws-soft)]">
                         <IconShare size={16}/> Share</button>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ws-line)] py-0.5 pl-3.5 pr-0.5 text-[13px] font-bold"
+                      <span className="inline-flex items-center gap-1 rounded-[8px] border border-[var(--ws-line)] py-0.5 pl-3 pr-0.5 text-[13px] font-bold"
                         title={selectedGallery.is_live === false && selectedGallery.is_online !== false
                           ? "Expired: the expiry date has passed, so guests can't open it even though the switch is on. Extend the expiry in Gallery settings."
                           : undefined}>
@@ -2953,7 +2910,7 @@ label,
                         </button>
                       </span>
                     </div>
-                    <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Gallery sections">
+                    <div className="mt-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Gallery sections">
                       {[["albums", "Albums", selectedGallery.albums_count ?? galleryFoldersPresent.length],
                         ["videos", "Videos", selectedCounts.videos],
                         ["insights", "Insights", null]].map(([key, label, count]) => (
@@ -2975,7 +2932,7 @@ label,
                                 .catch(() => {});
                             }
                           }}
-                          className={`min-h-[52px] min-w-[104px] rounded-[14px] px-4 py-2 text-left transition ${
+                          className={`min-h-[44px] min-w-[78px] rounded-[8px] px-2.5 py-1 text-left transition ${
                             detailTab === key ? "bg-[var(--ws-card)] shadow-soft ring-1 ring-[var(--ws-line)]" : "bg-[var(--ws-soft)] hover:bg-[var(--ws-card)]"}`}>
                           <span className="block text-[13px] font-bold">{label}</span>
                           {count !== null && <span className="block text-[12px] text-[var(--ws-muted)]">{count}</span>}
@@ -3011,7 +2968,7 @@ label,
                       </div>
                     )}
                     {galleryMedia.length > 0 && detailTab !== "insights" && (
-                      <SearchBar className="mt-5 max-w-md [&_input]:border-transparent" id="media-search"
+                      <SearchBar className="mt-3 max-w-sm [&_input]:border-transparent" id="media-search"
                         value={mediaSearch} onChange={setMediaSearch} shortcut={false}
                         placeholder="Search photos or folders…"
                         resultCount={visibleGalleryMedia.length}
@@ -3038,11 +2995,11 @@ label,
                         onPick={(f) => { setGalleryFolderFilter(f); setMediaSearch(""); }} />
                     )}
                     {detailTab !== "insights" && (
-                      <div className="scrollbar-hide -mx-4 mt-3 flex gap-2.5 overflow-x-auto px-4 pb-2 pt-2.5 [scroll-padding-inline:16px] sm:-mx-6 sm:px-6 sm:[scroll-padding-inline:24px]" aria-label="Albums">
+                      <div className="scrollbar-hide -mx-2.5 mt-2 flex gap-2 overflow-x-auto px-2.5 pb-1.5 pt-1.5 [scroll-padding-inline:10px] sm:-mx-3 sm:px-3 sm:[scroll-padding-inline:12px]" aria-label="Albums">
                         {canEditGallery && (
                         <button type="button"
                           onClick={() => document.getElementById("new-album-name")?.focus()}
-                          className="flex h-[86px] w-[118px] shrink-0 flex-col items-center justify-center gap-1 rounded-[16px] bg-[var(--ws-soft)] text-[12.5px] font-bold transition hover:bg-[var(--ws-card)]">
+                          className="flex h-[68px] w-[118px] shrink-0 flex-col items-center justify-center gap-1 rounded-[8px] bg-[var(--ws-soft)] text-[12.5px] font-bold transition hover:bg-[var(--ws-card)]">
                           <IconPlus size={16}/> Create Album
                         </button>
                         )}
@@ -3056,7 +3013,7 @@ label,
                           return (
                             <button key={f} type="button" aria-pressed={active}
                               onClick={() => { setGalleryFolderFilter(f); setDetailTab("albums"); setDiffuseNonce((n) => n + 1); }}
-                              className={`relative block h-[86px] w-[132px] shrink-0 overflow-hidden rounded-[16px] text-left transition sm:w-[150px] ${active ? "ring-[3px] ring-[#7ED3A6]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
+                              className={`relative block h-[68px] w-[132px] shrink-0 overflow-hidden rounded-[8px] text-left transition sm:w-[148px] ${active ? "ring-2 ring-[var(--admin-text)]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
                               <span className="relative block h-full [background:var(--ws-btn)]">
                                 {cover && <CoverImage src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} fallbackSrc={cover.clean_url || null} />}
                                 {meta.locked && (
@@ -3079,10 +3036,10 @@ label,
                         onChange={(e) => setNewFolderName(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreateFolder(newFolderName); } }}
                         placeholder="New album name" aria-label="New empty folder name" maxLength={60}
-                        className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--ws-line)] bg-[var(--ws-soft2)] px-4 text-sm outline-none placeholder:text-[var(--ws-muted)] focus:border-[var(--ws-accent)] sm:max-w-[240px]" />
+                        className="min-h-[44px] min-w-0 flex-1 rounded-[10px] border border-[var(--ws-line)] bg-[var(--ws-soft2)] px-3 text-sm outline-none placeholder:text-[var(--ws-muted)] focus:border-[var(--ws-accent)] sm:max-w-[240px]" />
                       <button type="button" disabled={folderCreating || !newFolderName.trim()}
                         onClick={() => handleCreateFolder(newFolderName)}
-                        className="min-h-[44px] rounded-full px-4 text-sm font-bold text-[var(--ws-on-accent)] [background:var(--ws-btn)] transition disabled:opacity-40">
+                        className="min-h-[44px] rounded-[10px] px-3.5 text-sm font-bold text-[var(--ws-on-accent)] [background:var(--ws-btn)] transition disabled:opacity-40">
                         {folderCreating ? "Creating…" : "+ Create album"}</button>
                     </div>
 
@@ -3296,13 +3253,13 @@ label,
                       </div>
                     )}
                     {detailTab !== "insights" && (
-                      <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <button type="button" aria-pressed={activeFolderFilter === "All"}
                           onClick={() => { setGalleryFolderFilter("All"); setDiffuseNonce((n) => n + 1); }}
-                          className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-3.5 text-sm font-semibold transition ${
+                          className={`inline-flex min-h-[44px] items-center gap-2 rounded-[8px] px-3 text-sm font-semibold transition ${
                             activeFolderFilter === "All" ? "bg-[var(--ws-card)] shadow-soft ring-1 ring-[var(--ws-line)]" : "hover:bg-[var(--ws-soft)]"}`}>
                           All
-                          <span className="rounded-full bg-[var(--ws-soft)] px-2 py-0.5 text-[11px] font-bold">{selectedCounts.total}</span>
+                          <span className="rounded-[6px] bg-[var(--ws-soft)] px-1.5 py-0.5 text-[11px] font-bold">{selectedCounts.total}</span>
                         </button>
                         {activeFolderFilter !== "All" && (
                           <span className="text-sm font-semibold text-[var(--ws-muted)]">
@@ -3314,7 +3271,7 @@ label,
                     )}
                     {(galleryMedia.length > 0 || activeFolderFilter !== "All") && detailTab !== "insights" && (
                       <div className={`mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 ${selectMode ? "sticky top-3 z-30 rounded-[20px] bg-[var(--ws-card)] p-3 shadow-float backdrop-blur-xl" : ""}`}>
-                        {(() => { const tb = "inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition hover:bg-[var(--ws-soft)]";
+                        {(() => { const tb = "inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-3 text-sm font-semibold transition hover:bg-[var(--ws-soft)]";
                           const tbOn = `${tb} bg-[var(--ws-soft)] ring-1 ring-[var(--ws-line)]`;
                           const toggleSelect = () => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); };
                           return (<>
@@ -3322,11 +3279,15 @@ label,
                         <button type="button" className={selectMode ? tbOn : tb} aria-pressed={selectMode} onClick={toggleSelect}>
                           <IconCheck size={15}/> {selectMode ? "Done selecting" : "Select mode"}
                         </button>
+                        <button type="button" className={rearrangeMode ? tbOn : tb} aria-pressed={rearrangeMode}
+                          onClick={() => { setRearrangeIds(visibleGalleryMedia.map((m)=>m.id)); setRearrangeMode(!rearrangeMode); setSelectMode(false); }}>
+                          Rearrange
+                        </button>
                         </>)}
                         {visibleGalleryMedia.length > 0 && (
                         <Dropdown value={mediaSort} ariaLabel="Sort images in this album"
                           options={MEDIA_SORTS.map(([value, label]) => ({ value, label }))}
-                          onChange={setMediaSort} buttonClassName="rounded-full" className="shrink-0" />
+                          onChange={setMediaSort} buttonClassName="rounded-[10px]" className="shrink-0" />
                         )}
                         {canEditGallery && (() => {
                           const failedCount = folderFilteredMedia.filter(
@@ -3453,8 +3414,33 @@ label,
                         </div>)}
                       </div>
                     )}
-                    {detailTab === "insights" ? null : galleryLoading ? (
-                      <p className="py-10 text-center text-sm text-[var(--ws-muted)]">Loading…</p>
+                    {rearrangeMode && detailTab !== "insights" ? (
+                      <section aria-label="Rearrange photos" className="mt-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="min-w-0 flex-1 truncate text-xs text-[var(--ws-muted)]">Galleries / {selectedGallery.name} / {activeFolderFilter}</p>
+                          <button type="button" className="min-h-[44px] rounded-[8px] px-3 text-sm font-semibold hover:bg-[var(--ws-soft)]" onClick={()=>setRearrangeMode(false)}>Cancel</button>
+                          <button type="button" disabled={rearrangeBusy} className="min-h-[44px] rounded-[8px] bg-[var(--admin-primary-bg)] px-4 text-sm font-bold text-[var(--admin-on-primary)] disabled:opacity-50"
+                            onClick={async()=>{ if(demoBlocked("rearranging photos")){setRearrangeMode(false);return;} setRearrangeBusy(true); try{ await reorderGalleryMedia(selectedGalleryId,rearrangeIds); const rank=new Map(rearrangeIds.map((id,i)=>[id,i])); setGalleryMedia((prev)=>[...prev].sort((a,b)=>(rank.get(a.id)??9999)-(rank.get(b.id)??9999))); setRearrangeMode(false); showAdminToast("Order saved."); }catch(e){setError(e.message);}finally{setRearrangeBusy(false);} }}>
+                            {rearrangeBusy?"Saving…":"Save Changes"}
+                          </button>
+                        </div>
+                        <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-8 xl:grid-cols-10">
+                          {rearrangeIds.map((id,index)=>{ const m=visibleGalleryMedia.find((x)=>x.id===id); if(!m)return null; const move=(to)=>setRearrangeIds((prev)=>{const next=[...prev]; const [x]=next.splice(index,1); next.splice(Math.max(0,Math.min(next.length,to)),0,x); return next;}); return (
+                            <div key={id} draggable onDragStart={()=>{dragMediaIdRef.current=id;}} onDragOver={(e)=>e.preventDefault()} onDrop={(e)=>{e.preventDefault(); const from=rearrangeIds.indexOf(dragMediaIdRef.current); if(from>=0&&from!==index){const next=[...rearrangeIds]; const [x]=next.splice(from,1); next.splice(index,0,x); setRearrangeIds(next);}}}
+                              className="overflow-hidden rounded-[8px] bg-[var(--admin-surface)] ring-1 ring-[var(--admin-line)]">
+                              {m.media_type==="video" ? <video src={videoThumbSrc(m)} poster={videoPoster(m)} muted playsInline preload="metadata" className="aspect-[3/4] w-full object-cover"/> :
+                                (m.display_url||m.url) ? <img src={m.display_url||m.url} alt="" loading="lazy" className="aspect-[3/4] w-full object-cover"/> :
+                                <div className="flex aspect-[3/4] items-center justify-center p-2 text-center text-[11px] text-[var(--ws-muted)]">{m.status}</div>}
+                              <div className="flex items-center gap-1 p-1">
+                                <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--ws-muted)]">{m.filename}</span>
+                                <button type="button" aria-label={`Move ${m.filename} earlier`} disabled={index===0} onClick={()=>move(index-1)} className="flex h-11 w-8 items-center justify-center rounded-[6px] hover:bg-[var(--ws-soft)] disabled:opacity-30">‹</button>
+                                <button type="button" aria-label={`Move ${m.filename} later`} disabled={index===rearrangeIds.length-1} onClick={()=>move(index+1)} className="flex h-11 w-8 items-center justify-center rounded-[6px] hover:bg-[var(--ws-soft)] disabled:opacity-30">›</button>
+                              </div>
+                            </div>);})}
+                        </div>
+                      </section>
+                    ) : detailTab === "insights" ? null : galleryLoading ? (
+                      <div aria-label="Loading photos" className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-7">{[1.25,.75,1.4,1,.8,1.3,.9,1.2,.7,1.35,1,.85,1.25,.75].map((r,i)=><div key={i} className="reference-skeleton rounded-[8px]" style={{aspectRatio:`1 / ${r}`}}/>)}</div>
                     ) : (
                       <>
                         {addAlbumMenuOpen && activeFolderFilter === "All" && (
@@ -3647,7 +3633,7 @@ label,
                                 preload="metadata"
                                 muted
                                 playsInline
-                                className="block aspect-[4/3] h-auto min-h-[80px] w-full cursor-pointer bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)]"
+                                className="block aspect-[4/3] h-auto min-h-[80px] w-full cursor-pointer bg-[var(--admin-hover)] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)]"
                               />
                             ) : (
                               <img
@@ -3671,7 +3657,7 @@ label,
                                 onLoad={(e) => learnMediaRatio(m, e)}
                                 style={brokenPreviewIds.has(m.id) ? undefined : { aspectRatio: `1 / ${mediaHeightRatio(m, mediaRatios)}` }}
                                 onError={() => handlePreviewError(m)}
-                                className={`block w-full cursor-pointer bg-[#FAF7F2] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
+                                className={`block w-full cursor-pointer bg-[var(--admin-hover)] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
                                 loading="lazy"
                                 decoding="async"
                               />
@@ -3960,10 +3946,20 @@ label,
                     {viewerItem &&
                       createPortal(
                         <div
-                          className="fixed inset-0 z-[9999] flex flex-col bg-black"
+                          className="reference-admin fixed inset-0 z-[9999] flex flex-col bg-[#111111]"
                           role="dialog"
                           aria-modal="true"
                         >
+                          <div className="scrollbar-hide flex items-center gap-1 overflow-x-auto px-3 pt-2" aria-label="Albums">
+                            {galleryFoldersPresent.map((f)=>(<button key={f} type="button" aria-pressed={activeFolderFilter===f}
+                              onClick={()=>{setGalleryFolderFilter(f);setViewerIndex(null);}}
+                              className={`min-h-[44px] shrink-0 rounded-[7px] px-3 text-[11px] font-bold uppercase tracking-wide ${activeFolderFilter===f?"bg-[var(--admin-primary-bg)] text-[var(--admin-on-primary)]":"text-[var(--admin-muted)] hover:bg-[var(--admin-soft)]"}`}>{f} <span className="opacity-60">{albumCount(f)}</span></button>))}
+                            <span className="ml-auto hidden shrink-0 items-center gap-1 lg:flex">
+                              {canEditGallery && viewerItem.media_type!=="video" && <button type="button" disabled={coverSaving||viewerItem.id===selectedGallery.cover_media_id} onClick={()=>handleSetCover(viewerItem.id)} className="min-h-[44px] rounded-[7px] px-3 text-xs font-semibold hover:bg-[var(--admin-soft)] disabled:opacity-40">Change Cover</button>}
+                              {(viewerItem.url||viewerItem.display_url)&&<a href={viewerItem.url||viewerItem.display_url} download={viewerItem.filename||""} className="flex min-h-[44px] items-center rounded-[7px] px-3 text-xs font-semibold hover:bg-[var(--admin-soft)]">Download</a>}
+                              {canEditGallery&&<button type="button" onClick={()=>handleDeleteGalleryItem(viewerItem)} className="min-h-[44px] rounded-[7px] px-3 text-xs font-semibold text-[#FF9A94] hover:bg-[rgba(179,38,38,0.16)]">Delete</button>}
+                            </span>
+                          </div>
                           <div className="flex items-center justify-between gap-3 px-4 py-3">
                               <p className="min-w-0 flex-1 truncate text-sm" style={{ color: "rgba(255,255,255,0.9)" }}>
                               {viewerItem.filename} · {viewerIndex + 1} of{" "}
@@ -4030,7 +4026,7 @@ label,
                             </button>
                           </div>
                           <div
-                            className="relative flex min-h-0 flex-1 items-center justify-center px-14 pb-4 max-sm:px-2"
+                            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-14 pb-2 max-sm:px-2" style={{transform:`scale(${viewerZoom})`}}
                             onClick={(e) => e.stopPropagation()}
                             onTouchStart={(e) => { e.currentTarget.dataset.touchX = e.touches[0].clientX; }}
                             onTouchEnd={(e) => {
@@ -4093,6 +4089,14 @@ label,
                             >
                               ›
                             </button>
+                          </div>
+                          <div className="flex items-center gap-3 px-3 pb-1 text-[11px] text-[var(--admin-muted)]">
+                            <span className="min-w-0 flex-1 truncate">{viewerItem.filename} · {viewerItem.folder||"General"}</span>
+                            <span>{viewerIndex+1} / {visibleGalleryMedia.length}</span>
+                            <label className="flex items-center gap-2">Zoom <input aria-label="Viewer zoom" type="range" min="1" max="2.5" step="0.1" value={viewerZoom} onChange={(e)=>setViewerZoom(Number(e.target.value))} className="w-24"/></label>
+                          </div>
+                          <div className="scrollbar-hide flex gap-1.5 overflow-x-auto px-3 pb-3" aria-label="Photo filmstrip">
+                            {visibleGalleryMedia.slice(Math.max(0,viewerIndex-12),viewerIndex+13).map((m)=>{const idx=visibleGalleryMedia.indexOf(m);return <button key={m.id} type="button" aria-label={`Open ${m.filename}`} aria-current={idx===viewerIndex} onClick={()=>setViewerIndex(idx)} className={`h-12 w-16 shrink-0 overflow-hidden rounded-[5px] ${idx===viewerIndex?"ring-2 ring-[#FAF7F2]":"opacity-65 hover:opacity-100"}`}>{m.media_type==="video"?<video src={videoThumbSrc(m)} poster={videoPoster(m)} muted playsInline preload="metadata" className="h-full w-full object-cover"/>:(m.display_url||m.url)?<img src={m.display_url||m.url} alt="" loading="lazy" className="h-full w-full object-cover"/>:<span className="flex h-full items-center justify-center bg-[var(--admin-hover)] text-[9px]">{m.status}</span>}</button>;})}
                           </div>
                         </div>,
                         document.body

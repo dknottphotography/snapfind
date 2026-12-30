@@ -325,3 +325,36 @@ html.webkit-lite .backdrop-blur {
 }
 html.webkit-lite .glow-peach,
 html.webkit-lite .glow-lavender { filter: blur(40px); }
+
+/* Reference admin workspace: dark, dense, gallery-first. Scoped so
+   public/guest gallery themes remain untouched. */
+.reference-admin{background:#181818;color:rgba(250,247,242,.96);color-scheme:dark}
+.reference-admin .bg-ivory,.reference-admin .bg-white{background-color:#202020!important}
+.reference-admin .text-ink{color:rgba(250,247,242,.96)!important}
+.reference-admin .text-warmgrey{color:rgba(250,247,242,.62)!important}
+.reference-admin .border-hairline{border-color:rgba(250,247,242,.14)!important}
+.reference-admin .card{background:#202020;border-color:rgba(250,247,242,.12);border-radius:10px}
+.reference-admin input,.reference-admin select,.reference-admin textarea{background-color:#181818;color:rgba(250,247,242,.96);border-color:rgba(250,247,242,.16)}
+.reference-admin input::placeholder,.reference-admin textarea::placeholder{color:rgba(250,247,242,.48)}
+.reference-admin .field{background:#181818;border-color:rgba(250,247,242,.16);color:rgba(250,247,242,.96);border-radius:8px}
+.reference-admin .btn-secondary{background:#202020;border-color:rgba(250,247,242,.16);color:rgba(250,247,242,.96)}
+.reference-admin .reference-primary{background:#faf7f2;color:#171214}
+.reference-admin :focus-visible{outline-color:#d8a7b4}
+.reference-admin ::selection{background:#7a1e38;color:#faf7f2}
+.reference-admin .shadow-soft,.reference-admin .shadow-float{box-shadow:0 18px 44px -24px rgba(0,0,0,.85)}
+.reference-admin [role="menu"]{background:#202020!important;color:rgba(250,247,242,.96)!important;border-color:rgba(250,247,242,.14)!important}
+.reference-admin [role="menuitem"]:hover{background:rgba(250,247,242,.08)!important}
+.reference-skeleton{background:#272727;animation:reference-pulse 1.4s ease-in-out infinite}
+@keyframes reference-pulse{50%{opacity:.55}}
+@media (prefers-reduced-motion:reduce){.reference-skeleton{animation:none}}
+.reference-admin{--admin-bg:#181818;--admin-surface:#202020;--admin-hover:#272727;--admin-text:rgba(250,247,242,.96);--admin-muted:rgba(250,247,242,.62);--admin-line:rgba(250,247,242,.14);--admin-soft:rgba(250,247,242,.09);--admin-accent:#d8a7b4;--admin-primary-bg:#faf7f2;--admin-on-primary:#171214;background:var(--admin-bg);color:var(--admin-text)}
+html[data-admin-theme="light"] .reference-admin,.reference-admin[data-admin-theme="light"]{--admin-bg:#faf7f2;--admin-surface:#ffffff;--admin-hover:#f3ece3;--admin-text:#21181c;--admin-muted:rgba(33,24,28,.66);--admin-line:rgba(82,19,36,.16);--admin-soft:rgba(82,19,36,.07);--admin-accent:#7a1e38;--admin-primary-bg:#521324;--admin-on-primary:#faf7f2;color-scheme:light}
+html[data-admin-theme="light"] .reference-admin .bg-white,html[data-admin-theme="light"] .reference-admin .bg-ivory{background-color:#fff!important}
+html[data-admin-theme="light"] .reference-admin .text-ink{color:#21181c!important}
+html[data-admin-theme="light"] .reference-admin .text-warmgrey{color:rgba(33,24,28,.66)!important}
+html[data-admin-theme="light"] .reference-admin .border-hairline{border-color:rgba(82,19,36,.16)!important}
+html[data-admin-theme="light"] .reference-admin input,html[data-admin-theme="light"] .reference-admin select,html[data-admin-theme="light"] .reference-admin textarea{background-color:#fff;color:#21181c;border-color:rgba(82,19,36,.18)}
+html[data-admin-theme="light"] .reference-admin .card{background:#fff;border-color:rgba(82,19,36,.14)}
+html[data-admin-theme="light"] .reference-skeleton{background:#e9dfd2}
+
+.reference-admin input::placeholder,.reference-admin textarea::placeholder{color:var(--admin-muted)!important;opacity:1!important}

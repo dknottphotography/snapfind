@@ -8,6 +8,7 @@ export default function Document() {
     <Html lang="en" data-theme="light">
       <Head />
       <body>
+        <script src="/admin-theme-init.js" />
         <Main />
         <NextScript />
       </body>

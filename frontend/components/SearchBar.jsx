@@ -28,14 +28,14 @@ export default function SearchBar({
   return (
     <div className={`box-border min-w-0 ${className}`} style={style}>
       <div
-        className="search-pill box-border flex overflow-hidden h-[52px] w-full min-w-0 max-w-full items-center gap-2.5 rounded-full border pl-4 pr-1.5 shadow-soft transition focus-within:ring-4 focus-within:ring-[rgba(82,19,36,0.14)]"
+        className="search-pill box-border flex overflow-hidden h-11 w-full min-w-0 max-w-full items-center gap-2 rounded-[10px] border pl-3 pr-1 shadow-none transition focus-within:ring-2 focus-within:ring-[rgba(82,19,36,0.14)]"
         style={{
-          background: "var(--ws-soft2, #FFFFFF)",
-          borderColor: "var(--ws-line, #E7DFD6)",
-          color: "var(--ws-text, #171214)",
+          background: "var(--admin-surface, var(--ws-soft2, #FFFFFF))",
+          borderColor: "var(--admin-line, var(--ws-line, #E7DFD6))",
+          color: "var(--admin-text, var(--ws-text, #171214))",
         }}>
         <span aria-hidden="true" className="flex shrink-0 items-center"
-          style={{ color: "var(--ws-accent, #521324)" }}>
+          style={{ color: "var(--admin-accent, var(--ws-accent, #521324))" }}>
           <IconSearch size={18} />
         </span>
         <input
@@ -49,20 +49,20 @@ export default function SearchBar({
           aria-label={placeholder}
           autoComplete="off"
           maxLength={100}
-          className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-base leading-none outline-none focus:outline-none focus-visible:outline-none placeholder:opacity-60 sm:text-[15px] [&::-webkit-search-cancel-button]:hidden"
+          className="h-full min-w-[120px] flex-1 border-0 bg-transparent p-0 text-[15px] leading-none outline-none focus:outline-none focus-visible:outline-none placeholder:text-[var(--admin-muted,var(--ws-muted,#8A7F72))] placeholder:opacity-100 [&::-webkit-search-cancel-button]:hidden"
           style={{ color: "inherit", ...inputStyle }}
         />
         {value ? (
           <button type="button" aria-label="Clear search" title="Clear search"
             onClick={() => { onChange(""); ref.current?.focus(); }}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition hover:opacity-80"
-            style={{ background: "var(--ws-soft, #F3E4E7)", color: "var(--ws-accent, #521324)" }}>
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] transition hover:opacity-80"
+            style={{ background: "var(--ws-soft, #F3E4E7)", color: "var(--admin-accent, var(--ws-accent, #521324))" }}>
             <IconX size={15} />
           </button>
         ) : shortcut ? (
           <kbd aria-hidden="true"
             className="pointer-events-none mr-2 hidden shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold opacity-60 sm:block"
-            style={{ borderColor: "var(--ws-line, #E7DFD6)" }}>
+            style={{ borderColor: "var(--admin-line, var(--ws-line, #E7DFD6))" }}>
             /
           </kbd>
         ) : (
@@ -109,9 +109,9 @@ export function FolderMatchChips({ folders, onPick, label = "Matching album", al
             aria-label={`Open ${name} album, ${count} photo${count === 1 ? "" : "s"}`}
             className="group relative flex min-h-[72px] w-full items-stretch overflow-hidden rounded-[14px] border text-left shadow-soft transition hover:-translate-y-px focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[rgba(82,19,36,0.18)]"
             style={{
-              background: "var(--ws-soft2, #FFFFFF)",
-              borderColor: "var(--ws-line, #E7DFD6)",
-              color: "var(--ws-text, #171214)",
+              background: "var(--admin-surface, var(--ws-soft2, #FFFFFF))",
+              borderColor: "var(--admin-line, var(--ws-line, #E7DFD6))",
+              color: "var(--admin-text, var(--ws-text, #171214))",
             }}>
             {/* wine ribbon edge */}
             <span aria-hidden="true" className="w-[4px] shrink-0"
@@ -131,7 +131,7 @@ export function FolderMatchChips({ folders, onPick, label = "Matching album", al
             </span>
             {/* perforated tear line + notches */}
             <span aria-hidden="true" className="relative w-0 shrink-0 border-l border-dashed"
-              style={{ borderColor: "var(--ws-line, #E7DFD6)" }}>
+              style={{ borderColor: "var(--admin-line, var(--ws-line, #E7DFD6))" }}>
               <span className="absolute -left-[6px] -top-[6px] h-[11px] w-[11px] rounded-full"
                 style={{ background: "var(--ws-ground, #FAF7F2)" }} />
               <span className="absolute -bottom-[6px] -left-[6px] h-[11px] w-[11px] rounded-full"
