@@ -17,7 +17,7 @@ import DpCropEditor, { DpCropPreview } from "../components/DpCrop";
 import MasonryGrid, { mediaHeightRatio, useLearnedRatios } from "../components/MasonryGrid";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
-import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconEyeOff, IconSearch, IconX, IconImage, IconQr, IconUsers, IconWhatsApp } from "../components/icons";
+import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconEyeOff, IconSearch, IconX, IconImage, IconQr, IconUsers, IconWhatsApp, IconMenu } from "../components/icons";
 import {
   getToken,
   clearAuth,
@@ -241,6 +241,17 @@ function QrImage({ src, alt }) {
 export default function AdminPage() {
   const router = useRouter();
   const [adminTheme, setAdminTheme] = useAdminTheme();
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("dknott-admin-sidebar-open");
+      if (saved === "0") setSidebarOpen(false);
+    } catch {}
+  }, []);
+  const toggleSidebar = (open) => {
+    setSidebarOpen(open);
+    try { window.localStorage.setItem("dknott-admin-sidebar-open", open ? "1" : "0"); } catch {}
+  };
   const [me, setMe] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [notAdmin, setNotAdmin] = useState(false);
@@ -2194,9 +2205,23 @@ export default function AdminPage() {
       <div className="reference-admin min-h-screen" data-admin-theme={adminTheme}>
         <StudioHeader dark={adminTheme==="dark"} studioName="Dknott Studio" homeHref="/" onLogout={() => { clearAuth("moments"); router.push("/"); }} />
 
-        <div className="mx-auto grid w-full max-w-[1920px] grid-cols-[minmax(0,1fr)] gap-3 px-3 pb-12 pt-[76px] sm:px-5 sm:pt-[76px] lg:grid-cols-[184px_minmax(0,1fr)] lg:gap-3 ">
+        <div className={`admin-layout mx-auto grid w-full max-w-[1920px] grid-cols-[minmax(0,1fr)] gap-3 px-3 pb-12 pt-[76px] sm:px-5 sm:pt-[76px] lg:gap-3 ${sidebarOpen ? "lg:grid-cols-[184px_minmax(0,1fr)]" : "lg:grid-cols-[52px_minmax(0,1fr)]"}`}>
+          {!sidebarOpen && (
+            <button type="button" onClick={() => toggleSidebar(true)} aria-label="Open sidebar" aria-expanded="false" title="Open sidebar"
+              className="admin-sidebar-open sticky top-[76px] z-20 flex h-11 w-11 items-center justify-center justify-self-start rounded-[11px] border border-[var(--admin-line)] bg-[var(--admin-surface)] text-[var(--admin-text)] shadow-soft transition hover:bg-[var(--admin-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]">
+              <IconMenu size={20} />
+            </button>
+          )}
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="admin-sidebar relative z-10 min-w-0 rounded-[14px] border border-[var(--admin-line)] bg-[var(--admin-surface)] p-2 lg:sticky lg:top-[76px] lg:h-[calc(100dvh-88px)] lg:w-[184px] lg:shrink-0 lg:self-start lg:overflow-hidden lg:p-0">
+          {sidebarOpen && (
+          <aside id="admin-sidebar" className="admin-sidebar relative z-10 min-w-0 rounded-[14px] border border-[var(--admin-line)] bg-[var(--admin-surface)] p-2 lg:sticky lg:top-[76px] lg:h-[calc(100dvh-88px)] lg:w-[184px] lg:shrink-0 lg:self-start lg:overflow-hidden lg:p-0">
+            <div className="admin-sidebar-head">
+              <span>Menu</span>
+              <button type="button" onClick={() => toggleSidebar(false)} aria-label="Close sidebar" aria-expanded="true" aria-controls="admin-sidebar" title="Close sidebar"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] text-[var(--admin-text)] transition hover:bg-[var(--admin-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]">
+                <IconX size={18} />
+              </button>
+            </div>
             {/* Fixed 64px rail: no hover expansion, transition or
               backdrop — it cannot stick, overlay or reflow the grid
               while uploads saturate the main thread. Labels are
@@ -2313,6 +2338,7 @@ export default function AdminPage() {
               </div>
             </nav>
           </aside>
+          )}
 
           <main className="min-w-0">
             {tab === "gallery" && (

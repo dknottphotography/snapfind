@@ -47,6 +47,8 @@ export const IconCheck = wrap(<path d="M4.5 12.5l5 5 10-11" />);
 
 export const IconX = wrap(<path d="M6 6l12 12M18 6L6 18" />);
 
+export const IconMenu = wrap(<path d="M4 7h16M4 12h16M4 17h16" />);
+
 export const IconImage = wrap(
   <>
     <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
