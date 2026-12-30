@@ -2157,7 +2157,7 @@ export default function AdminPage() {
 
   const renderCreateGallery = (variant = "grid") => (
     <form onSubmit={handleCreateGallery}
-                    className={`reference-create relative flex overflow-hidden rounded-[8px] border ${variant === "grid" ? "min-h-[196px] flex-col justify-between p-3" : "flex-wrap items-center gap-3 px-3 py-2.5"}`}
+                    className={`reference-create relative flex min-w-0 overflow-hidden rounded-[8px] border ${variant === "grid" ? "min-h-[196px] w-full flex-col justify-between p-2.5 sm:p-3" : "flex-wrap items-center gap-3 px-3 py-2.5"}`}
                     style={{
                       backgroundColor: "var(--admin-surface)",
                       backgroundImage: "none",
@@ -2169,12 +2169,12 @@ export default function AdminPage() {
                       "--ws-soft": "var(--admin-soft)",
                     }}>
                       <span className="relative block min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
-                          <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border" style={{ borderColor: "var(--ws-line)", backgroundColor: "var(--ws-soft)", color: "var(--ws-text)" }}><IconPlus size={17} /></span>
-                          <span className="text-[10.5px] font-bold uppercase tracking-[0.1em] whitespace-nowrap" style={{ color: "var(--ws-accent)" }}>Create Gallery</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border sm:h-9 sm:w-9" style={{ borderColor: "var(--ws-line)", backgroundColor: "var(--ws-soft)", color: "var(--ws-text)" }}><IconPlus size={17} /></span>
+                          <span className="min-w-0 flex-1 break-words text-[10.5px] font-bold uppercase leading-tight tracking-[0.06em]" style={{ color: "var(--ws-accent)" }}>Create Gallery</span>
                         </span>
                       <span className="block min-w-0">
-                                                <span className="mt-1.5 block text-[13px] leading-snug" style={{ color: "var(--ws-muted)" }}>
+                                                <span className="mt-1.5 block break-words text-[13px] leading-snug" style={{ color: "var(--ws-muted)" }}>
                           Name only. Albums, PIN and sharing come next.
                         </span>
                         <span className="relative mt-3 block">
@@ -2182,7 +2182,7 @@ export default function AdminPage() {
                           <input id="new-gallery-name" value={newGalleryName}
                             onChange={(e) => setNewGalleryName(e.target.value)}
                             placeholder="Couple name" maxLength={120}
-                            className="h-11 w-full rounded-[8px] border px-3 text-[15px] font-medium outline-none transition placeholder:text-[var(--ws-muted)] focus:ring-2 focus:ring-[var(--ws-line)]"
+                            className="h-11 w-full min-w-0 rounded-[8px] border px-3 text-[15px] font-medium outline-none transition placeholder:text-[var(--ws-muted)] focus:ring-2 focus:ring-[var(--ws-line)]"
                             style={{ color: "var(--ws-text)", backgroundColor: "var(--ws-card)", borderColor: "var(--ws-line)" }} />
                           <button type="submit" aria-label="Create gallery"
                             disabled={galleryCreating || !newGalleryName.trim()}
@@ -2420,7 +2420,7 @@ export default function AdminPage() {
               </div>
 
               {galleriesView === "grid" ? (
-              <div className="mt-2 grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,1fr))] xl:grid-cols-[repeat(7,minmax(0,1fr))]">
+              <div className={`mt-2 grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 ${sidebarOpen ? "lg:grid-cols-[repeat(4,minmax(0,1fr))] xl:grid-cols-[repeat(6,minmax(0,1fr))] 2xl:grid-cols-[repeat(7,minmax(0,1fr))]" : "lg:grid-cols-[repeat(5,minmax(0,1fr))] xl:grid-cols-[repeat(7,minmax(0,1fr))]"}`}>
                 {renderCreateGallery("grid")}
                 {galleries.length === 0 && (
                   <div className="col-span-full rounded-[20px] border border-dashed border-[#CFC2B2] bg-white/60 px-5 py-7 text-center">
