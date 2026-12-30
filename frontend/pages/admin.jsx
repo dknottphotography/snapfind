@@ -2177,17 +2177,17 @@ export default function AdminPage() {
                                                 <span className="mt-1.5 block break-words text-[13px] leading-snug" style={{ color: "var(--ws-muted)" }}>
                           Name only. Albums, PIN and sharing come next.
                         </span>
-                        <span className="relative mt-3 block">
+                        <span className={`relative mt-3 flex min-w-0 gap-2 ${variant === "list" ? "items-stretch" : "flex-col items-start"}`}>
                           <label htmlFor="new-gallery-name" className="sr-only">Couple&apos;s name</label>
                           <input id="new-gallery-name" value={newGalleryName}
                             onChange={(e) => setNewGalleryName(e.target.value)}
                             placeholder="Couple name" maxLength={120}
-                            className="h-11 w-full min-w-0 rounded-[8px] border px-3 text-[15px] font-medium outline-none transition placeholder:text-[var(--ws-muted)] focus:ring-2 focus:ring-[var(--ws-line)]"
+                            className="h-11 w-full min-w-0 flex-1 rounded-[8px] border px-3 text-[15px] font-medium outline-none transition placeholder:text-[var(--ws-muted)] focus:ring-2 focus:ring-[var(--ws-line)]"
                             style={{ color: "var(--ws-text)", backgroundColor: "var(--ws-card)", borderColor: "var(--ws-line)" }} />
                           <button type="submit" aria-label="Create gallery"
                             disabled={galleryCreating || !newGalleryName.trim()}
                             title={galleryCreating ? "Creating gallery…" : !newGalleryName.trim() ? "Enter a couple name to create a gallery" : "Create gallery"}
-                            className="admin-primary-action mt-2 flex min-h-[44px] w-full items-center justify-center gap-1 rounded-[8px] px-4 text-sm font-bold transition"
+                            className="admin-primary-action flex min-h-[44px] w-auto shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-4 text-sm font-bold transition"
                             style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}>
                             {galleryCreating ? "Creating…" : "+ Create"}
                           </button>
