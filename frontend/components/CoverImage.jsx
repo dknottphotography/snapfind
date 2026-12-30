@@ -4,7 +4,7 @@
 // to lose faces: plain object-cover centre-crops the top and bottom
 // (album strip) or the sides (square DP/avatar). Two safe modes:
 //
-//  fit="contain" (default) — the WHOLE photo is shown, letterboxed
+//  fit="contain" — the WHOLE photo is shown, letterboxed
 //    over a blurred, scaled copy of itself, so a landscape frame in a
 //    square/short slot stays complete with no cut heads or bodies.
 //  fit="cover-top" — fills the slot but anchors the crop to the top
@@ -77,7 +77,7 @@ export default function CoverImage({
         onError={(e) => { e.currentTarget.style.display = "none"; }}
         className="absolute inset-0 h-full w-full scale-125 object-cover object-[center_18%] blur-xl"
       />
-      <span aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.18)]" />
+      <span aria-hidden="true" className="absolute inset-0 bg-[rgba(23,18,20,0.34)]" />
       <img
         src={src}
         alt={alt}
