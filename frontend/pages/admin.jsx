@@ -163,7 +163,7 @@ function GalleryCardCover({ gallery, variant = "grid", children = null }) {
   if (!src || failed) {
     return (
       <span className={variant === "grid"
-        ? "relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-[var(--admin-hover)] text-[rgba(250,247,242,0.45)]"
+        ? "relative flex h-full w-full items-center justify-center overflow-hidden bg-[linear-gradient(145deg,#521324,#8A4B5E)] text-[rgba(250,247,242,0.75)]"
         : "relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:h-16 sm:w-24 sm:rounded-[16px]"}>
         <span aria-hidden="true" className={variant === "grid" ? "text-3xl" : "text-lg"}>▱</span><span className="sr-only">{galleryInitials(gallery.name)}</span>
         {children}
@@ -172,10 +172,10 @@ function GalleryCardCover({ gallery, variant = "grid", children = null }) {
   }
   return (
     <span className={variant === "grid"
-      ? "relative block aspect-[16/10] overflow-hidden bg-[var(--admin-hover)]"
+      ? "relative block h-full w-full overflow-hidden bg-[var(--admin-hover)]"
       : "relative block shrink-0 overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:rounded-[16px]"}>
       <img src={src} alt="" loading="lazy" onError={onError}
-        className={variant === "grid" ? "block h-full w-full object-cover object-[center_18%]" : "block h-auto w-auto max-h-14 max-w-[72px] sm:max-h-16 sm:max-w-24"} />
+        className={variant === "grid" ? "gallery-hover-image block h-full w-full object-cover object-[center_18%]" : "block h-auto w-auto max-h-14 max-w-[72px] sm:max-h-16 sm:max-w-24"} />
       {children}
     </span>
   );
@@ -203,10 +203,10 @@ const GALLERY_SORTS = [
 // Owner-only PIN reveal for gallery cards/list. The value comes from
 // the authenticated owner payload; default is always masked and each
 // gallery/PIN toggles independently without opening the gallery.
-function GalleryPinReveal({ label, value, hasPin, galleryName }) {
+function GalleryPinReveal({ label, value, hasPin, galleryName, overlay = false }) {
   const [visible, setVisible] = useState(false);
   if (!hasPin && !value) {
-    return <span className="inline-flex min-h-[44px] items-center text-[12px] font-semibold" style={{ color: "var(--admin-muted)" }}>{label === "Guest PIN" ? "Guest PIN off" : "No PIN yet"}</span>;
+    return <span className="inline-flex min-h-[44px] items-center text-[12px] font-semibold" style={{ color: overlay ? "rgba(255,255,255,.82)" : "var(--admin-muted)" }}>{label === "Guest PIN" ? "Guest PIN off" : "No PIN yet"}</span>;
   }
   const unavailable = visible && !value;
   return (
@@ -215,7 +215,7 @@ function GalleryPinReveal({ label, value, hasPin, galleryName }) {
       aria-pressed={visible}
       title={unavailable ? `${label} unavailable — set it once in Gallery settings to display it` : `${visible ? "Hide" : "Show"} ${label}`}
       onClick={(event) => { event.preventDefault(); event.stopPropagation(); setVisible((v) => !v); }}
-      className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-full border border-[var(--admin-line)] bg-[var(--admin-surface)] px-2.5 py-1 text-[12px] font-bold text-[var(--admin-text)] transition hover:bg-[var(--admin-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]">
+      className={overlay ? "inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-full border border-[rgba(255,255,255,.35)] bg-[rgba(10,8,9,.55)] px-2.5 py-1 text-[12px] font-bold text-white backdrop-blur-sm transition hover:bg-[rgba(10,8,9,.75)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white" : "inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-full border border-[var(--admin-line)] bg-[var(--admin-surface)] px-2.5 py-1 text-[12px] font-bold text-[var(--admin-text)] transition hover:bg-[var(--admin-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]"}>
       <span>{label} {visible ? (value || "set once") : "••••"}</span>
       {visible ? <IconEyeOff size={16} /> : <IconEye size={16} />}
     </button>
@@ -2417,34 +2417,33 @@ export default function AdminPage() {
                   const selected = g.id === selectedGalleryId;
                   const status = g.is_live !== false ? "Online" : g.is_online === false ? "Offline" : "Expired";
                   return (
-                    <div key={g.id} onClick={() => { setSelectedGalleryId(g.id); setGalleryFolderFilter("All"); setMediaSearch(""); }}
-                      className={`group flex cursor-pointer flex-col overflow-hidden rounded-[8px] border bg-[var(--admin-surface)] text-left transition hover:bg-[var(--admin-hover)] ${
-                        selected ? "border-[var(--admin-accent)] ring-1 ring-[var(--admin-accent)]" : "border-[var(--admin-line)] hover:border-[var(--admin-accent)]"}`}>
+                    <div key={g.id}
+                      className={`gallery-hover-card group relative aspect-[4/5] cursor-pointer overflow-hidden rounded-[10px] border bg-[var(--admin-surface)] text-left transition ${
+                        selected ? "border-[var(--admin-accent)] ring-2 ring-[var(--admin-accent)]" : "border-[var(--admin-line)] hover:border-[var(--admin-accent)]"}`}>
                       <button type="button" aria-pressed={selected}
                         aria-label={`Open gallery ${g.name}`}
                         onClick={() => { setSelectedGalleryId(g.id); setGalleryFolderFilter("All"); setMediaSearch("");
                           setTimeout(() => { const detail=document.getElementById("gallery-detail"); detail?.scrollIntoView({ behavior: "smooth", block: "start" }); detail?.focus({preventScroll:true}); }, 60); }}
-                        className="block w-full text-left">
-                      <GalleryCardCover gallery={g} variant="grid">
-                        <span className="absolute right-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[10.5px] font-bold text-white">{status}</span>
-                        {selected && <span className="absolute left-2 top-2 rounded-full bg-[var(--admin-primary-bg)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--admin-on-primary)]">Open</span>}
-                      </GalleryCardCover>
-                      <span className="block px-2 py-2">
-                        <span className="block truncate text-[11px] font-bold uppercase tracking-[0.04em]" title={g.name}>{g.name}</span>
-                        <span className="mt-1 block text-[12px]" style={{ color: "var(--admin-muted)" }}>
+                        className="absolute inset-0 block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--admin-accent)]">
+                        <GalleryCardCover gallery={g} variant="grid" />
+                      </button>
+                      <span className="pointer-events-none absolute right-2 top-2 z-10 rounded-full bg-[rgba(23,18,20,0.68)] px-2 py-0.5 text-[10.5px] font-bold text-white backdrop-blur-sm">{status}</span>
+                      {selected && <span className="pointer-events-none absolute left-2 top-2 z-10 rounded-full bg-[var(--admin-primary-bg)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--admin-on-primary)]">Open</span>}
+                      <div className="gallery-hover-overlay absolute inset-x-0 bottom-0 z-10 bg-[linear-gradient(to_top,rgba(8,6,7,.92)_0%,rgba(8,6,7,.78)_58%,rgba(8,6,7,0)_100%)] px-2.5 pb-2 pt-10 text-white">
+                        <span className="block truncate text-[12px] font-bold uppercase tracking-[0.04em]" title={g.name}>{g.name}</span>
+                        <span className="mt-1 block text-[12px] leading-snug text-[rgba(255,255,255,.86)]">
                           {relativeAge(g.updated_at || g.created_at)} · {plural(g.albums_count ?? (g.folders?.length || 0), "album")} · {plural(galleryAdminCounts(g).images, "image")} · {plural(galleryAdminCounts(g).videos, "video")}
                           {galleryAdminCounts(g).label && (
-                            <span className="block font-semibold text-wine">{galleryAdminCounts(g).label}</span>
+                            <span className="block font-semibold text-[rgba(255,255,255,.95)]">{galleryAdminCounts(g).label}</span>
                           )}
                         </span>
-                      </span>
-                      </button>
-                      <span className="mt-auto flex flex-wrap items-center gap-1.5 px-2 pb-2">
-                        <GalleryPinReveal label="PIN" value={g.pin_display} hasPin={g.has_passcode} galleryName={g.name} />
-                        {(g.guest_pin_display || g.has_guest_pin) && (
-                          <GalleryPinReveal label="Guest PIN" value={g.guest_pin_display} hasPin={g.has_guest_pin} galleryName={g.name} />
-                        )}
-                      </span>
+                        <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <GalleryPinReveal overlay label="PIN" value={g.pin_display} hasPin={g.has_passcode} galleryName={g.name} />
+                          {(g.guest_pin_display || g.has_guest_pin) && (
+                            <GalleryPinReveal overlay label="Guest PIN" value={g.guest_pin_display} hasPin={g.has_guest_pin} galleryName={g.name} />
+                          )}
+                        </span>
+                      </div>
                     </div>
                   );
                 })}

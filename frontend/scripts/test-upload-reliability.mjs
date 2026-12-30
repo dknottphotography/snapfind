@@ -214,6 +214,12 @@ assert.match(adminSource, /min-h-\[44px\] min-w-\[44px\]/);
 assert.match(adminSource, /IconEyeOff/);
 assert.ok(!adminSource.includes('PIN ••••'));
 
+// Gallery card hover overlay: full-bleed cover, text on hover/focus/touch.
+assert.match(adminSource, /gallery-hover-card group relative aspect-\[4\/5\]/);
+assert.match(adminSource, /gallery-hover-overlay absolute inset-x-0 bottom-0/);
+assert.match(adminSource, /GalleryPinReveal overlay label="PIN"/);
+assert.match(adminSource, /object-cover object-\[center_18%\]/);
+
 // Admin counts: total primary everywhere, ready breakdown only.
 const shareefCounts = {
   total: 74, photos: 74, images: 74, videos: 0, deliverable: 68,
