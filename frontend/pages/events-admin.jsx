@@ -104,16 +104,16 @@ export default function EventsAdminPage() {
       <div className="reference-admin min-h-screen" data-admin-theme={adminTheme}>
         <StudioHeader dark={adminTheme==="dark"} studioName="Dknott Events Studio" homeHref="/events" onLogout={handleLogout} />
 
-        <main className="mx-auto w-full max-w-[1600px] px-5 pb-16 pt-24 sm:px-8">
+        <main className="mx-auto w-full max-w-[1600px] px-3 pb-12 pt-[76px] sm:px-5">
           {/* ------- Events studio header (own logout) ------- */}
-          <div className="flex flex-wrap items-end justify-between gap-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="eyebrow eyebrow-grey">
                 Dknott Events · Photographer studio
               </p>
               <h1
                 style={serif}
-                className="mt-2 text-[40px] font-normal leading-[1.08] sm:text-[48px]"
+                className="mt-1 text-[22px] font-semibold leading-tight"
               >
                 {(() => {
                   const h = new Date().getHours();
@@ -127,7 +127,7 @@ export default function EventsAdminPage() {
                   );
                 })()}
               </h1>
-              <p className="mt-2 text-[15px] text-warmgrey">
+              <p className="mt-1 text-[13px] text-warmgrey">
                 Create events, upload photos and share the guest QR — guests
                 find only their own photos.
                 {demoAdmin && (
@@ -150,7 +150,7 @@ export default function EventsAdminPage() {
                   el?.scrollIntoView({ behavior: "smooth", block: "center" });
                   el?.focus();
                 }}
-                className="btn-primary"
+                className="reference-primary min-h-[44px] rounded-[10px] px-3.5 text-sm font-bold"
               >
                 + New event
               </button>

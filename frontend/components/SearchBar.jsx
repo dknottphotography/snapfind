@@ -28,7 +28,7 @@ export default function SearchBar({
   return (
     <div className={`box-border min-w-0 ${className}`} style={style}>
       <div
-        className="search-pill box-border flex overflow-hidden h-[52px] w-full min-w-0 max-w-full items-center gap-2.5 rounded-full border pl-4 pr-1.5 shadow-soft transition focus-within:ring-4 focus-within:ring-[rgba(82,19,36,0.14)]"
+        className="search-pill box-border flex overflow-hidden h-11 w-full min-w-0 max-w-full items-center gap-2 rounded-[10px] border pl-3 pr-1 shadow-none transition focus-within:ring-2 focus-within:ring-[rgba(82,19,36,0.14)]"
         style={{
           background: "var(--admin-surface, var(--ws-soft2, #FFFFFF))",
           borderColor: "var(--admin-line, var(--ws-line, #E7DFD6))",
@@ -49,13 +49,13 @@ export default function SearchBar({
           aria-label={placeholder}
           autoComplete="off"
           maxLength={100}
-          className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-base leading-none outline-none focus:outline-none focus-visible:outline-none placeholder:opacity-60 sm:text-[15px] [&::-webkit-search-cancel-button]:hidden"
+          className="h-full min-w-[120px] flex-1 border-0 bg-transparent p-0 text-[15px] leading-none outline-none focus:outline-none focus-visible:outline-none placeholder:text-[var(--admin-muted,var(--ws-muted,#8A7F72))] placeholder:opacity-100 [&::-webkit-search-cancel-button]:hidden"
           style={{ color: "inherit", ...inputStyle }}
         />
         {value ? (
           <button type="button" aria-label="Clear search" title="Clear search"
             onClick={() => { onChange(""); ref.current?.focus(); }}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition hover:opacity-80"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] transition hover:opacity-80"
             style={{ background: "var(--ws-soft, #F3E4E7)", color: "var(--admin-accent, var(--ws-accent, #521324))" }}>
             <IconX size={15} />
           </button>

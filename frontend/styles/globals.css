@@ -356,3 +356,5 @@ html[data-admin-theme="light"] .reference-admin .border-hairline{border-color:rg
 html[data-admin-theme="light"] .reference-admin input,html[data-admin-theme="light"] .reference-admin select,html[data-admin-theme="light"] .reference-admin textarea{background-color:#fff;color:#21181c;border-color:rgba(82,19,36,.18)}
 html[data-admin-theme="light"] .reference-admin .card{background:#fff;border-color:rgba(82,19,36,.14)}
 html[data-admin-theme="light"] .reference-skeleton{background:#e9dfd2}
+
+.reference-admin input::placeholder,.reference-admin textarea::placeholder{color:var(--admin-muted)!important;opacity:1!important}

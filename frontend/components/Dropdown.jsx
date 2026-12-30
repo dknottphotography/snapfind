@@ -115,7 +115,7 @@ export default function Dropdown({
         aria-label={ariaLabel}
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={onButtonKeyDown}
-        className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-[14px] border bg-[var(--admin-surface,#FFFFFF)] px-4 py-2.5 text-left text-sm shadow-soft outline-none transition disabled:opacity-50 ${
+        className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] border bg-[var(--admin-surface,#FFFFFF)] px-3 py-2 text-left text-sm shadow-none outline-none transition disabled:opacity-50 ${
           open
             ? "border-wine ring-4 ring-[rgba(82,19,36,0.12)]"
             : "border-[var(--admin-line,#E7DFD6)] hover:border-[#CFC2B2]"
@@ -126,7 +126,7 @@ export default function Dropdown({
         </span>
         <span
           aria-hidden="true"
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-wine-soft text-wine transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] bg-[var(--admin-soft,#F3E4E7)] text-[var(--admin-accent,#521324)] transition-transform duration-200 ${open ? "rotate-180" : ""}`}
         >
           <IconChevronDown size={15} />
         </span>
@@ -135,7 +135,7 @@ export default function Dropdown({
         <ul
           role="listbox"
           aria-label={ariaLabel || placeholder}
-          className={`absolute ${align === "right" ? "right-0" : "left-0"} ${flipUp ? "bottom-full mb-2" : "top-full mt-2"} z-50 max-h-[min(18rem,70vh)] w-full min-w-[min(13rem,calc(100vw-2rem))] overflow-auto rounded-[18px] border border-[var(--admin-line,#E7DFD6)] bg-[var(--admin-surface,#FFFFFF)] p-1.5 shadow-float`}
+          className={`absolute ${align === "right" ? "right-0" : "left-0"} ${flipUp ? "bottom-full mb-2" : "top-full mt-2"} z-50 max-h-[min(18rem,70vh)] w-full min-w-[min(13rem,calc(100vw-2rem))] overflow-auto rounded-[10px] border border-[var(--admin-line,#E7DFD6)] bg-[var(--admin-surface,#FFFFFF)] p-1.5 shadow-float`}
         >
           {opts.map((opt, idx) => {
             const isSel = opt.value === value;
@@ -153,7 +153,7 @@ export default function Dropdown({
                   onClick={() => choose(opt)}
                   onKeyDown={(e) => onItemKeyDown(e, idx)}
                   onMouseEnter={() => setFocusIdx(idx)}
-                  className={`flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[12px] px-3.5 py-2 text-left text-sm outline-none transition ${
+                  className={`flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-sm outline-none transition ${
                     isSel
                       ? "bg-wine font-semibold text-ivory"
                       : focusIdx === idx
