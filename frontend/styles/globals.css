@@ -411,3 +411,11 @@ html[data-admin-theme] .reference-admin .eyebrow,html[data-admin-theme] .admin-p
 .admin-sidebar-scroll::-webkit-scrollbar-thumb{background:var(--admin-line);border-radius:999px}
 html[data-admin-theme] .reference-admin button.admin-primary-action:disabled,html[data-admin-theme] .admin-portal button.admin-primary-action:disabled,.admin-lightbox button.admin-primary-action:disabled{background:var(--admin-soft)!important;background-image:none!important;color:var(--admin-muted)!important;border:1px dashed var(--admin-line)!important;box-shadow:none!important;opacity:1!important;cursor:not-allowed!important;filter:grayscale(.35)}
 .admin-lightbox button.admin-primary-action:disabled{color:rgba(255,255,255,.62)!important;border-color:rgba(255,255,255,.28)!important;background:rgba(255,255,255,.08)!important}
+
+/* Gallery card hover overlay 30 Dec: full-bleed cover, text on hover/focus, touch always readable. */
+.gallery-hover-card .gallery-hover-overlay{opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .22s ease,transform .22s ease}
+.gallery-hover-card:hover .gallery-hover-overlay,.gallery-hover-card:focus-within .gallery-hover-overlay{opacity:1;transform:translateY(0);pointer-events:auto}
+.gallery-hover-card .gallery-hover-image{transition:transform .35s ease}
+.gallery-hover-card:hover .gallery-hover-image,.gallery-hover-card:focus-within .gallery-hover-image{transform:scale(1.04)}
+@media (hover:none),(pointer:coarse){.gallery-hover-card .gallery-hover-overlay{opacity:1;transform:none;pointer-events:auto}}
+@media (prefers-reduced-motion:reduce){.gallery-hover-card .gallery-hover-overlay,.gallery-hover-card .gallery-hover-image{transition:none}}
