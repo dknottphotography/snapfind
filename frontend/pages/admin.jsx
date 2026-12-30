@@ -215,7 +215,7 @@ function GalleryPinReveal({ label, value, hasPin, galleryName, overlay = false }
       aria-pressed={visible}
       title={unavailable ? `${label} unavailable — set it once in Gallery settings to display it` : `${visible ? "Hide" : "Show"} ${label}`}
       onClick={(event) => { event.preventDefault(); event.stopPropagation(); setVisible((v) => !v); }}
-      className={overlay ? "inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-full border border-[rgba(255,255,255,.35)] bg-[rgba(10,8,9,.55)] px-2.5 py-1 text-[12px] font-bold text-white backdrop-blur-sm transition hover:bg-[rgba(10,8,9,.75)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white" : "inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-full border border-[var(--admin-line)] bg-[var(--admin-surface)] px-2.5 py-1 text-[12px] font-bold text-[var(--admin-text)] transition hover:bg-[var(--admin-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]"}>
+      className={overlay ? "inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] font-bold text-white [text-shadow:0_1px_8px_rgba(0,0,0,.85)] transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white" : "inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] font-bold text-[var(--admin-text)] transition hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]"}>
       <span>{label} {visible ? (value || "set once") : "••••"}</span>
       {visible ? <IconEyeOff size={16} /> : <IconEye size={16} />}
     </button>

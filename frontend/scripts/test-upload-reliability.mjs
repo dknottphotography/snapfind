@@ -213,6 +213,12 @@ assert.match(adminSource, /event\.stopPropagation\(\); setVisible/);
 assert.match(adminSource, /min-h-\[44px\] min-w-\[44px\]/);
 assert.match(adminSource, /IconEyeOff/);
 assert.ok(!adminSource.includes('PIN ••••'));
+// PIN reveal is text + eye only: no pill/background behind it.
+const pinRevealSource = adminSource.slice(adminSource.indexOf("function GalleryPinReveal"), adminSource.indexOf("// QR image"));
+assert.match(pinRevealSource, /border-0 bg-transparent/);
+assert.ok(!pinRevealSource.includes("rounded-full"));
+assert.ok(!pinRevealSource.includes("backdrop-blur"));
+assert.ok(!pinRevealSource.includes("bg-[var(--admin-surface)]"));
 
 // Gallery card hover overlay: full-bleed cover, text on hover/focus/touch.
 assert.match(adminSource, /gallery-hover-card group relative aspect-\[4\/5\]/);
