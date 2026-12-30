@@ -233,9 +233,13 @@ assert.match(globalsSource, /\.gallery-hover-card:hover \.gallery-hover-overlay[
 assert.match(globalsSource, /@media \(hover:none\),\(pointer:coarse\)\{\.gallery-hover-card \.gallery-hover-overlay\{[^}]*pointer-events:none\}\}/);
 assert.match(globalsSource, /\.gallery-hover-card \.gallery-pin-reveal\{pointer-events:auto\}/);
 assert.ok(!globalsSource.includes(".gallery-hover-overlay{opacity:1;transform:none;pointer-events:auto}"));
-// Hover overlay has no black gradient/background/line — text-shadow only.
-assert.match(adminSource, /gallery-hover-overlay pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-transparent/);
-assert.ok(!adminSource.includes("bg-[linear-gradient(to_top,rgba(8,6,7"));
+// Old hover effect: bottom gradient overlay, plain white text, no strong
+// outline/shadow font treatment and no PIN pill background.
+assert.match(adminSource, /gallery-hover-overlay pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-\[linear-gradient\(to_top,rgba\(8,6,7,\.92\)_0%,rgba\(8,6,7,\.78\)_58%,rgba\(8,6,7,0\)_100%\)\]/);
+assert.ok(!adminSource.includes("gallery-overlay-name"));
+assert.ok(!adminSource.includes("gallery-overlay-meta"));
+assert.ok(!globalsSource.includes("gallery-overlay-name"));
+assert.ok(!globalsSource.includes("text-shadow:0 0 2px rgba(0,0,0,.98)"));
 
 // Admin counts: total primary everywhere, ready breakdown only.
 const shareefCounts = {
