@@ -2403,9 +2403,6 @@ export default function AdminPage() {
                   options={GALLERY_SORTS.map(([value, label]) => ({ value, label }))}
                   onChange={pickGallerySort}
                   buttonClassName="rounded-[10px]" className="order-3 shrink-0 sm:order-none" />
-                <span className="hidden text-[12px] font-semibold text-warmgrey xl:inline" aria-hidden="true">
-                  {gallerySort === "name" ? (gallerySortDir === "asc" ? "A → Z" : "Z → A") : gallerySort === "albums" || gallerySort === "images" ? (gallerySortDir === "asc" ? "Fewest first" : "Most first") : (gallerySortDir === "asc" ? "Oldest first" : "Newest first")}
-                </span>
                 <SearchBar className="order-5 min-w-[170px] flex-1 basis-full sm:order-none sm:basis-auto sm:max-w-xs" id="gallery-search" value={gallerySearch}
                   onChange={setGallerySearch} placeholder="Search name or PIN…"
                   resultCount={filteredGalleries.length} totalCount={galleries.length} />
