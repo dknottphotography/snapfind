@@ -46,7 +46,7 @@ export default function CoverImage({
       <img
         src={src}
         alt={alt}
-        loading="lazy"
+        loading="lazy" decoding="async"
         onError={handleError}
         className={`block h-auto w-auto ${naturalClassName} ${className}`}
       />
@@ -58,7 +58,7 @@ export default function CoverImage({
       <img
         src={src}
         alt={alt}
-        loading="lazy"
+        loading="lazy" decoding="async"
         onError={handleError}
         className={`absolute inset-0 h-full w-full object-cover object-[center_18%] ${className}`}
       />
@@ -73,7 +73,7 @@ export default function CoverImage({
         src={src}
         alt=""
         aria-hidden="true"
-        loading="lazy"
+        loading="lazy" decoding="async"
         onError={(e) => { e.currentTarget.style.display = "none"; }}
         className="absolute inset-0 h-full w-full scale-125 object-cover object-[center_18%] blur-xl"
       />
@@ -81,7 +81,7 @@ export default function CoverImage({
       <img
         src={src}
         alt={alt}
-        loading="lazy"
+        loading="lazy" decoding="async"
         onError={handleError}
         className="absolute inset-0 h-full w-full object-contain object-center"
       />

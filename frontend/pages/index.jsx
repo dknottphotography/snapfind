@@ -111,7 +111,7 @@ function ProductFrame() {
               src={PHOTOS.heroThumb}
               alt="Couple portrait in their private gallery"
               className="h-16 w-20 shrink-0 rounded-[12px] object-cover"
-              loading="lazy"
+              loading="lazy" decoding="async"
             />
             <div className="min-w-0">
               <p className="truncate font-serif text-[20px] leading-tight text-ink">
@@ -140,7 +140,7 @@ function ProductFrame() {
               src={PHOTOS.phoneCeremony}
               alt="Couple on a marigold-decorated swing"
               className="mt-3 aspect-[3/2] w-full rounded-[14px] object-cover"
-              loading="lazy"
+              loading="lazy" decoding="async"
             />
             <div className="mt-3 flex flex-wrap justify-center gap-1.5">
               {["Haldi", "Wedding", "Reception"].map((f, i) => (
@@ -175,7 +175,7 @@ function PinGateCard() {
           src={PHOTOS.featureCouple}
           alt="Couple in red traditional wedding attire"
           className="aspect-[4/3] w-full object-cover"
-          loading="lazy"
+          loading="lazy" decoding="async"
         />
         <span className="absolute left-4 top-4 rounded-full bg-ink px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-ivory">
           Private gallery
@@ -259,7 +259,7 @@ function QrCard() {
         Scan here, see <em className="text-wine">your</em> photos
       </p>
       <div className="mx-auto mt-5 w-fit rounded-[18px] border border-hairline bg-white p-3">
-        <img src="/sample-qr.svg" alt="Sample gallery QR code" className="h-36 w-36" loading="lazy" />
+        <img src="/sample-qr.svg" alt="Sample gallery QR code" className="h-36 w-36" loading="lazy" decoding="async" />
       </div>
       <p className="mt-4 font-serif text-[20px] text-ink">Ananya &amp; Rohan</p>
       <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-warmgrey">
@@ -279,7 +279,7 @@ function WhatsAppCard() {
           src={PHOTOS.whatsappCouple}
           alt="Couple photograph shared with the gallery link"
           className="aspect-[4/3] w-full rounded-[10px] object-cover"
-          loading="lazy"
+          loading="lazy" decoding="async"
         />
         <p className="mt-2.5 text-[13px] leading-relaxed text-ink">
           Hi! Your private photo gallery is ready. Open the link and enter
@@ -299,7 +299,7 @@ function DownloadsCard() {
         src={PHOTOS.downloadsCouple}
         alt="Couple portrait ready to download"
         className="aspect-[4/3] w-full object-cover"
-        loading="lazy"
+        loading="lazy" decoding="async"
       />
       <div className="p-6">
         <div className="flex items-center justify-between gap-3">
@@ -607,7 +607,7 @@ export default function Home() {
                     src={s.img}
                     alt={s.alt}
                     className="aspect-[3/2] w-full object-cover transition duration-500 group-hover:scale-[1.03]"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                   />
                   <div className="p-6">
                     <h3 className="font-serif text-[26px] leading-tight">{s.title}</h3>
@@ -629,7 +629,7 @@ export default function Home() {
                     src={o.img}
                     alt={o.alt}
                     className="aspect-[3/2] w-full object-cover"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                   />
                   <figcaption className="absolute bottom-4 left-4 rounded-[16px] bg-white px-4 py-2.5 text-ink">
                     <span className="block font-serif text-[18px] leading-tight">{o.title}</span>
@@ -676,7 +676,7 @@ export default function Home() {
                 src={PHOTOS.eventsGuest}
                 alt="Wedding celebration photograph by Dknott Photography"
                 className="aspect-[4/3] w-full object-cover"
-                loading="lazy"
+                loading="lazy" decoding="async"
               />
               <div className="flex flex-wrap items-center justify-between gap-3 p-6">
                 <div>
@@ -697,11 +697,11 @@ export default function Home() {
         <section className="px-5 py-[100px] sm:px-8">
           <p className="mx-auto max-w-[900px] text-center font-serif text-[34px] leading-[1.35] sm:text-[48px]">
             Shoot the celebration{" "}
-            <img src={PHOTOS.pillHands} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" />
+            <img src={PHOTOS.pillHands} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" decoding="async" />
             , upload once{" "}
-            <img src={PHOTOS.pillRings} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" />
+            <img src={PHOTOS.pillRings} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" decoding="async" />
             , and the couple opens <em className="text-wine">only their</em> gallery{" "}
-            <img src={PHOTOS.pillLights} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" />{" "}
+            <img src={PHOTOS.pillLights} alt="" className="mx-1 inline-block h-[0.95em] w-[1.7em] rounded-full object-cover align-[-0.18em]" loading="lazy" decoding="async" />{" "}
             with a PIN.
           </p>
         </section>
@@ -742,7 +742,7 @@ export default function Home() {
                     src={c.img}
                     alt={c.alt}
                     className="aspect-[3/2] w-full rounded-[18px] object-cover"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                   />
                   <h3 className="mt-5 font-serif text-[28px]">{c.title}</h3>
                   <p className="mt-2 text-[15px] leading-relaxed text-[rgba(250,247,242,0.72)]">
@@ -793,7 +793,7 @@ export default function Home() {
             alt=""
             aria-hidden="true"
             className="absolute inset-0 h-full w-full scale-110 object-cover blur-2xl"
-            loading="lazy"
+            loading="lazy" decoding="async"
           />
           <div aria-hidden="true" className="absolute inset-0 bg-[rgba(250,247,242,0.72)]" />
           <div className="relative mx-auto max-w-site px-5 sm:px-8">
@@ -828,7 +828,7 @@ export default function Home() {
                   src={PHOTOS.pinCover}
                   alt="Couple gallery cover photograph"
                   className="mt-5 aspect-[4/3] w-full rounded-[18px] object-cover"
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                 />
                 <p className="mt-6 text-center text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: theme.muted }}>
                   Gallery by Dknott Photography
@@ -858,7 +858,7 @@ export default function Home() {
                       src={src}
                       alt=""
                       className="aspect-[3/2] w-full rounded-[14px] object-cover"
-                      loading="lazy"
+                      loading="lazy" decoding="async"
                     />
                   ))}
                 </div>
@@ -899,7 +899,7 @@ export default function Home() {
                         alt=""
                         className="mx-auto h-11 w-11 rounded-full border object-cover"
                         style={{ borderColor: theme.line }}
-                        loading="lazy"
+                        loading="lazy" decoding="async"
                       />
                       <p className="mt-2 font-serif text-[20px] leading-tight" style={{ color: theme.accent }}>
                         Dknott
@@ -908,7 +908,7 @@ export default function Home() {
                         src={PHOTOS.pinPhone}
                         alt=""
                         className="mt-4 aspect-[3/2] w-full rounded-[20px] object-cover"
-                        loading="lazy"
+                        loading="lazy" decoding="async"
                       />
                       <p className="mt-4 font-serif text-[26px] leading-tight">
                         Ananya &amp; Rohan

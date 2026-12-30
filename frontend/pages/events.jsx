@@ -300,7 +300,7 @@ export default function EventsPage() {
                     {[PHOTOS.heroGrid1, PHOTOS.heroGrid2, PHOTOS.heroGrid3, PHOTOS.heroGrid4].map(
                       (src, i) => (
                         <span key={i} className="relative block overflow-hidden rounded-[12px]">
-                          <img src={src} alt="" className="aspect-square w-full object-cover" loading="lazy" />
+                          <img src={src} alt="" className="aspect-square w-full object-cover" loading="lazy" decoding="async" />
                           <span className="absolute bottom-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-success text-white">
                             <IconCheck size={11} />
                           </span>
@@ -331,7 +331,7 @@ export default function EventsPage() {
                     src={s.img}
                     alt={s.alt}
                     className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-[1.03]"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                   />
                   <div className="p-6">
                     <h3 className="font-serif text-[26px] leading-tight">{s.title}</h3>
@@ -353,7 +353,7 @@ export default function EventsPage() {
                     src={o.img}
                     alt={o.alt}
                     className="aspect-[3/2] w-full object-cover"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                   />
                   <figcaption className="absolute bottom-4 left-4 rounded-[16px] bg-white px-4 py-2.5 text-ink">
                     <span className="block font-serif text-[18px] leading-tight">{o.title}</span>
@@ -369,11 +369,11 @@ export default function EventsPage() {
         <section className="px-5 pb-[100px] sm:px-8">
           <p className="mx-auto max-w-[900px] text-center font-serif text-[34px] leading-[1.35] sm:text-[48px]">
             Shoot the celebration{" "}
-            <img src={PHOTOS.pillBouquet} alt="" className="mx-1 inline-block h-[1em] w-[1.5em] rounded-full object-cover align-[-0.22em]" loading="lazy" />
+            <img src={PHOTOS.pillBouquet} alt="" className="mx-1 inline-block h-[1em] w-[1.5em] rounded-full object-cover align-[-0.22em]" loading="lazy" decoding="async" />
             , upload once{" "}
-            <img src={PHOTOS.pillHands} alt="" className="mx-1 inline-block h-[1em] w-[1.5em] rounded-full object-cover align-[-0.22em]" loading="lazy" />
+            <img src={PHOTOS.pillHands} alt="" className="mx-1 inline-block h-[1em] w-[1.5em] rounded-full object-cover align-[-0.22em]" loading="lazy" decoding="async" />
             , and every guest gets <em className="text-wine">only their</em> photos{" "}
-            <img src={PHOTOS.pillPortrait} alt="" className="mx-1 inline-block h-[1em] w-[1.5em] rounded-full object-cover align-[-0.22em]" loading="lazy" />{" "}
+            <img src={PHOTOS.pillPortrait} alt="" className="mx-1 inline-block h-[1em] w-[1.5em] rounded-full object-cover align-[-0.22em]" loading="lazy" decoding="async" />{" "}
             in minutes.
           </p>
         </section>
@@ -414,7 +414,7 @@ export default function EventsPage() {
                     src={c.img}
                     alt={c.alt}
                     className="aspect-[3/2] w-full rounded-[18px] object-cover"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                   />
                   <h3 className="mt-5 font-serif text-[28px]">{c.title}</h3>
                   <p className="mt-2 text-[15px] leading-relaxed text-[rgba(250,247,242,0.72)]">
@@ -470,7 +470,7 @@ export default function EventsPage() {
                     src="/sample-qr.svg"
                     alt="Sample event QR code"
                     className="mx-auto mt-5 h-44 w-44 rounded-[16px] bg-white p-2 ring-1 ring-hairline"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                   />
                   <p className="mt-4 font-serif text-[20px]">Ananya &amp; Rohan — Reception</p>
                   <p className="mt-1 text-[12px] font-semibold uppercase tracking-[0.16em] text-warmgrey">
@@ -489,7 +489,7 @@ export default function EventsPage() {
                       src={PHOTOS.selfie}
                       alt="Guest selfie"
                       className="h-16 w-16 rounded-full object-cover ring-2 ring-blush"
-                      loading="lazy"
+                      loading="lazy" decoding="async"
                     />
                     <div>
                       <p className="font-serif text-[22px] leading-tight">Photos of you</p>
@@ -508,7 +508,7 @@ export default function EventsPage() {
                       PHOTOS.matchGrid6,
                     ].map((src, i) => (
                       <span key={i} className="relative block overflow-hidden rounded-[12px]">
-                        <img src={src} alt="" className="aspect-square w-full object-cover" loading="lazy" />
+                        <img src={src} alt="" className="aspect-square w-full object-cover" loading="lazy" decoding="async" />
                         <span className="absolute bottom-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-success text-white">
                           <IconCheck size={11} />
                         </span>
@@ -576,7 +576,7 @@ export default function EventsPage() {
                       src={PHOTOS.whatsappCouple}
                       alt="Couple photograph shared with the event link"
                       className="aspect-[4/3] w-full rounded-[10px] object-cover"
-                      loading="lazy"
+                      loading="lazy" decoding="async"
                     />
                     <p className="mt-2.5 text-[13px] leading-relaxed text-ink">
                       Your reception photos are ready. Open your event link,
@@ -601,7 +601,7 @@ export default function EventsPage() {
                     src={PHOTOS.matchedPhoto}
                     alt="Matched wedding photo of a couple in red traditional attire"
                     className="aspect-[3/2] w-full object-cover"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                   />
                   <div className="p-6">
                     <div className="flex items-center justify-between gap-3">
@@ -724,7 +724,7 @@ export default function EventsPage() {
                         src="/sample-qr.svg"
                         alt="Sample event QR code"
                         className="h-16 w-16 shrink-0 rounded-[12px] bg-white p-1 ring-1 ring-hairline"
-                        loading="lazy"
+                        loading="lazy" decoding="async"
                       />
                       <p className="inline-flex items-start gap-1.5 text-[13px] leading-relaxed text-warmgrey">
                         <span className="mt-0.5 shrink-0 text-wine">
