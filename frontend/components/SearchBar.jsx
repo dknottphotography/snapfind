@@ -49,7 +49,7 @@ export default function SearchBar({
           aria-label={placeholder}
           autoComplete="off"
           maxLength={100}
-          className="h-full min-w-[120px] flex-1 border-0 bg-transparent p-0 text-[15px] leading-none outline-none focus:outline-none focus-visible:outline-none placeholder:text-[var(--admin-muted,var(--ws-muted,#8A7F72))] placeholder:opacity-100 [&::-webkit-search-cancel-button]:hidden"
+          className="min-h-[44px] min-w-[120px] flex-1 border-0 bg-transparent p-0 text-[15px] leading-none outline-none focus:outline-none focus-visible:outline-none placeholder:text-[var(--admin-muted,var(--ws-muted,#8A7F72))] placeholder:opacity-100 [&::-webkit-search-cancel-button]:hidden"
           style={{ color: "inherit", ...inputStyle }}
         />
         {value ? (

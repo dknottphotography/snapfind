@@ -193,7 +193,7 @@ export default function DuplicateReportDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[10001] flex items-end justify-center bg-[rgba(23,18,20,0.72)] p-2 sm:items-center sm:p-4"
+      className="admin-portal fixed inset-0 z-[10001] flex items-end justify-center bg-[rgba(23,18,20,0.72)] p-2 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Duplicate report"

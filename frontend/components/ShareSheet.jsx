@@ -85,7 +85,7 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl, qrC
   const iconBubble = "flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--admin-soft,rgba(82,19,36,0.07))] text-[var(--admin-accent,#7A1E38)]";
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-stretch justify-end bg-[rgba(0,0,0,0.62)]"
+    <div className="admin-portal fixed inset-0 z-[70] flex items-stretch justify-end bg-[rgba(0,0,0,0.62)]"
       role="dialog" aria-modal="true" aria-label={`Share ${title}`}
       onClick={onClose}>
       <div className="h-full w-full max-w-[440px] overflow-y-auto bg-[var(--admin-bg,#FAF7F2)] p-5 text-[var(--admin-text,#21181C)] shadow-float sm:p-6"

@@ -204,7 +204,7 @@ export default function GallerySettings({ gallery, folders, onChanged, onMediaCh
   // Downloads heading on first open). Solid background: section text
   // passing underneath must not show through and fight the message.
   const statusBar = (
-    <div className={`sticky top-2 z-20 mt-4 flex items-center gap-3 rounded-[20px] border px-4 py-2.5 shadow-float sm:rounded-full ${
+    <div className={`relative z-10 mt-4 flex items-center gap-3 rounded-[20px] border px-4 py-2.5 shadow-float sm:rounded-full ${
       noteError ? "border-[rgba(214,69,69,0.45)] bg-[#FDF1F1]" : "border-hairline bg-ivory"}`}>
       <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-gold" : noteError ? "bg-danger" : g.is_live ? "bg-success" : "bg-danger"}`} />
       <p className={`min-w-0 flex-1 break-words text-[13px] font-medium leading-snug ${noteError ? "text-[#B32626]" : "text-ink"}`}
