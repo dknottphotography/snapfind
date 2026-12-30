@@ -65,7 +65,7 @@ export default function EventsAdminPage() {
 
   if (!authChecked) {
     return (
-      <div className="flex min-h-screen items-center justify-center reference-admin text-[var(--admin-muted)]">
+      <div className="reference-admin flex min-h-screen items-center justify-center text-[var(--admin-muted)]" data-admin-theme={adminTheme}>
         Loading…
       </div>
     );
@@ -84,7 +84,7 @@ export default function EventsAdminPage() {
             can find their photos with one selfie instead.
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3.5">
-            <Link href="/event" className="btn-primary">
+            <Link href="/event" className="reference-primary inline-flex min-h-[44px] items-center justify-center rounded-full px-6 text-sm font-semibold transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-accent)]">
               Find my photos
             </Link>
             <button type="button" onClick={handleLogout} className="btn-secondary">
@@ -104,11 +104,11 @@ export default function EventsAdminPage() {
       <div className="reference-admin min-h-screen" data-admin-theme={adminTheme}>
         <StudioHeader dark={adminTheme==="dark"} studioName="Dknott Events Studio" homeHref="/events" onLogout={handleLogout} />
 
-        <main className="mx-auto w-full max-w-[1600px] px-3 pb-12 pt-[76px] sm:px-5">
+        <main className="mx-auto w-full max-w-[1600px] overflow-x-clip px-3 pb-12 pt-[76px] sm:px-5">
           {/* ------- Events studio header (own logout) ------- */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="eyebrow eyebrow-grey">
+              <p className="eyebrow" style={{ color: "var(--admin-muted)" }}>
                 Dknott Events · Photographer studio
               </p>
               <h1
@@ -122,7 +122,7 @@ export default function EventsAdminPage() {
                   return (
                     <>
                       {greet},{" "}
-                      <em className="text-wine">{me?.name?.split(" ")[0] || "Dknott"}.</em>
+                      <em className="text-[var(--admin-accent)]">{me?.name?.split(" ")[0] || "Dknott"}.</em>
                     </>
                   );
                 })()}
@@ -131,7 +131,7 @@ export default function EventsAdminPage() {
                 Create events, upload photos and share the guest QR — guests
                 find only their own photos.
                 {demoAdmin && (
-                  <span className="ml-2.5 rounded-full bg-peach px-2.5 py-0.5 align-middle text-[11px] font-bold uppercase tracking-[0.14em] text-wine">
+                  <span className="ml-2.5 inline-block rounded-full border border-[var(--admin-line)] bg-[var(--admin-soft)] px-2.5 py-0.5 align-middle text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--admin-accent)]">
                     Demo preview
                   </span>
                 )}
@@ -142,7 +142,13 @@ export default function EventsAdminPage() {
                 </p>
               )}
             </div>
-            <div className="flex shrink-0 flex-wrap gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-1 rounded-[12px] border border-[var(--admin-line)] bg-[var(--admin-surface)] p-1 [&>div>div]:grid-cols-2 lg:[&_button]:flex-row lg:[&_button]:gap-1 lg:[&_button]:px-2">
+                <span className="hidden pl-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--admin-muted)] md:inline">
+                  Theme
+                </span>
+                <AdminThemeToggle compact theme={adminTheme} onChange={setAdminTheme} />
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -150,14 +156,14 @@ export default function EventsAdminPage() {
                   el?.scrollIntoView({ behavior: "smooth", block: "center" });
                   el?.focus();
                 }}
-                className="reference-primary min-h-[44px] rounded-[10px] px-3.5 text-sm font-bold"
+                className="reference-primary min-h-[44px] rounded-[10px] px-3.5 text-sm font-bold transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-accent)]"
               >
                 + New event
               </button>
             </div>
           </div>
 
-          <AdminEvents adminTheme={adminTheme} onAdminTheme={setAdminTheme} demoMode={demoAdmin} />
+          <AdminEvents demoMode={demoAdmin} />
         </main>
       </div>
     </>

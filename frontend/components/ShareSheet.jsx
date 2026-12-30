@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IconShare, IconLink, IconQr, IconX, IconCheck } from "./icons";
+import { IconShare, IconLink, IconQr, IconX, IconCheck, IconWhatsApp } from "./icons";
 
 // Share sheet: WhatsApp, copy link, QR download, native share API.
 // Props: open, onClose, title, url, text (full share message incl.
@@ -81,79 +81,79 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl, qrC
     }
   };
   const row =
-    "flex min-h-[56px] w-full items-center gap-3.5 rounded-[10px] border border-[var(--admin-line)] bg-[var(--admin-surface)] px-4 py-3 text-left transition hover:bg-[var(--admin-hover)]";
-  const iconBubble = "flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--admin-soft)] text-[var(--admin-accent)]";
+    "flex min-h-[56px] w-full items-center gap-3.5 rounded-[10px] border border-[var(--admin-line,rgba(82,19,36,0.16))] bg-[var(--admin-surface,#FFFFFF)] px-4 py-3 text-left transition hover:bg-[var(--admin-hover,#F3ECE3)]";
+  const iconBubble = "flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--admin-soft,rgba(82,19,36,0.07))] text-[var(--admin-accent,#7A1E38)]";
 
   return (
     <div className="fixed inset-0 z-[70] flex items-stretch justify-end bg-[rgba(0,0,0,0.62)]"
       role="dialog" aria-modal="true" aria-label={`Share ${title}`}
       onClick={onClose}>
-      <div className="h-full w-full max-w-[440px] overflow-y-auto bg-[var(--admin-bg)] p-5 text-[var(--admin-text)] shadow-float sm:p-6"
+      <div className="h-full w-full max-w-[440px] overflow-y-auto bg-[var(--admin-bg,#FAF7F2)] p-5 text-[var(--admin-text,#21181C)] shadow-float sm:p-6"
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="eyebrow">Share</p>
-            <h2 className="mt-1 truncate text-[20px] font-bold uppercase tracking-[0.03em] leading-tight text-[var(--admin-text)]">{title}</h2>
-            <p className="mt-1 text-[13px] text-[var(--admin-muted)]">Send the link, or print the QR for the venue.</p>
+            <p className="eyebrow" style={{ color: "var(--admin-accent, #7A1E38)" }}>Share</p>
+            <h2 className="mt-1 break-words text-[20px] font-bold uppercase tracking-[0.03em] leading-tight text-[var(--admin-text,#21181C)]">{title}</h2>
+            <p className="mt-1 text-[13px] text-[var(--admin-muted,rgba(33,24,28,0.66))]">Send the link, or print the QR for the venue.</p>
           </div>
           <button type="button" autoFocus onClick={onClose} aria-label="Close share"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--admin-surface)] text-[var(--admin-text)] shadow-soft"><IconX size={18} /></button>
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--admin-surface,#FFFFFF)] text-[var(--admin-text,#21181C)] shadow-soft"><IconX size={18} /></button>
         </div>
-        <p className="mt-4 flex items-center gap-2 break-all rounded-[8px] border border-[var(--admin-line)] bg-[var(--admin-surface)] px-3.5 py-3 text-[13px] text-[var(--admin-muted)]"><IconLink size={15} className="shrink-0 text-wine" />{url}</p>
+        <p className="mt-4 flex items-center gap-2 break-all rounded-[8px] border border-[var(--admin-line,rgba(82,19,36,0.16))] bg-[var(--admin-surface,#FFFFFF)] px-3.5 py-3 text-[13px] text-[var(--admin-muted,rgba(33,24,28,0.66))]"><IconLink size={15} className="shrink-0 text-[var(--admin-accent,#7A1E38)]" />{url}</p>
         <div className="mt-4 space-y-2">
           <a className={row} target="_blank" rel="noreferrer"
             href={`https://wa.me/?text=${encodeURIComponent(message)}`}>
-            <span className={iconBubble}><IconShare size={18} /></span>
-            <span><span className="block text-sm font-bold text-[var(--admin-text)]">WhatsApp</span>
-            <span className="block text-[12.5px] text-[var(--admin-muted)]">{extras ? `Link + ${extras}, ready to send` : "Link only, ready to send"}</span></span>
+            <span className={iconBubble}><IconWhatsApp size={19} /></span>
+            <span><span className="block text-sm font-bold text-[var(--admin-text,#21181C)]">WhatsApp</span>
+            <span className="block text-[12.5px] text-[var(--admin-muted,rgba(33,24,28,0.66))]">{extras ? `Link + ${extras}, ready to send` : "Link only, ready to send"}</span></span>
           </a>
           <button type="button" className={row} onClick={copy}>
             <span className={iconBubble}>{copied ? <IconCheck size={18} /> : <IconLink size={18} />}</span>
-            <span><span className="block text-sm font-bold text-[var(--admin-text)]">{copied ? "Copied" : extras ? `Copy link + ${extras}` : "Copy link"}</span>
-            <span className="block text-[12.5px] text-[var(--admin-muted)]">{extras ? "Full message, ready to paste" : "Paste it anywhere"}</span></span>
+            <span><span className="block text-sm font-bold text-[var(--admin-text,#21181C)]">{copied ? "Copied" : extras ? `Copy link + ${extras}` : "Copy link"}</span>
+            <span className="block text-[12.5px] text-[var(--admin-muted,rgba(33,24,28,0.66))]">{extras ? "Full message, ready to paste" : "Paste it anywhere"}</span></span>
           </button>
           {qrUrl && (
             <>
-              <div className="rounded-[10px] border border-[var(--admin-line)] bg-[var(--admin-surface)] p-4 text-center">
+              <div className="rounded-[10px] border border-[var(--admin-line,rgba(82,19,36,0.16))] bg-[var(--admin-surface,#FFFFFF)] p-4 text-center">
                 {qrFailed ? (
-                  <p className="mx-auto flex h-44 w-44 items-center justify-center rounded-[8px] bg-[var(--admin-surface)] p-4 text-[12.5px] font-medium text-[var(--admin-muted)]">
+                  <p className="mx-auto flex h-44 w-44 items-center justify-center rounded-[8px] bg-[var(--admin-surface,#FFFFFF)] p-4 text-[12.5px] font-medium text-[var(--admin-muted,rgba(33,24,28,0.66))]">
                     QR preview unavailable — copy the link above instead.
                   </p>
                 ) : (
                   <img src={qrUrl} alt={`QR code for ${title}`}
                     onError={() => setQrFailed(true)}
-                    className="mx-auto h-44 w-44" />
+                    className="mx-auto h-44 w-44 rounded-[8px] bg-white p-2" />
                 )}
-                <p className="mt-2 font-serif text-lg text-[var(--admin-text)]">{title}</p>
-                <p className="text-[12px] text-[var(--admin-muted)]">{qrCaption}</p>
+                <p className="mt-2 font-serif text-lg text-[var(--admin-text,#21181C)]">{title}</p>
+                <p className="text-[12px] text-[var(--admin-muted,rgba(33,24,28,0.66))]">{qrCaption}</p>
               </div>
               <a className={row} href={qrUrl} download>
                 <span className={iconBubble}><IconQr size={18} /></span>
-                <span><span className="block text-sm font-bold text-[var(--admin-text)]">Download QR code</span>
-                <span className="block text-[12.5px] text-[var(--admin-muted)]">For standee / table card print</span></span>
+                <span><span className="block text-sm font-bold text-[var(--admin-text,#21181C)]">Download QR code</span>
+                <span className="block text-[12.5px] text-[var(--admin-muted,rgba(33,24,28,0.66))]">For standee / table card print</span></span>
               </a>
             </>
           )}
           <button type="button" className={row} onClick={nativeShare}
             aria-expanded={moreOpen} aria-controls="share-more-options">
             <span className={iconBubble}><IconShare size={18} /></span>
-            <span><span className="block text-sm font-bold text-[var(--admin-text)]">More options…</span>
-            <span className="block text-[12.5px] text-[var(--admin-muted)]">Email, SMS, Copy and other apps</span></span>
+            <span><span className="block text-sm font-bold text-[var(--admin-text,#21181C)]">More options…</span>
+            <span className="block text-[12.5px] text-[var(--admin-muted,rgba(33,24,28,0.66))]">Email, SMS, Copy and other apps</span></span>
           </button>
           {moreOpen && (
             <div ref={moreRef} id="share-more-options" role="status" aria-live="polite"
-              className="rounded-[10px] border border-[#E5CBD2] bg-wine-soft p-4">
-              <p className="text-sm font-bold text-[var(--admin-text)]">More options</p>
-              <p className="mt-1 text-[13px] leading-relaxed text-[var(--admin-muted)]">
+              className="rounded-[10px] border border-[var(--admin-line,rgba(82,19,36,0.16))] bg-[var(--admin-soft,rgba(82,19,36,0.07))] p-4">
+              <p className="text-sm font-bold text-[var(--admin-text,#21181C)]">More options</p>
+              <p className="mt-1 text-[13px] leading-relaxed text-[var(--admin-muted,rgba(33,24,28,0.66))]">
                 {note || "Choose Email, SMS, or Copy."}
               </p>
               <div className="mt-3 grid grid-cols-3 gap-2">
-                <a className="flex min-h-[48px] items-center justify-center rounded-full bg-[var(--admin-surface)] px-3 text-sm font-bold text-wine shadow-soft"
+                <a className="flex min-h-[48px] items-center justify-center rounded-full bg-[var(--admin-surface,#FFFFFF)] px-3 text-sm font-bold text-[var(--admin-accent,#7A1E38)] shadow-soft"
                   href={`mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(message)}`}>Email</a>
-                <a className="flex min-h-[48px] items-center justify-center rounded-full bg-[var(--admin-surface)] px-3 text-sm font-bold text-wine shadow-soft"
+                <a className="flex min-h-[48px] items-center justify-center rounded-full bg-[var(--admin-surface,#FFFFFF)] px-3 text-sm font-bold text-[var(--admin-accent,#7A1E38)] shadow-soft"
                   href={`sms:?&body=${encodeURIComponent(message)}`}>SMS</a>
                 <button type="button"
-                  className="flex min-h-[48px] items-center justify-center rounded-full bg-wine px-3 text-sm font-bold text-white shadow-soft"
+                  className="flex min-h-[48px] items-center justify-center rounded-full bg-[var(--admin-primary-bg,#521324)] px-3 text-sm font-bold text-[var(--admin-on-primary,#FAF7F2)] shadow-soft transition hover:opacity-90"
                   onClick={() => copy("Message copied — paste it in any app.")}>
                   {copied ? "Copied" : "Copy"}
                 </button>
@@ -161,7 +161,7 @@ export default function ShareSheet({ open, onClose, title, url, text, qrUrl, qrC
             </div>
           )}
         </div>
-        {!moreOpen && note && <p className="mt-3 text-[13px] text-wine" role="status" aria-live="polite">{note}</p>}
+        {!moreOpen && note && <p className="mt-3 text-[13px] font-medium text-[var(--admin-accent,#7A1E38)]" role="status" aria-live="polite">{note}</p>}
       </div>
     </div>
   );

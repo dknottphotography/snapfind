@@ -37,9 +37,9 @@ export function mediaHeightRatio(item, learned) {
   if (item.media_type === "video") return 0.75;
   const w = Number(item.width) || 0;
   const h = Number(item.height) || 0;
-  if (w > 0 && h > 0) return Math.min(3, Math.max(0.25, h / w));
+  if (w > 0 && h > 0) return Math.min(2.2, Math.max(0.8, h / w));
   const r = Number(item.aspect_ratio) || learned?.[item.id];
-  if (r > 0) return Math.min(3, Math.max(0.25, r));
+  if (r > 0) return Math.min(2.2, Math.max(0.8, r));
   return 1.25; // wedding galleries are mostly portrait
 }
 

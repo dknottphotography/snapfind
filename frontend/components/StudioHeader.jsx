@@ -19,7 +19,7 @@ export default function StudioHeader({ studioName, homeHref, onLogout, dark=fals
           </span>
         </Link>
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <InstallApp variant="header" />
+          <InstallApp variant="header" dark={dark} />
           <button
             type="button"
             onClick={onLogout}

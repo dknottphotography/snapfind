@@ -17,7 +17,7 @@ import DpCropEditor, { DpCropPreview } from "../components/DpCrop";
 import MasonryGrid, { mediaHeightRatio, useLearnedRatios } from "../components/MasonryGrid";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
-import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX, IconImage, IconQr, IconUsers } from "../components/icons";
+import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX, IconImage, IconQr, IconUsers, IconWhatsApp } from "../components/icons";
 import {
   getToken,
   clearAuth,
@@ -175,7 +175,7 @@ function GalleryCardCover({ gallery, variant = "grid", children = null }) {
       ? "relative block aspect-[16/10] overflow-hidden bg-[var(--admin-hover)]"
       : "relative block shrink-0 overflow-hidden rounded-[14px] bg-[linear-gradient(135deg,#521324,#8A4B5E)] sm:rounded-[16px]"}>
       <img src={src} alt="" loading="lazy" onError={onError}
-        className={variant === "grid" ? "block h-full w-full object-cover" : "block h-auto w-auto max-h-14 max-w-[72px] sm:max-h-16 sm:max-w-24"} />
+        className={variant === "grid" ? "block h-full w-full object-cover object-[center_18%]" : "block h-auto w-auto max-h-14 max-w-[72px] sm:max-h-16 sm:max-w-24"} />
       {children}
     </span>
   );
@@ -2137,7 +2137,7 @@ export default function AdminPage() {
                             style={{ color: "var(--ws-text)", backgroundColor: "var(--ws-card)", borderColor: "var(--ws-line)" }} />
                           <button type="submit" aria-label="Create gallery"
                             disabled={galleryCreating || !newGalleryName.trim()}
-                            className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1 rounded-[8px] px-4 text-sm font-bold transition disabled:opacity-40"
+                            className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1 rounded-[8px] px-4 text-sm font-bold transition disabled:opacity-70"
                             style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}>
                             {galleryCreating ? "Creating…" : "+ Create"}
                           </button>
@@ -2157,13 +2157,13 @@ export default function AdminPage() {
 
         <div className="mx-auto grid w-full max-w-[1920px] grid-cols-[minmax(0,1fr)] gap-3 px-3 pb-12 pt-[76px] sm:px-5 sm:pt-[76px] lg:grid-cols-[72px_minmax(0,1fr)] lg:gap-3 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="relative z-30 min-w-0 lg:sticky lg:top-[76px] lg:min-h-[540px] lg:w-[72px] lg:shrink-0 lg:self-start">
+          <aside className="sticky top-[56px] z-30 min-w-0 rounded-[12px] border border-[var(--admin-line)] bg-[var(--admin-bg)] p-1.5 lg:top-[76px] lg:min-h-[540px] lg:w-[72px] lg:shrink-0 lg:self-start lg:border-0 lg:bg-transparent lg:p-0">
             {/* Fixed 64px rail: no hover expansion, transition or
               backdrop — it cannot stick, overlay or reflow the grid
               while uploads saturate the main thread. Labels are
               native title tooltips on desktop; chips keep labels
               on mobile. Pointer events pause during upload. */}
-            <nav aria-label="Studio" aria-disabled={galleryUploading || undefined} className={`-mx-3 flex snap-x snap-proximity items-center gap-1.5 overflow-x-auto px-3 pb-1 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:w-[72px] lg:snap-none lg:flex-col lg:items-stretch lg:overflow-visible lg:rounded-[12px] lg:border lg:border-[var(--admin-line)] lg:bg-[var(--admin-surface)] lg:p-1.5 ${galleryUploading ? "pointer-events-none" : ""}`}>
+            <nav aria-label="Studio" aria-disabled={galleryUploading || undefined} className={`flex flex-wrap items-center gap-1.5 lg:w-[72px] lg:flex-col lg:items-stretch lg:flex-nowrap lg:rounded-[12px] lg:border lg:border-[var(--admin-line)] lg:bg-[var(--admin-surface)] lg:p-1.5 ${galleryUploading ? "pointer-events-none" : ""}`}>
               {[
                 {
                   head: "Workspace",
@@ -2175,6 +2175,16 @@ export default function AdminPage() {
                         setTab("gallery");
                         setTimeout(() => document.getElementById("your-galleries")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
                       },
+                    },
+                  ],
+                },
+                {
+                  head: "Events",
+                  items: [
+                    {
+                      label: "Events", icon: <IconImage size={19} />,
+                      active: false,
+                      onClick: () => router.push(router.query.demo === "1" ? "/events-admin?demo=1" : "/events-admin"),
                     },
                   ],
                 },
@@ -2191,7 +2201,7 @@ export default function AdminPage() {
                       },
                     },
                     {
-                      label: "WhatsApp", icon: <IconShare size={19} />,
+                      label: "WhatsApp", icon: <IconWhatsApp size={19} />,
                       active: false,
                       onClick: () => {
                         if (!selectedGallery) { setTab("gallery"); setError("Select a gallery first — then WhatsApp opens its ready-to-send message."); setTimeout(() => document.getElementById("your-galleries")?.scrollIntoView({ behavior: "smooth" }), 60); return; }
@@ -2237,7 +2247,7 @@ export default function AdminPage() {
                       aria-expanded={item.dialog ? (item.label === "Logo settings" ? logoOpen : settingsOpen) : undefined}
                       className={`flex min-h-[44px] shrink-0 snap-start items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-2.5 py-2 text-[12.5px] lg:w-full lg:justify-center lg:gap-0 lg:snap-align-none lg:shrink lg:border-0 lg:px-0 ${
                         item.active
-                          ? "border-[rgba(250,247,242,0.2)] bg-[var(--admin-text)] font-semibold text-[#171214]"
+                          ? "admin-active font-semibold"
                           : "border-[var(--admin-line)] bg-[var(--admin-surface)] font-medium text-[var(--admin-text)] hover:bg-[var(--admin-hover)] lg:bg-transparent"
                       }`}
                     >
@@ -2256,8 +2266,8 @@ export default function AdminPage() {
                   <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-wine text-sm font-bold text-ivory">
                     {(me?.name || "D").trim().charAt(0).toUpperCase()}
                   </span>
-                  <span className="min-w-0 whitespace-nowrap text-sm text-warmgrey lg:hidden">
-                    <span className="block truncate font-semibold text-ink">{me?.name}</span>
+                  <span className="min-w-0 max-w-[180px] text-sm text-[var(--admin-muted)] lg:hidden">
+                    <span className="block truncate font-semibold text-[var(--admin-text)]">{me?.name || "Admin"}</span>
                     {me?.email ? <span className="block max-w-[150px] truncate text-[13px]">{me.email}</span> : null}
                   </span>
                 </div>
@@ -2338,7 +2348,7 @@ export default function AdminPage() {
                   {[["list", "List view", "☰"], ["grid", "Grid view", "▦"]].map(([v, label, glyph]) => (
                     <button key={v} type="button" aria-label={label} aria-pressed={galleriesView === v}
                       onClick={() => pickGalleriesView(v)}
-                      className={`flex h-11 w-11 items-center justify-center rounded-[8px] text-[15px] transition ${galleriesView === v ? "bg-[var(--admin-text)] font-bold text-[#171214]" : "text-[var(--admin-muted)] hover:text-[var(--admin-text)]"}`}>
+                      className={`flex h-11 w-11 items-center justify-center rounded-[8px] text-[15px] transition ${galleriesView === v ? "admin-active font-bold" : "text-[var(--admin-muted)] hover:text-[var(--admin-text)]"}`}>
                       {glyph}
                     </button>
                   ))}
@@ -2373,10 +2383,10 @@ export default function AdminPage() {
                       onClick={() => { setSelectedGalleryId(g.id); setGalleryFolderFilter("All"); setMediaSearch("");
                         setTimeout(() => document.getElementById("gallery-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }}
                       className={`group overflow-hidden rounded-[8px] border bg-[var(--admin-surface)] text-left transition hover:bg-[var(--admin-hover)] ${
-                        selected ? "border-[rgba(250,247,242,0.75)] ring-1 ring-[rgba(250,247,242,0.75)]" : "border-[var(--admin-line)] hover:border-[rgba(250,247,242,0.28)]"}`}>
+                        selected ? "border-[var(--admin-accent)] ring-1 ring-[var(--admin-accent)]" : "border-[var(--admin-line)] hover:border-[var(--admin-accent)]"}`}>
                       <GalleryCardCover gallery={g} variant="grid">
                         <span className="absolute right-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[10.5px] font-bold text-white">{status}</span>
-                        {selected && <span className="absolute left-2 top-2 rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ivory">Open</span>}
+                        {selected && <span className="absolute left-2 top-2 rounded-full bg-[var(--admin-primary-bg)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--admin-on-primary)]">Open</span>}
                       </GalleryCardCover>
                       <span className="block px-2 py-2">
                         <span className="block truncate text-[11px] font-bold uppercase tracking-[0.04em]" title={g.name}>{g.name}</span>
@@ -2387,8 +2397,8 @@ export default function AdminPage() {
                           )}
                         </span>
                         <span className="mt-1 block text-[12px] font-semibold" style={{ color: "var(--admin-text)" }}>
-                          {g.pin_display ? `PIN ${g.pin_display}` : g.has_passcode ? "PIN ••••" : "No PIN yet"}
-                          {g.guest_pin_display ? ` · Guest ${g.guest_pin_display}` : ""}
+                          {g.has_passcode || g.pin_display ? "PIN ••••" : "No PIN yet"}
+                          {g.guest_pin_display ? " · Guest PIN ••••" : ""}
                         </span>
                       </span>
                     </button>
@@ -2430,10 +2440,10 @@ export default function AdminPage() {
                     <>
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-white px-2.5 py-1 text-xs font-bold" style={{ color: PAPER }}>
                         <span className="text-wine"><IconLock size={13} /></span>
-                        {g.pin_display ? `PIN ${g.pin_display}` : g.has_passcode ? "PIN ••••" : "No PIN yet"}
+                        {g.has_passcode || g.pin_display ? "PIN ••••" : "No PIN yet"}
                       </span>
                       <span className="inline-flex items-center rounded-full border border-hairline bg-white px-2.5 py-1 text-xs font-semibold" style={{ color: g.guest_pin_display ? PAPER : MUTED }}>
-                        {g.guest_pin_display ? `Guest ${g.guest_pin_display}` : "Guest PIN off"}
+                        {g.guest_pin_display ? "Guest PIN ••••" : "Guest PIN off"}
                       </span>
                     </>
                   );
@@ -2469,7 +2479,7 @@ export default function AdminPage() {
                             {g.name}
                           </span>
                           {selected && (
-                            <span className="shrink-0 rounded-full bg-wine px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-ivory">
+                            <span className="shrink-0 rounded-full bg-[var(--admin-primary-bg)] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--admin-on-primary)]">
                               Open
                             </span>
                           )}
@@ -2504,7 +2514,7 @@ export default function AdminPage() {
                       <span aria-hidden="true"
                         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition ${
                           selected
-                            ? "border-wine bg-wine text-ivory"
+                            ? "border-wine bg-[var(--admin-primary-bg)] text-[var(--admin-on-primary)]"
                             : "border-hairline bg-white text-wine group-hover:border-[#CFC2B2]"
                         }`}>
                         <IconChevronRight size={18} />
@@ -2546,11 +2556,12 @@ export default function AdminPage() {
                   )}
                   {/* ticket card — dark premium: deep panel, paper text,
                       teal accents, same ticket shape (notches + dashed stub) */}
-                  <div
-                    id="gallery-share"
-                    className="flex scroll-mt-24 flex-col overflow-visible rounded-[20px] sm:flex-row"
-                    style={panelStyle}
-                  >
+                  <details id="gallery-share" className="scroll-mt-24 overflow-hidden rounded-[10px] border border-[var(--admin-line)] bg-[var(--admin-surface)]">
+                    <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-sm font-bold text-[var(--admin-text)] [&::-webkit-details-marker]:hidden">
+                      <span className="min-w-0 truncate">Gallery link, PIN, QR &amp; cover</span>
+                      <span className="shrink-0 text-[12px] font-semibold text-[var(--admin-muted)]">Show / hide</span>
+                    </summary>
+                  <div className="flex flex-col overflow-visible sm:flex-row" style={panelStyle}>
                     <div className="min-w-0 flex-1 p-5 sm:p-7">
                       {renameEditing ? (
                         <form onSubmit={handleRenameGallery} className="flex flex-wrap items-center gap-2">
@@ -2673,10 +2684,6 @@ export default function AdminPage() {
                         </>
                       )}
 
-                      <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
-                        title={selectedGallery.name} url={shareUrlFor(selectedGallery)}
-                        text={whatsappShareText(selectedGallery)}
-                        qrUrl={galleryQrUrl(selectedGallery.slug)} />
                       {canEditGallery && (
                       <form onSubmit={handleSavePasscode} className="mt-6">
                         <label
@@ -2848,6 +2855,11 @@ export default function AdminPage() {
                       )}
                     </div>
                   </div>
+                  </details>
+                  <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)}
+                    title={selectedGallery.name} url={shareUrlFor(selectedGallery)}
+                    text={whatsappShareText(selectedGallery)}
+                    qrUrl={galleryQrUrl(selectedGallery.slug)} />
 
                   {/* Control room (PINs/downloads/insights/team) opens
                       from "Gallery settings" in the left workspace
@@ -2995,7 +3007,7 @@ export default function AdminPage() {
                         onPick={(f) => { setGalleryFolderFilter(f); setMediaSearch(""); }} />
                     )}
                     {detailTab !== "insights" && (
-                      <div className="scrollbar-hide -mx-2.5 mt-2 flex gap-2 overflow-x-auto px-2.5 pb-1.5 pt-1.5 [scroll-padding-inline:10px] sm:-mx-3 sm:px-3 sm:[scroll-padding-inline:12px]" aria-label="Albums">
+                      <div className="admin-scroll-fade -mx-2.5 mt-2 flex gap-2 overflow-x-auto px-2.5 pb-2 pt-1.5 [scroll-padding-inline:10px] sm:-mx-3 sm:px-3 sm:[scroll-padding-inline:12px]" aria-label="Albums">
                         {canEditGallery && (
                         <button type="button"
                           onClick={() => document.getElementById("new-album-name")?.focus()}
@@ -3013,7 +3025,7 @@ export default function AdminPage() {
                           return (
                             <button key={f} type="button" aria-pressed={active}
                               onClick={() => { setGalleryFolderFilter(f); setDetailTab("albums"); setDiffuseNonce((n) => n + 1); }}
-                              className={`relative block h-[68px] w-[132px] shrink-0 overflow-hidden rounded-[8px] text-left transition sm:w-[148px] ${active ? "ring-2 ring-[var(--admin-text)]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
+                              className={`relative block h-[76px] w-[152px] shrink-0 overflow-hidden rounded-[8px] text-left transition sm:w-[168px] ${active ? "ring-2 ring-[var(--admin-accent)]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
                               <span className="relative block h-full [background:var(--ws-btn)]">
                                 {cover && <CoverImage src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} fallbackSrc={cover.clean_url || null} />}
                                 {meta.locked && (
@@ -3021,7 +3033,7 @@ export default function AdminPage() {
                                     <IconLock size={11}/> Locked
                                   </span>)}
                                 <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(23,18,20,0.72))] px-2.5 pb-1.5 pt-5">
-                                  <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-white">{f}</span>
+                                  <span className="block break-words text-[11px] font-bold uppercase leading-tight tracking-wide text-white">{f}</span>
                                   <span className="block text-[11px] text-[rgba(255,255,255,0.85)]">{albumCount(f)} photo{albumCount(f) === 1 ? "" : "s"}</span>
                                 </span>
                               </span>
@@ -3300,7 +3312,7 @@ export default function AdminPage() {
                             </button>
                           );
                         })()}
-                        <span className="relative ml-auto">
+                        <span className="relative ml-auto flex flex-wrap items-center justify-end gap-1">
                           <button type="button" className={tb} aria-haspopup="menu" aria-expanded={albumMenuOpen}
                             disabled={activeFolderFilter === "All"}
                             title={activeFolderFilter === "All" ? "Select an album first" : `Album menu for ${activeFolderFilter}`}
@@ -3308,7 +3320,7 @@ export default function AdminPage() {
                             Album Settings ▾
                           </button>
                           {activeFolderFilter === "All" && (
-                            <span className="ml-1 text-[12.5px] font-medium text-[var(--ws-muted)]">Select an album first</span>
+                            <span className="text-[12.5px] font-medium text-[var(--ws-muted)]">Select an album first</span>
                           )}
                           {albumMenuOpen && activeFolderFilter !== "All" && (
                             <span role="menu" aria-label={`Album menu for ${activeFolderFilter}`}
@@ -3417,14 +3429,14 @@ export default function AdminPage() {
                     {rearrangeMode && detailTab !== "insights" ? (
                       <section aria-label="Rearrange photos" className="mt-3">
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="min-w-0 flex-1 truncate text-xs text-[var(--ws-muted)]">Galleries / {selectedGallery.name} / {activeFolderFilter}</p>
+                          <p className="min-w-[180px] flex-1 break-words text-xs font-semibold text-[var(--admin-text)]">Galleries / {selectedGallery.name} / {activeFolderFilter}</p>
                           <button type="button" className="min-h-[44px] rounded-[8px] px-3 text-sm font-semibold hover:bg-[var(--ws-soft)]" onClick={()=>setRearrangeMode(false)}>Cancel</button>
                           <button type="button" disabled={rearrangeBusy} className="min-h-[44px] rounded-[8px] bg-[var(--admin-primary-bg)] px-4 text-sm font-bold text-[var(--admin-on-primary)] disabled:opacity-50"
                             onClick={async()=>{ if(demoBlocked("rearranging photos")){setRearrangeMode(false);return;} setRearrangeBusy(true); try{ await reorderGalleryMedia(selectedGalleryId,rearrangeIds); const rank=new Map(rearrangeIds.map((id,i)=>[id,i])); setGalleryMedia((prev)=>[...prev].sort((a,b)=>(rank.get(a.id)??9999)-(rank.get(b.id)??9999))); setRearrangeMode(false); showAdminToast("Order saved."); }catch(e){setError(e.message);}finally{setRearrangeBusy(false);} }}>
                             {rearrangeBusy?"Saving…":"Save Changes"}
                           </button>
                         </div>
-                        <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-8 xl:grid-cols-10">
+                        <div className="mt-3 grid grid-cols-2 gap-2 min-[480px]:grid-cols-3 sm:grid-cols-5 lg:grid-cols-8 xl:grid-cols-10">
                           {rearrangeIds.map((id,index)=>{ const m=visibleGalleryMedia.find((x)=>x.id===id); if(!m)return null; const move=(to)=>setRearrangeIds((prev)=>{const next=[...prev]; const [x]=next.splice(index,1); next.splice(Math.max(0,Math.min(next.length,to)),0,x); return next;}); return (
                             <div key={id} draggable onDragStart={()=>{dragMediaIdRef.current=id;}} onDragOver={(e)=>e.preventDefault()} onDrop={(e)=>{e.preventDefault(); const from=rearrangeIds.indexOf(dragMediaIdRef.current); if(from>=0&&from!==index){const next=[...rearrangeIds]; const [x]=next.splice(from,1); next.splice(index,0,x); setRearrangeIds(next);}}}
                               className="overflow-hidden rounded-[8px] bg-[var(--admin-surface)] ring-1 ring-[var(--admin-line)]">
@@ -3432,9 +3444,9 @@ export default function AdminPage() {
                                 (m.display_url||m.url) ? <img src={m.display_url||m.url} alt="" loading="lazy" className="aspect-[3/4] w-full object-cover"/> :
                                 <div className="flex aspect-[3/4] items-center justify-center p-2 text-center text-[11px] text-[var(--ws-muted)]">{m.status}</div>}
                               <div className="flex items-center gap-1 p-1">
-                                <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--ws-muted)]">{m.filename}</span>
-                                <button type="button" aria-label={`Move ${m.filename} earlier`} disabled={index===0} onClick={()=>move(index-1)} className="flex h-11 w-8 items-center justify-center rounded-[6px] hover:bg-[var(--ws-soft)] disabled:opacity-30">‹</button>
-                                <button type="button" aria-label={`Move ${m.filename} later`} disabled={index===rearrangeIds.length-1} onClick={()=>move(index+1)} className="flex h-11 w-8 items-center justify-center rounded-[6px] hover:bg-[var(--ws-soft)] disabled:opacity-30">›</button>
+                                <span title={m.filename} className="min-w-0 flex-1 break-all text-[11px] font-semibold leading-tight text-[var(--admin-text)]">{m.filename}</span>
+                                <button type="button" aria-label={`Move ${m.filename} earlier`} disabled={index===0} onClick={()=>move(index-1)} className="flex h-11 w-9 shrink-0 items-center justify-center rounded-[6px] bg-[var(--admin-soft)] text-lg font-bold text-[var(--admin-text)] hover:bg-[var(--admin-hover)] disabled:opacity-30">‹</button>
+                                <button type="button" aria-label={`Move ${m.filename} later`} disabled={index===rearrangeIds.length-1} onClick={()=>move(index+1)} className="flex h-11 w-9 shrink-0 items-center justify-center rounded-[6px] bg-[var(--admin-soft)] text-lg font-bold text-[var(--admin-text)] hover:bg-[var(--admin-hover)] disabled:opacity-30">›</button>
                               </div>
                             </div>);})}
                         </div>
@@ -3657,7 +3669,7 @@ export default function AdminPage() {
                                 onLoad={(e) => learnMediaRatio(m, e)}
                                 style={brokenPreviewIds.has(m.id) ? undefined : { aspectRatio: `1 / ${mediaHeightRatio(m, mediaRatios)}` }}
                                 onError={() => handlePreviewError(m)}
-                                className={`block w-full cursor-pointer bg-[var(--admin-hover)] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
+                                className={`block w-full cursor-pointer bg-[var(--admin-hover)] object-cover object-[center_18%] outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
                                 loading="lazy"
                                 decoding="async"
                               />
@@ -3722,7 +3734,7 @@ export default function AdminPage() {
                               onClick={() => setMenuItem(m)}
                               aria-label={`Settings for ${m.filename}`}
                               title="Photo settings"
-                              className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold leading-none text-white transition hover:opacity-90 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                              className="absolute right-2 top-2 flex h-10 w-10 items-center justify-center rounded-full text-base font-bold leading-none text-white transition hover:opacity-90 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
                               style={{ backgroundColor: "rgba(23,18,20,0.72)" }}
                             >
                               ⋯
@@ -3946,11 +3958,11 @@ export default function AdminPage() {
                     {viewerItem &&
                       createPortal(
                         <div
-                          className="reference-admin fixed inset-0 z-[9999] flex flex-col bg-[#111111]"
+                          className="reference-admin fixed inset-0 z-[9999] flex flex-col bg-[#111111] text-[#faf7f2]" data-admin-theme="dark"
                           role="dialog"
                           aria-modal="true"
                         >
-                          <div className="scrollbar-hide flex items-center gap-1 overflow-x-auto px-3 pt-2" aria-label="Albums">
+                          <div className="admin-scroll-fade flex items-center gap-1 overflow-x-auto px-3 pt-2" aria-label="Albums">
                             {galleryFoldersPresent.map((f)=>(<button key={f} type="button" aria-pressed={activeFolderFilter===f}
                               onClick={()=>{setGalleryFolderFilter(f);setViewerIndex(null);}}
                               className={`min-h-[44px] shrink-0 rounded-[7px] px-3 text-[11px] font-bold uppercase tracking-wide ${activeFolderFilter===f?"bg-[var(--admin-primary-bg)] text-[var(--admin-on-primary)]":"text-[var(--admin-muted)] hover:bg-[var(--admin-soft)]"}`}>{f} <span className="opacity-60">{albumCount(f)}</span></button>))}
@@ -4026,7 +4038,7 @@ export default function AdminPage() {
                             </button>
                           </div>
                           <div
-                            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-14 pb-2 max-sm:px-2" style={{transform:`scale(${viewerZoom})`}}
+                            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-14 pb-2 max-sm:px-12"
                             onClick={(e) => e.stopPropagation()}
                             onTouchStart={(e) => { e.currentTarget.dataset.touchX = e.touches[0].clientX; }}
                             onTouchEnd={(e) => {
@@ -4037,6 +4049,7 @@ export default function AdminPage() {
                               else setViewerIndex((i) => Math.max(0, (i ?? 0) - 1));
                             }}
                           >
+                            <div className="flex max-h-full max-w-full items-center justify-center" style={{transform:`scale(${viewerZoom})`}}>
                             {viewerItem.media_type === "video" ? (
                               <video
                                 key={viewerItem.id}
@@ -4052,6 +4065,7 @@ export default function AdminPage() {
                                 fallbackSrc={brokenPreviewIds.has(viewerItem.id) ? viewerItem.clean_url : ""}
                                 onError={() => handlePreviewError(viewerItem)} />
                             )}
+                            </div>
                             <button
                               type="button"
                               aria-label="Previous"
@@ -4059,7 +4073,7 @@ export default function AdminPage() {
                               onClick={() =>
                                 setViewerIndex((i) => Math.max(0, i - 1))
                               }
-                              className="absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-2xl disabled:opacity-30 max-sm:left-1"
+                              className="absolute left-3 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-2xl disabled:opacity-30 max-sm:left-1"
                               style={{
                                 backgroundColor: "rgba(255,255,255,0.18)",
                                 color: "#ffffff",
@@ -4081,7 +4095,7 @@ export default function AdminPage() {
                                   )
                                 )
                               }
-                              className="absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-2xl disabled:opacity-30 max-sm:right-1"
+                              className="absolute right-3 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-2xl disabled:opacity-30 max-sm:right-1"
                               style={{
                                 backgroundColor: "rgba(255,255,255,0.18)",
                                 color: "#ffffff",
@@ -4093,9 +4107,9 @@ export default function AdminPage() {
                           <div className="flex items-center gap-3 px-3 pb-1 text-[11px] text-[var(--admin-muted)]">
                             <span className="min-w-0 flex-1 truncate">{viewerItem.filename} · {viewerItem.folder||"General"}</span>
                             <span>{viewerIndex+1} / {visibleGalleryMedia.length}</span>
-                            <label className="flex items-center gap-2">Zoom <input aria-label="Viewer zoom" type="range" min="1" max="2.5" step="0.1" value={viewerZoom} onChange={(e)=>setViewerZoom(Number(e.target.value))} className="w-24"/></label>
+                            <label className="flex items-center gap-2">Zoom <input aria-label="Viewer zoom" type="range" min="1" max="2.5" step="0.1" value={viewerZoom} onChange={(e)=>setViewerZoom(Number(e.target.value))} className="w-24 accent-[#faf7f2]"/></label>
                           </div>
-                          <div className="scrollbar-hide flex gap-1.5 overflow-x-auto px-3 pb-3" aria-label="Photo filmstrip">
+                          <div className="admin-scroll-fade flex gap-1.5 overflow-x-auto px-3 pb-3" aria-label="Photo filmstrip">
                             {visibleGalleryMedia.slice(Math.max(0,viewerIndex-12),viewerIndex+13).map((m)=>{const idx=visibleGalleryMedia.indexOf(m);return <button key={m.id} type="button" aria-label={`Open ${m.filename}`} aria-current={idx===viewerIndex} onClick={()=>setViewerIndex(idx)} className={`h-12 w-16 shrink-0 overflow-hidden rounded-[5px] ${idx===viewerIndex?"ring-2 ring-[#FAF7F2]":"opacity-65 hover:opacity-100"}`}>{m.media_type==="video"?<video src={videoThumbSrc(m)} poster={videoPoster(m)} muted playsInline preload="metadata" className="h-full w-full object-cover"/>:(m.display_url||m.url)?<img src={m.display_url||m.url} alt="" loading="lazy" className="h-full w-full object-cover"/>:<span className="flex h-full items-center justify-center bg-[var(--admin-hover)] text-[9px]">{m.status}</span>}</button>;})}
                           </div>
                         </div>,
@@ -4552,9 +4566,9 @@ export default function AdminPage() {
                 <div className="min-w-0 flex-1">
                   <p className="eyebrow">Control room</p>
                   <h2 className="mt-1 font-serif text-[28px] leading-tight text-ink">
-                    Gallery <em className="text-wine">settings</em>
+                    Gallery <em className="text-[var(--admin-accent)]">settings</em>
                   </h2>
-                  <p className="mt-0.5 truncate text-[13px] text-warmgrey">
+                  <p className="mt-0.5 break-words text-[13px] leading-snug text-[var(--admin-muted)]">
                     {selectedGallery.name} · PINs, downloads, insights &amp; team
                   </p>
                 </div>
