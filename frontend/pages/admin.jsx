@@ -17,7 +17,7 @@ import DpCropEditor, { DpCropPreview } from "../components/DpCrop";
 import MasonryGrid, { mediaHeightRatio, useLearnedRatios } from "../components/MasonryGrid";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
-import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconSearch, IconX, IconImage, IconQr, IconUsers, IconWhatsApp } from "../components/icons";
+import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconEyeOff, IconSearch, IconX, IconImage, IconQr, IconUsers, IconWhatsApp } from "../components/icons";
 import {
   getToken,
   clearAuth,
@@ -199,6 +199,28 @@ const GALLERY_SORTS = [
   ["images", "Images Count"],
 ];
 
+
+// Owner-only PIN reveal for gallery cards/list. The value comes from
+// the authenticated owner payload; default is always masked and each
+// gallery/PIN toggles independently without opening the gallery.
+function GalleryPinReveal({ label, value, hasPin, galleryName }) {
+  const [visible, setVisible] = useState(false);
+  if (!hasPin && !value) {
+    return <span className="inline-flex min-h-[44px] items-center text-[12px] font-semibold" style={{ color: "var(--admin-muted)" }}>{label === "Guest PIN" ? "Guest PIN off" : "No PIN yet"}</span>;
+  }
+  const unavailable = visible && !value;
+  return (
+    <button type="button"
+      aria-label={`${visible ? "Hide" : "Show"} ${label} for ${galleryName}`}
+      aria-pressed={visible}
+      title={unavailable ? `${label} unavailable — set it once in Gallery settings to display it` : `${visible ? "Hide" : "Show"} ${label}`}
+      onClick={(event) => { event.preventDefault(); event.stopPropagation(); setVisible((v) => !v); }}
+      className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-full border border-[var(--admin-line)] bg-[var(--admin-surface)] px-2.5 py-1 text-[12px] font-bold text-[var(--admin-text)] transition hover:bg-[var(--admin-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]">
+      <span>{label} {visible ? (value || "set once") : "••••"}</span>
+      {visible ? <IconEyeOff size={16} /> : <IconEye size={16} />}
+    </button>
+  );
+}
 
 // QR image with a graceful fallback instead of broken-image alt text.
 function QrImage({ src, alt }) {
@@ -2395,12 +2417,14 @@ export default function AdminPage() {
                   const selected = g.id === selectedGalleryId;
                   const status = g.is_live !== false ? "Online" : g.is_online === false ? "Offline" : "Expired";
                   return (
-                    <button key={g.id} type="button" aria-pressed={selected}
-                      aria-label={`Open gallery ${g.name}`}
-                      onClick={() => { setSelectedGalleryId(g.id); setGalleryFolderFilter("All"); setMediaSearch("");
-                        setTimeout(() => { const detail=document.getElementById("gallery-detail"); detail?.scrollIntoView({ behavior: "smooth", block: "start" }); detail?.focus({preventScroll:true}); }, 60); }}
-                      className={`group overflow-hidden rounded-[8px] border bg-[var(--admin-surface)] text-left transition hover:bg-[var(--admin-hover)] ${
+                    <div key={g.id} onClick={() => { setSelectedGalleryId(g.id); setGalleryFolderFilter("All"); setMediaSearch(""); }}
+                      className={`group flex cursor-pointer flex-col overflow-hidden rounded-[8px] border bg-[var(--admin-surface)] text-left transition hover:bg-[var(--admin-hover)] ${
                         selected ? "border-[var(--admin-accent)] ring-1 ring-[var(--admin-accent)]" : "border-[var(--admin-line)] hover:border-[var(--admin-accent)]"}`}>
+                      <button type="button" aria-pressed={selected}
+                        aria-label={`Open gallery ${g.name}`}
+                        onClick={() => { setSelectedGalleryId(g.id); setGalleryFolderFilter("All"); setMediaSearch("");
+                          setTimeout(() => { const detail=document.getElementById("gallery-detail"); detail?.scrollIntoView({ behavior: "smooth", block: "start" }); detail?.focus({preventScroll:true}); }, 60); }}
+                        className="block w-full text-left">
                       <GalleryCardCover gallery={g} variant="grid">
                         <span className="absolute right-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[10.5px] font-bold text-white">{status}</span>
                         {selected && <span className="absolute left-2 top-2 rounded-full bg-[var(--admin-primary-bg)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--admin-on-primary)]">Open</span>}
@@ -2413,12 +2437,15 @@ export default function AdminPage() {
                             <span className="block font-semibold text-wine">{galleryAdminCounts(g).label}</span>
                           )}
                         </span>
-                        <span className="mt-1 block text-[12px] font-semibold" style={{ color: "var(--admin-text)" }}>
-                          {g.has_passcode || g.pin_display ? "PIN ••••" : "No PIN yet"}
-                          {g.guest_pin_display ? " · Guest PIN ••••" : ""}
-                        </span>
                       </span>
-                    </button>
+                      </button>
+                      <span className="mt-auto flex flex-wrap items-center gap-1.5 px-2 pb-2">
+                        <GalleryPinReveal label="PIN" value={g.pin_display} hasPin={g.has_passcode} galleryName={g.name} />
+                        {(g.guest_pin_display || g.has_guest_pin) && (
+                          <GalleryPinReveal label="Guest PIN" value={g.guest_pin_display} hasPin={g.has_guest_pin} galleryName={g.name} />
+                        )}
+                      </span>
+                    </div>
                   );
                 })}
               </div>
@@ -2455,37 +2482,31 @@ export default function AdminPage() {
                   const fileCount = galleryAdminCounts(g).total;
                   const pinChips = (
                     <>
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-white px-2.5 py-1 text-xs font-bold" style={{ color: PAPER }}>
-                        <span className="text-wine"><IconLock size={13} /></span>
-                        {g.has_passcode || g.pin_display ? "PIN ••••" : "No PIN yet"}
-                      </span>
-                      <span className="inline-flex items-center rounded-full border border-hairline bg-white px-2.5 py-1 text-xs font-semibold" style={{ color: g.guest_pin_display ? PAPER : MUTED }}>
-                        {g.guest_pin_display ? "Guest PIN ••••" : "Guest PIN off"}
-                      </span>
+                      <GalleryPinReveal label="PIN" value={g.pin_display} hasPin={g.has_passcode} galleryName={g.name} />
+                      <GalleryPinReveal label="Guest PIN" value={g.guest_pin_display} hasPin={g.has_guest_pin} galleryName={g.name} />
                     </>
                   );
                   return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      aria-pressed={selected}
-                      aria-label={`Open gallery ${g.name}`}
-                      onClick={() => {
-                        setSelectedGalleryId(g.id);
-                        setGalleryFolderFilter("All");
-                        setMediaSearch("");
-                        setTimeout(() => {
-                          const detail = document.getElementById("gallery-detail");
-                          detail?.scrollIntoView({ behavior: "smooth", block: "start" });
-                          detail?.focus({ preventScroll: true });
-                        }, 60);
-                      }}
-                      className={`group relative flex w-full items-center gap-3 overflow-hidden rounded-[8px] border px-2.5 py-2 text-left transition sm:gap-4 sm:px-3 ${
+                    <div
+                      key={g.id} onClick={() => { setSelectedGalleryId(g.id); setGalleryFolderFilter("All"); setMediaSearch(""); }}
+                      className={`group relative flex cursor-pointer w-full flex-wrap items-center gap-3 overflow-hidden rounded-[8px] border px-2.5 py-2 text-left transition sm:gap-4 sm:px-3 ${
                         selected
                           ? "border-[rgba(250,247,242,0.55)] bg-[var(--admin-hover)]"
                            : "border-[var(--admin-line)] bg-[var(--admin-surface)] hover:bg-[var(--admin-hover)]"
                       }`}
                     >
+                      <button type="button" aria-pressed={selected} aria-label={`Open gallery ${g.name}`}
+                        onClick={() => {
+                          setSelectedGalleryId(g.id);
+                          setGalleryFolderFilter("All");
+                          setMediaSearch("");
+                          setTimeout(() => {
+                            const detail = document.getElementById("gallery-detail");
+                            detail?.scrollIntoView({ behavior: "smooth", block: "start" });
+                            detail?.focus({ preventScroll: true });
+                          }, 60);
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left sm:gap-4">
                       {selected && (
                         <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1.5 bg-wine" />
                       )}
@@ -2511,8 +2532,9 @@ export default function AdminPage() {
                             {status.label}
                           </span>
                         </span>
-                        <span className="mt-2 flex flex-wrap gap-1.5 md:hidden">{pinChips}</span>
                       </span>
+
+                      </button>
 
                       <span className="hidden w-44 shrink-0 flex-col items-start gap-1.5 md:flex">{pinChips}</span>
 
@@ -2537,7 +2559,8 @@ export default function AdminPage() {
                         }`}>
                         <IconChevronRight size={18} />
                       </span>
-                    </button>
+                      <span className="flex w-full flex-wrap gap-1.5 md:hidden">{pinChips}</span>
+                    </div>
                   );
                 })}
               </div>
