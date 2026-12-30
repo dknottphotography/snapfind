@@ -394,3 +394,20 @@ html[data-admin-theme] .reference-admin .eyebrow,html[data-admin-theme] .admin-p
 .admin-scroll-fade{scrollbar-width:none!important}
 .admin-scroll-fade::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
 .admin-lightbox .viewer-zoom{box-sizing:border-box;padding:0 2px}
+
+/* Remaining UI fixes 30 Dec: black viewer labels, short-height sidebar, disabled primaries. */
+.admin-lightbox{--admin-bg:#0b0b0b;--admin-surface:#202020;--admin-hover:#272727;--admin-text:#ffffff;--admin-muted:rgba(255,255,255,.82);--admin-line:rgba(255,255,255,.22);--admin-soft:rgba(255,255,255,.14);--admin-accent:#f0c6d2;--admin-primary-bg:#faf7f2;--admin-on-primary:#171214;color-scheme:dark}
+.admin-lightbox-chip{color:rgba(255,255,255,.88)!important;background:transparent}
+.admin-lightbox-chip:hover{background:rgba(255,255,255,.14)!important;color:#fff!important}
+.admin-lightbox-chip-active{background:#faf7f2!important;color:#171214!important}
+.admin-lightbox-chip-active:hover{background:#fff!important;color:#171214!important}
+.admin-lightbox-count{opacity:.78}
+.admin-lightbox-action{color:#fff!important;background:transparent}
+.admin-lightbox-action:hover{background:rgba(255,255,255,.14)!important}
+.admin-lightbox-meta{color:rgba(255,255,255,.92)!important}
+.admin-lightbox-meta label{color:#fff!important}
+.admin-sidebar-scroll{scrollbar-width:thin;overscroll-behavior:contain}
+.admin-sidebar-scroll::-webkit-scrollbar{width:6px}
+.admin-sidebar-scroll::-webkit-scrollbar-thumb{background:var(--admin-line);border-radius:999px}
+html[data-admin-theme] .reference-admin button.admin-primary-action:disabled,html[data-admin-theme] .admin-portal button.admin-primary-action:disabled,.admin-lightbox button.admin-primary-action:disabled{background:var(--admin-soft)!important;background-image:none!important;color:var(--admin-muted)!important;border:1px dashed var(--admin-line)!important;box-shadow:none!important;opacity:1!important;cursor:not-allowed!important;filter:grayscale(.35)}
+.admin-lightbox button.admin-primary-action:disabled{color:rgba(255,255,255,.62)!important;border-color:rgba(255,255,255,.28)!important;background:rgba(255,255,255,.08)!important}
