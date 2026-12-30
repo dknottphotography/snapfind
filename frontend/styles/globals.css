@@ -412,10 +412,9 @@ html[data-admin-theme] .reference-admin .eyebrow,html[data-admin-theme] .admin-p
 html[data-admin-theme] .reference-admin button.admin-primary-action:disabled,html[data-admin-theme] .admin-portal button.admin-primary-action:disabled,.admin-lightbox button.admin-primary-action:disabled{background:var(--admin-soft)!important;background-image:none!important;color:var(--admin-muted)!important;border:1px dashed var(--admin-line)!important;box-shadow:none!important;opacity:1!important;cursor:not-allowed!important;filter:grayscale(.35)}
 .admin-lightbox button.admin-primary-action:disabled{color:rgba(255,255,255,.62)!important;border-color:rgba(255,255,255,.28)!important;background:rgba(255,255,255,.08)!important}
 
-/* Gallery card hover overlay 30 Dec: full-bleed cover, text on hover/focus, touch always readable.
-   Overlay text never blocks the card-open button beneath it; only the PIN eye toggles take clicks.
-   No background/gradient/pill: pure white type with a strong dark outline/shadow so it stays
-   readable on bright and dark covers alike. */
+/* Gallery card hover overlay 30 Dec: full-bleed cover, old bottom gradient on
+   hover/focus, touch always readable. Overlay text never blocks the card-open
+   button beneath it; only the PIN eye toggles take clicks. */
 .gallery-hover-card .gallery-hover-overlay{opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .22s ease,transform .22s ease}
 .gallery-hover-card:hover .gallery-hover-overlay,.gallery-hover-card:focus-within .gallery-hover-overlay{opacity:1;transform:translateY(0);pointer-events:none}
 .gallery-hover-card .gallery-pin-reveal{pointer-events:auto}
@@ -423,9 +422,3 @@ html[data-admin-theme] .reference-admin button.admin-primary-action:disabled,htm
 .gallery-hover-card:hover .gallery-hover-image,.gallery-hover-card:focus-within .gallery-hover-image{transform:scale(1.04)}
 @media (hover:none),(pointer:coarse){.gallery-hover-card .gallery-hover-overlay{opacity:1;transform:none;pointer-events:none}}
 @media (prefers-reduced-motion:reduce){.gallery-hover-card .gallery-hover-overlay,.gallery-hover-card .gallery-hover-image{transition:none}}
-
-.gallery-hover-overlay{color:#fff}
-.gallery-hover-overlay .gallery-overlay-name,.gallery-hover-overlay .gallery-overlay-meta,.gallery-hover-overlay .gallery-pin-reveal,.gallery-hover-overlay .gallery-pin-off{color:#fff!important;text-shadow:0 0 2px rgba(0,0,0,.98),0 1px 2px rgba(0,0,0,.98),0 2px 6px rgba(0,0,0,.92),0 4px 16px rgba(0,0,0,.78),1px 0 2px rgba(0,0,0,.9),-1px 0 2px rgba(0,0,0,.9)}
-.gallery-hover-overlay .gallery-overlay-name{font-weight:800}
-.gallery-hover-overlay .gallery-overlay-meta{font-weight:700}
-.gallery-hover-overlay .gallery-pin-reveal svg{filter:drop-shadow(0 1px 2px rgba(0,0,0,.98)) drop-shadow(0 2px 6px rgba(0,0,0,.85))}
