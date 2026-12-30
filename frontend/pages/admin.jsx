@@ -2150,7 +2150,8 @@ export default function AdminPage() {
                             style={{ color: "var(--ws-text)", backgroundColor: "var(--ws-card)", borderColor: "var(--ws-line)" }} />
                           <button type="submit" aria-label="Create gallery"
                             disabled={galleryCreating || !newGalleryName.trim()}
-                            className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1 rounded-[8px] px-4 text-sm font-bold transition disabled:opacity-70"
+                            title={galleryCreating ? "Creating gallery…" : !newGalleryName.trim() ? "Enter a couple name to create a gallery" : "Create gallery"}
+                            className="admin-primary-action mt-2 flex min-h-[44px] w-full items-center justify-center gap-1 rounded-[8px] px-4 text-sm font-bold transition"
                             style={{ background: "var(--ws-btn)", color: "var(--ws-on-accent)" }}>
                             {galleryCreating ? "Creating…" : "+ Create"}
                           </button>
@@ -2170,7 +2171,7 @@ export default function AdminPage() {
 
         <div className="mx-auto grid w-full max-w-[1920px] grid-cols-[minmax(0,1fr)] gap-3 px-3 pb-12 pt-[76px] sm:px-5 sm:pt-[76px] lg:grid-cols-[72px_minmax(0,1fr)] lg:gap-3 ">
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
-          <aside className="relative z-10 min-w-0 lg:sticky rounded-[12px] border border-[var(--admin-line)] bg-[var(--admin-bg)] p-1.5 lg:top-[76px] lg:min-h-[540px] lg:w-[72px] lg:shrink-0 lg:self-start lg:border-0 lg:bg-transparent lg:p-0">
+          <aside className="admin-sidebar-scroll relative z-10 min-w-0 lg:sticky rounded-[12px] border border-[var(--admin-line)] bg-[var(--admin-bg)] p-1.5 lg:top-[76px] lg:max-h-[calc(100dvh-88px)] lg:w-[72px] lg:shrink-0 lg:self-start lg:overflow-y-auto lg:border-0 lg:bg-transparent lg:p-0">
             {/* Fixed 64px rail: no hover expansion, transition or
               backdrop — it cannot stick, overlay or reflow the grid
               while uploads saturate the main thread. Labels are
@@ -2731,7 +2732,8 @@ export default function AdminPage() {
                           <button
                             type="submit"
                             disabled={passcodeSaving || passcodeInput.length !== 4}
-                            className={`${btnTealCls} shrink-0 px-4 py-2.5`}
+                            title={passcodeSaving ? "Saving PIN…" : passcodeInput.length !== 4 ? "Enter a 4-digit PIN to enable this button" : selectedGallery.has_passcode ? "Change PIN" : "Set PIN"}
+                            className={`${btnTealCls} admin-primary-action shrink-0 px-4 py-2.5`}
                             style={{ backgroundColor: TEAL, color: "var(--admin-on-primary)" }}
                           >
                             {passcodeSaving ? "Saving…" : selectedGallery.has_passcode ? "Change" : "Set PIN"}
@@ -3060,8 +3062,9 @@ export default function AdminPage() {
                         placeholder="New album name" aria-label="New empty folder name" maxLength={60}
                         className="min-h-[44px] min-w-0 flex-1 rounded-[10px] border border-[var(--ws-line)] bg-[var(--ws-soft2)] px-3 text-sm outline-none placeholder:text-[var(--ws-muted)] focus:border-[var(--ws-accent)] sm:max-w-[240px]" />
                       <button type="button" disabled={folderCreating || !newFolderName.trim()}
+                        title={folderCreating ? "Creating album…" : !newFolderName.trim() ? "Enter an album name to create an album" : "Create album"}
                         onClick={() => handleCreateFolder(newFolderName)}
-                        className="min-h-[44px] rounded-[10px] px-3.5 text-sm font-bold text-[var(--ws-on-accent)] [background:var(--ws-btn)] transition disabled:opacity-70">
+                        className="admin-primary-action min-h-[44px] rounded-[10px] px-3.5 text-sm font-bold text-[var(--ws-on-accent)] [background:var(--ws-btn)] transition">
                         {folderCreating ? "Creating…" : "+ Create album"}</button>
                     </div>
 
@@ -3975,10 +3978,10 @@ export default function AdminPage() {
                           <div className="admin-scroll-fade flex items-center gap-1 overflow-x-auto px-3 pt-2" aria-label="Albums">
                             {galleryFoldersPresent.map((f)=>(<button key={f} type="button" aria-pressed={activeFolderFilter===f}
                               onClick={()=>{setGalleryFolderFilter(f);setViewerIndex(null);}}
-                              className={`min-h-[44px] shrink-0 rounded-[7px] px-3 text-[11px] font-bold uppercase tracking-wide ${activeFolderFilter===f?"bg-[var(--admin-primary-bg)] text-[var(--admin-on-primary)]":"text-[var(--admin-muted)] hover:bg-[var(--admin-soft)]"}`}>{f} <span className="opacity-60">{albumCount(f)}</span></button>))}
+                              className={`admin-lightbox-chip min-h-[44px] shrink-0 rounded-[7px] px-3 text-[11px] font-bold uppercase tracking-wide ${activeFolderFilter===f?"admin-lightbox-chip-active":""}`}>{f} <span className="admin-lightbox-count">{albumCount(f)}</span></button>))}
                             <span className="ml-auto hidden shrink-0 items-center gap-1 lg:flex">
-                              {canEditGallery && viewerItem.media_type!=="video" && <button type="button" disabled={coverSaving||viewerItem.id===selectedGallery.cover_media_id} onClick={()=>handleSetCover(viewerItem.id)} className="min-h-[44px] rounded-[7px] px-3 text-xs font-semibold hover:bg-[var(--admin-soft)] disabled:opacity-40">Change Cover</button>}
-                              {(viewerItem.url||viewerItem.display_url)&&<a href={viewerItem.url||viewerItem.display_url} download={viewerItem.filename||""} className="flex min-h-[44px] items-center rounded-[7px] px-3 text-xs font-semibold hover:bg-[var(--admin-soft)]">Download</a>}
+                              {canEditGallery && viewerItem.media_type!=="video" && <button type="button" disabled={coverSaving||viewerItem.id===selectedGallery.cover_media_id} title={coverSaving ? "Saving cover…" : viewerItem.id===selectedGallery.cover_media_id ? "This photo is already the cover" : "Change cover to this photo"} onClick={()=>handleSetCover(viewerItem.id)} className="admin-lightbox-action admin-primary-action min-h-[44px] rounded-[7px] px-3 text-xs font-semibold">Change Cover</button>}
+                              {(viewerItem.url||viewerItem.display_url)&&<a href={viewerItem.url||viewerItem.display_url} download={viewerItem.filename||""} className="admin-lightbox-action flex min-h-[44px] items-center rounded-[7px] px-3 text-xs font-semibold">Download</a>}
                               {canEditGallery&&<button type="button" onClick={()=>handleDeleteGalleryItem(viewerItem)} className="min-h-[44px] rounded-[7px] px-3 text-xs font-semibold text-[#FF9A94] hover:bg-[rgba(179,38,38,0.16)]">Delete</button>}
                             </span>
                           </div>
@@ -4114,7 +4117,7 @@ export default function AdminPage() {
                               ›
                             </button>
                           </div>
-                          <div className="flex items-center gap-3 px-3 pb-1 text-[11px] text-[var(--admin-muted)]">
+                          <div className="admin-lightbox-meta flex items-center gap-3 px-3 pb-1 text-[11px]">
                             <span className="min-w-0 flex-1 truncate">{viewerItem.filename} · {viewerItem.folder||"General"}</span>
                             <span>{viewerIndex+1} / {visibleGalleryMedia.length}</span>
                             <label className="flex items-center gap-2">Zoom <input aria-label="Viewer zoom" type="range" min="1" max="2.5" step="0.1" value={viewerZoom} onChange={(e)=>setViewerZoom(Number(e.target.value))} className="viewer-zoom w-24 shrink"/></label>
