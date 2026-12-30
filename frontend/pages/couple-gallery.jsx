@@ -281,7 +281,26 @@ export default function CoupleGallery() {
       else if (wantedAlbum && (data.locked_folders || []).some(
         (n) => n.toLowerCase() === wantedAlbum.toLowerCase())) {
         setOpenFolder(wantedAlbum); setView("locked-folder");
-      } else setView("albums");
+      } else {
+        // No combined view: open the first album that has photos,
+        // in tab order (named albums first, General last).
+        const counts = new Map();
+        for (const m of data.media || []) {
+          const f = (m.folder || "").trim() || "General";
+          counts.set(f, (counts.get(f) || 0) + 1);
+        }
+        const ordered = [...new Set([
+          ...(data.folders || []).map((n) => (n || "").trim()).filter(Boolean),
+          ...[...(data.media || [])].reverse()
+            .map((m) => (m.folder || "").trim() || "General"),
+        ])].filter((n) => n !== "General");
+        if (counts.get("General")) ordered.push("General");
+        const first = ordered.find((n) => counts.get(n) > 0);
+        if (first) { setOpenFolder(first); setView("folder"); }
+        else if ((data.locked_folders || []).length) {
+          setOpenFolder(data.locked_folders[0]); setView("locked-folder");
+        } else { setOpenFolder(null); setView("albums"); }
+      }
     } catch (err) {
       clearGalleryToken(slug);
       setUnlocked(false);
@@ -508,12 +527,13 @@ export default function CoupleGallery() {
   const favItems = media.filter((m) => favs.includes(m.id));
 
   // Folders, in the order their first photo was uploaded (oldest first);
-  // uncategorised photos form an "All Photos" card at the end.
+  // uncategorised photos form a "General" album at the end. There is
+  // no combined album — couples see album names only.
   const folders = useMemo(() => {
     const map = new Map();
     for (const name of galleryMeta?.folders || []) {
       const f = (name || "").trim();
-      if (f && f !== "All Photos" && !map.has(f)) map.set(f, []);
+      if (f && !map.has(f)) map.set(f, []);
     }
     for (const m of [...media].reverse()) {
       const f = (m.folder || "").trim() || "General";
@@ -571,7 +591,6 @@ export default function CoupleGallery() {
 
   const lockedFolders = galleryMeta?.locked_folders || [];
   const tabs = [
-    { key: "albums", label: "All Photos" },
     ...folders.filter(([, items]) => items.length > 0)
       .map(([name]) => ({ key: `folder:${name}`, label: name })),
     ...lockedFolders.map((name) => ({ key: `locked:${name}`, label: `🔒 ${name}` })),
@@ -1122,7 +1141,7 @@ export default function CoupleGallery() {
                   <p className="py-16 text-center text-sm" style={{ color: theme.muted }}>
                     Loading your photos and videos…
                   </p>
-                ) : media.length === 0 ? (
+                ) : (
                   <div
                     className="rounded-[20px] border p-10 text-center"
                     style={{ borderColor: theme.line, backgroundColor: theme.card }}
@@ -1132,12 +1151,6 @@ export default function CoupleGallery() {
                       Check back soon.
                     </p>
                   </div>
-                ) : (
-                  <Masonry
-                    items={media}
-                    theme={theme}
-                    onOpen={(item, list) => openViewer(item, list)}
-                  />
                 )}
               </main>
             ) : null}
