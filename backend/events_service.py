@@ -428,7 +428,24 @@ def process_event_object(store, key: str) -> dict:
     if not parsed or parsed["tier"] != "originals":
         return {"key": key, "status": "ignored-not-event-original"}
     media = store.get_event_media(parsed["media_id"])
-    if media is None or media.s3_key != key:
+    if media is None:
+        # Presign creates the row before any PUT URL exists, so a
+        # landed original with no row is a deleted upload: clean
+        # original + deterministic preview/full, store nothing.
+        name = key.rpartition("/")[2]
+        _mid, _, filename = name.partition("-")
+        stem = filename.rsplit(".", 1)[0] or "photo"
+        base = f"snapfind/events/{parsed['slug']}"
+        try:
+            gallery_s3.delete_media([
+                key,
+                f"{base}/previews/{parsed['media_id']}-{stem}-preview.jpg",
+                f"{base}/full/{parsed['media_id']}-{stem}-full.jpg"])
+        except Exception as exc:
+            log_exception("deleted_event_original_cleanup_failed", exc,
+                          key=key)
+        return {"key": key, "status": "ignored-no-record"}
+    if media.s3_key != key:
         return {"key": key, "status": "ignored-no-record"}
     event = store.get_event(media.event_id)
     if event is None:
@@ -438,6 +455,12 @@ def process_event_object(store, key: str) -> dict:
         # deletion. Prevents delete/expiry races resurrecting faces.
         return {"key": key, "status": "ignored-event-expired"}
     if media.status == "deleting":
+        try:
+            gallery_s3.delete_media([
+                media.s3_key, media.s3_preview_key, media.s3_full_key])
+        except Exception as exc:
+            log_exception("deleted_event_original_cleanup_failed", exc,
+                          media_id=media.id)
         return {"key": key, "status": "ignored-deleting"}
     if media.status == "ready" and media.index_status in ("indexed", "no_faces"):
         return {"key": key, "status": "already-ready"}

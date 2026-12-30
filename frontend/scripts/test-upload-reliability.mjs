@@ -254,4 +254,21 @@ assert.ok(eventsSource.includes("applyEventCounts(ev, data)"));
 assert.ok(!eventsSource.includes("(ev.photo_count || 1) - 1") ||
   eventsSource.includes("demo"));
 
-console.log("upload reliability + duplicate report + re-upload dismiss + admin counts frontend tests passed");
+// Phantom deleted-processing count: failed rows visible with
+// Retry/Delete; deleted ids tombstoned against poll/refresh;
+// still-uploading local tile deletable + PUT/complete cancelled.
+assert.ok(!adminSource.includes('m.status !== "failed" &&'));
+assert.match(adminSource, /Failed rows are visible admin tiles/);
+assert.match(adminSource, /Delete failed photo \$\{m\.filename\}/);
+assert.match(adminSource, /deletedMediaIdsRef/);
+assert.match(adminSource, /deletedLocalUploadsRef/);
+assert.match(adminSource, /isUploadCancelled/);
+assert.match(adminSource, /onPresigned/);
+assert.match(source, /isUploadCancelled/);
+assert.match(source, /onPresigned/);
+assert.match(source, /completeIds/);
+assert.match(eventsSource, /deletedMediaIdsRef/);
+assert.match(eventsSource, /item\.status === "failed"/);
+assert.match(eventsSource, /Retry processing/);
+
+console.log("upload reliability + duplicate report + re-upload dismiss + admin counts + phantom delete frontend tests passed");

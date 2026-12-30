@@ -989,6 +989,8 @@ def _paginate(items):
 def _media_counts(items):
     """Counts over the FULL list, separate from the page payload,
     so album chips/totals are right before all pages load."""
+    items = [m for m in (items or [])
+             if getattr(m, "status", "") != "deleting"]
     folder_counts = {}
     folder_deliverable = {}
     counts = {"total": len(items), "photos": 0, "videos": 0,
@@ -1106,6 +1108,10 @@ def _mark_failed_media(gallery, item, error=None, quarantined=None):
     status=failed with structured error_code; filename joins
     the re-upload notice. Only explicit photographer Delete
     (single/bulk/folder/gallery) removes originals."""
+    stored = store().get_media(item.id)
+    if stored is None or stored.status == "deleting":
+        return False
+    original_status = stored.status or "processing"
     if error is not None:
         item.processing_error = str(error)[:300]
     item.status = "failed"
@@ -1124,13 +1130,30 @@ def _mark_failed_media(gallery, item, error=None, quarantined=None):
         except Exception as exc:
             log_exception("failed_cover_clear_failed", exc,
                           media_id=item.id)
+    # Explicit values + conditional on stored status: a delete
+    # tombstone can never flip back to failed (MemoryStore may
+    # alias stored/item, so restore before the conditional write).
+    fields = {
+        "status": "failed",
+        "processing_error": getattr(item, "processing_error", None),
+        "processing_error_code": item.processing_error_code,
+        "quarantined": item.quarantined,
+        "reprocess_queued_at": None,
+        "processing_attempts": getattr(item, "processing_attempts", 0),
+        "content_sha256": getattr(item, "content_sha256", ""),
+        "perceptual_hash": getattr(item, "perceptual_hash", ""),
+    }
+    stored.status = original_status
     try:
-        _save_fields("media", item, "status", "processing_error",
-                     "processing_error_code", "quarantined",
-                     "reprocess_queued_at", "processing_attempts",
-                     "content_sha256", "perceptual_hash")
+        updated = store().update_fields(
+            "media", item.id, fields,
+            expected={"status": original_status})
     except Exception as exc:
         log_exception("failed_record_failed", exc, media_id=item.id)
+        return False
+    if not updated:
+        # Deleted/deleting won the race: no failed row, no notice.
+        return False
     _remember_reupload(gallery, [item])
     return True
 
@@ -1248,7 +1271,20 @@ def _remember_gallery_folder(gallery, name):
 
 def _save_fields(kind, record, *fields, expected=None):
     """Persist only the named fields (M2: no whole-record rewrites
-    that can resurrect a rotated PIN / removed collaborator)."""
+    that can resurrect a rotated PIN / removed collaborator).
+
+    Media rows are additionally conditional on the status stored
+    right now: a delete tombstone (or a vanished row) can never be
+    flipped back to processing/uploaded/failed/ready by a stale
+    complete/retry/edit writer racing the delete."""
+    if kind in ("media", "event_media"):
+        getter = (store().get_media if kind == "media"
+                  else store().get_event_media)
+        current = getter(record.id)
+        if current is None or current.status == "deleting":
+            return False
+        expected = dict(expected or {})
+        expected.setdefault("status", current.status or "processing")
     return store().update_fields(
         kind, record.id, {f: getattr(record, f, None) for f in fields},
         expected=expected)
@@ -3033,7 +3069,8 @@ def reorder_gallery_media(gallery_id):
         item.sort_order = index
         _save_fields("media", item, "sort_order")
         done += 1
-    ordered_items = _gallery_media(gallery)
+    ordered_items = [m for m in _gallery_media(gallery)
+                     if m.status != "deleting"]
     page, pagination = _paginate(ordered_items)
     return jsonify({"ok": True, "ordered": done,
                     "media": [gallery_media_payload(p, admin=True)
@@ -4000,11 +4037,15 @@ def complete_gallery_media(gallery_id):
         candidates.append((media_id, item))
     validations = _validate_complete_items(
         [item for _mid, item in candidates
-         if item is not None and item.gallery_id == gallery.id],
+         if item is not None and item.gallery_id == gallery.id
+         and item.status != "deleting"],
         lambda item: item.media_type or "photo")
     for media_id, item in candidates:
         if item is None or item.gallery_id != gallery.id:
-            errors.append(f"{media_id}: not in this gallery.")
+            errors.append(f"{media_id}: deleted — upload discarded.")
+            continue
+        if item.status == "deleting":
+            errors.append(f"{item.filename}: deleted — upload discarded.")
             continue
         ok, why, actual_sha, actual_phash = validations[item.id]
         if actual_sha:
@@ -4039,10 +4080,14 @@ def complete_gallery_media(gallery_id):
                     "perceptual_hash",
                     expected={"status": "processing"}):
                 fresh = store().get_media(media_id)
-                if fresh is not None:
-                    item = fresh
+                if fresh is None or fresh.status == "deleting":
+                    errors.append(
+                        f"{item.filename}: deleted — upload discarded.")
+                    continue
+                item = fresh
         generated_sync = False
-        if os.environ.get("DERIVATIVES_SYNC") == "1" and item.status != "ready":
+        if os.environ.get("DERIVATIVES_SYNC") == "1" and item.status in (
+                "processing", "uploaded"):
             generated_sync = True
             try:
                 variant = _generate_derivatives(item)
@@ -4072,12 +4117,21 @@ def complete_gallery_media(gallery_id):
             if item.status=="ready":
                 item.processing_attempts=0
                 item.processing_error_code=None
-            _save_fields("media", item, "status", "processing_error",
-                         "processing_error_code", "quarantined",
-                         "wm_variant", "poster_status", "has_logo",
-                         "logo_score", "width", "height","processing_attempts",
-                         "s3_thumb_key", "content_sha256",
-                         "perceptual_hash")
+            if not _save_fields(
+                    "media", item, "status", "processing_error",
+                    "processing_error_code", "quarantined",
+                    "wm_variant", "poster_status", "has_logo",
+                    "logo_score", "width", "height",
+                    "processing_attempts", "s3_thumb_key",
+                    "content_sha256", "perceptual_hash"):
+                fresh = store().get_media(media_id)
+                if fresh is None or fresh.status == "deleting":
+                    gallery_s3.delete_media([
+                        item.s3_preview_key, item.s3_full_key,
+                        getattr(item, "s3_thumb_key", None)])
+                    errors.append(
+                        f"{item.filename}: deleted — upload discarded.")
+                    continue
         saved.append(item)
     return jsonify({
         "media": [gallery_media_payload(p, admin=True) for p in saved],
@@ -4147,8 +4201,25 @@ def upload_gallery_media(gallery_id):
                 wm_variant = gallery_s3.corner_variant(raw)
         except Exception:
             pass
+        item_folder = _effective_folder(folder_name, media_type)
+        # Row first (processing) with the record id embedded in S3
+        # keys, same as presign: a landed original with no row can
+        # then only be a deleted upload, safe for orphan cleanup.
+        item = GalleryMedia(
+            gallery_id=gallery.id, filename=filename,
+            media_type=media_type, status="processing",
+            folder=item_folder,
+            wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
+            wm_position=getattr(owner, "wm_default_position", "left") or "left")
+        keys = gallery_s3.build_keys(
+            item.id, filename, media_type, gallery.slug,
+            _folder_sub(item_folder))
+        item.s3_key = keys["s3_key"]
+        item.s3_preview_key = keys["s3_preview_key"]
+        item.s3_full_key = keys["s3_full_key"]
+        item.s3_thumb_key = keys.get("s3_thumb_key")
+        store().put_media(item)
         try:
-            item_folder = _effective_folder(folder_name, media_type)
             up = gallery_s3.upload_media(
                 f, media_type, gallery.slug,
                 folder_sub=_folder_sub(item_folder),
@@ -4156,8 +4227,10 @@ def upload_gallery_media(gallery_id):
                 wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
                 wm_position=getattr(owner, "wm_default_position", "left") or "left",
                 logo_bytes=owner_logos.get(wm_variant),
+                media_id=item.id,
             )
         except GalleryStorageError as exc:
+            store().delete_media(item.id)
             errors.append(f"{f.filename}: {exc}")
             continue
         try:
@@ -4166,24 +4239,24 @@ def upload_gallery_media(gallery_id):
             f.stream.seek(0)
         except Exception:
             uploaded_size = 0
-        item = GalleryMedia(
-            gallery_id=gallery.id, filename=filename, media_type=media_type,
-            status="ready", folder=item_folder, size_bytes=uploaded_size,
-            s3_key=up["s3_key"], s3_preview_key=up.get("s3_preview_key"),
-            s3_full_key=up.get("s3_full_key"),
-            s3_thumb_key=up.get("s3_thumb_key"),
-            wm_variant=up.get("wm_variant") or wm_variant,
-            wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
-            wm_position=getattr(owner, "wm_default_position", "left") or "left",
-            poster_status=up.get("poster_status", ""),
-            width=int(up.get("width") or 0),
-            height=int(up.get("height") or 0),
-            content_sha256=content_sha256,
-            perceptual_hash=perceptual_hash,
-            duplicate_confirmed=False,
-        )
-        store().put_media(item)
-        saved.append(item)
+        item.status = "ready"
+        item.size_bytes = uploaded_size
+        item.s3_key = up["s3_key"]
+        item.s3_preview_key = up.get("s3_preview_key")
+        item.s3_full_key = up.get("s3_full_key")
+        item.s3_thumb_key = up.get("s3_thumb_key")
+        item.wm_variant = up.get("wm_variant") or wm_variant
+        item.poster_status = up.get("poster_status", "")
+        item.width = int(up.get("width") or 0)
+        item.height = int(up.get("height") or 0)
+        item.content_sha256 = content_sha256
+        item.perceptual_hash = perceptual_hash
+        if _save_fields(
+                "media", item, "status", "size_bytes", "s3_key",
+                "s3_preview_key", "s3_full_key", "s3_thumb_key",
+                "wm_variant", "poster_status", "width", "height",
+                "content_sha256", "perceptual_hash"):
+            saved.append(item)
     return jsonify({
         "media": [gallery_media_payload(p, admin=True) for p in saved],
         "gallery_media_count": _gallery_media_count(gallery),
@@ -5464,11 +5537,15 @@ def complete_event_media(event_id):
         candidates.append((media_id, item))
     validations = _validate_complete_items(
         [item for _mid, item in candidates
-         if item is not None and item.event_id == event.id],
+         if item is not None and item.event_id == event.id
+         and item.status != "deleting"],
         lambda item: "photo")
     for media_id, item in candidates:
         if item is None or item.event_id != event.id:
-            errors.append(f"{media_id}: not in this event.")
+            errors.append(f"{media_id}: deleted — upload discarded.")
+            continue
+        if item.status == "deleting":
+            errors.append(f"{item.filename}: deleted — upload discarded.")
             continue
         ok, why, actual_sha, actual_phash = validations[item.id]
         if actual_sha:
@@ -5499,13 +5576,19 @@ def complete_event_media(event_id):
                     "perceptual_hash",
                     expected={"status": "processing"}):
                 fresh = store().get_event_media(media_id)
-                if fresh is not None:
-                    item = fresh
-        if sync:
+                if fresh is None or fresh.status == "deleting":
+                    errors.append(
+                        f"{item.filename}: deleted — upload discarded.")
+                    continue
+                item = fresh
+        if sync and item.status in ("processing", "uploaded"):
             try:
                 events_service.process_event_media(store(), event, item)
             except GalleryStorageError as exc:
                 errors.append(f"{item.filename}: {exc}")
+        if item.status == "deleting":
+            errors.append(f"{item.filename}: deleted — upload discarded.")
+            continue
         saved.append(item)
     return jsonify({
         "media": [event_media_payload(p) for p in saved],
@@ -5520,7 +5603,7 @@ def list_event_media(event_id):
     event = _own_event_or_none(event_id)
     if event is None:
         return jsonify({"error": "Not your event."}), 403
-    items = _event_media(event)
+    items = [m for m in _event_media(event) if m.status != "deleting"]
     page, pagination = _paginate(items)
     return jsonify({
         "media": [event_media_payload(p) for p in page],
@@ -5590,7 +5673,7 @@ def reindex_failed_event_media(event_id):
         limit = 25
     exclude = {str(x) for x in (body.get("exclude_ids") or [])[:2000]}
     failed = [m for m in _event_media(event)
-              if m.index_status == "failed"]
+              if m.index_status == "failed" and m.status != "deleting"]
     todo = [m for m in failed if m.id not in exclude]
     batch = []
     for item in todo[:limit]:

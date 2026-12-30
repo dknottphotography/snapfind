@@ -1039,7 +1039,7 @@ function putFileToS3Once(file, upload, report, hooks) {
     for (const [name, value] of Object.entries(upload.headers || {})) {
       xhr.setRequestHeader(name, value);
     }
-    if (hooks && hooks.onXhr) hooks.onXhr(xhr);
+    if (hooks && hooks.onXhr) hooks.onXhr(xhr, upload);
     // Stall detection: no progress bytes for 90s -> abort; the
     // rejection is transient, so putFileToS3 retries with backoff.
     // 90s (not 30s): slow/shared uplinks starve individual files.
@@ -1133,6 +1133,8 @@ export async function putFileToS3(file, upload, report, hooks, refreshUpload) {
   let attempt = 0;
   while (true) {
     if (hooks && hooks.isCancelled && hooks.isCancelled()) return "cancelled";
+    if (hooks && hooks.isUploadCancelled &&
+        hooks.isUploadCancelled(current, file)) return "cancelled";
     try {
       return await putFileToS3Once(file, current, report, hooks);
     } catch (err) {
@@ -1235,6 +1237,12 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
     // H-03: exact client_index only. Duplicate/normalized names
     // can never put one file's bytes under another file's record.
     const jobs = matchUploadJobs(batch, presign.uploads, errors);
+    if (hooks && hooks.onPresigned) {
+      hooks.onPresigned(jobs.map(({ file, upload }) => ({
+        file, upload,
+        accepted_index: start + upload.client_index,
+      })));
+    }
     const notQueued = batch.length - jobs.length;
     done += notQueued;
     if (notQueued) report(batch[batch.length - 1], null);
@@ -1261,8 +1269,12 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
               return data.upload || data;
             });
           if (outcome === "cancelled") {
-            cancelled = true;
-          } else {
+            if (!(hooks && hooks.isUploadCancelled &&
+                  hooks.isUploadCancelled(upload, file))) {
+              cancelled = true;
+            }
+          } else if (!(hooks && hooks.isUploadCancelled &&
+                       hooks.isUploadCancelled(upload, file))) {
             uploadedIds.push(upload.media_id);
           }
         } catch (err) {
@@ -1283,12 +1295,16 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
     if (isCancelled()) cancelled = true;
 
     // Register whatever reached S3 — even after a cancel, so finished
-    // files are saved instead of orphaned in the bucket.
-    if (uploadedIds.length) {
+    // files are saved instead of orphaned in the bucket. Individually
+    // deleted uploads are excluded: delete means delete.
+    const completeIds = uploadedIds.filter((id) =>
+      !(hooks && hooks.isUploadCancelled &&
+        hooks.isUploadCancelled({ media_id: id })));
+    if (completeIds.length) {
       try {
         const data = await completeUploadWithRetry(
           `/api/admin/galleries/${encodeURIComponent(galleryId)}/media/complete`,
-          uploadedIds);
+          completeIds);
         allMedia.push(...(data.media || []));
         if (data.gallery_media_count != null) {
           mediaCount = data.gallery_media_count;
@@ -1297,7 +1313,7 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
         for (const err of data.errors || []) errors.push(uploadErrorText(err));
       } catch (lastErr) {
         errors.push(
-          `${uploadedIds.length} file(s) reached storage but could not be registered (${lastErr.message}). Refresh the gallery before re-uploading.`
+          `${completeIds.length} file(s) reached storage but could not be registered (${lastErr.message}). Refresh the gallery before re-uploading.`
         );
       }
     }
@@ -1568,6 +1584,12 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
 
     const jobs = matchUploadJobs(
       batch, presign.uploads || presign.urls || [], errors);
+    if (hooks && hooks.onPresigned) {
+      hooks.onPresigned(jobs.map(({ file, upload }) => ({
+        file, upload,
+        accepted_index: start + upload.client_index,
+      })));
+    }
     const notQueued = batch.length - jobs.length;
     done += notQueued;
     if (notQueued) report(batch[batch.length - 1], null);
@@ -1590,8 +1612,13 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
                   body: { client_index: current.client_index } });
               return data.upload || data;
             });
-          if (outcome === "cancelled") cancelled = true;
-          else {
+          if (outcome === "cancelled") {
+            if (!(hooks && hooks.isUploadCancelled &&
+                  hooks.isUploadCancelled(upload, file))) {
+              cancelled = true;
+            }
+          } else if (!(hooks && hooks.isUploadCancelled &&
+                       hooks.isUploadCancelled(upload, file))) {
             uploaded += 1;
             if (upload.media_id) uploadedIds.push(upload.media_id);
           }
@@ -1611,15 +1638,19 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
     );
 
     // Register whatever reached S3 even after a cancel, so finished
-    // files are saved instead of orphaned in the bucket.
-    if (uploadedIds.length) {
+    // files are saved instead of orphaned in the bucket. Individually
+    // deleted uploads are excluded: delete means delete.
+    const completeIds = uploadedIds.filter((id) =>
+      !(hooks && hooks.isUploadCancelled &&
+        hooks.isUploadCancelled({ media_id: id })));
+    if (completeIds.length) {
       try {
         await completeUploadWithRetry(
           `/api/admin/events/${encodeURIComponent(eventId)}/media/complete`,
-          uploadedIds);
+          completeIds);
       } catch (err) {
         errors.push(
-          `${uploadedIds.length} file(s) reached storage but could not be registered (${err.message}). Refresh before re-uploading.`
+          `${completeIds.length} file(s) reached storage but could not be registered (${err.message}). Refresh before re-uploading.`
         );
       }
     }
