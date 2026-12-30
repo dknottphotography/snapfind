@@ -355,6 +355,12 @@ export default function AdminPage() {
   const [menuItem, setMenuItem] = useState(null); // tile settings sheet
   const galleryCancelRef = useRef(false);
   const galleryXhrRef = useRef(new Set());
+  // Delete means delete: ids deleted in this session can never be
+  // re-added by a poll/refresh/upload-complete landing afterwards.
+  const deletedMediaIdsRef = useRef(new Set());
+  const deletedLocalUploadsRef = useRef(new Set());
+  const serverMediaByLocalRef = useRef(new Map());
+  const xhrByMediaRef = useRef(new Map());
   const pollInFlightRef = useRef(false);
   // Grid paging: render 60 tiles at a time (thousands of DOM tiles
   // jank scrolling/uploading); counts/selection/viewer use full list.
@@ -675,8 +681,9 @@ export default function AdminPage() {
     .map((e) => ({ filename: e.filename, folder: e.folder || "" }))
     .filter((e) => !dismissedReuploadKeys.has(reuploadEntryKey(e)))
     .filter((e,i,a)=>a.findIndex(x=>reuploadEntryKey(x)===reuploadEntryKey(e))===i);
+  // Failed rows are visible admin tiles (Retry/Delete), never
+  // phantom count-only rows hidden from the grid.
   const visibleGalleryMedia = useMemo(() => folderFilteredMedia.filter((m) =>
-    m.status !== "failed" &&
     (detailTab !== "videos" || m.media_type === "video") &&
     matchesQuery(mediaSearch, m.filename, m.folder || "General"))
     .slice().sort((a, b) => {
@@ -827,7 +834,10 @@ export default function AdminPage() {
             return merged;
           });
         }
-        const locals = prev.filter((m) => m.local_preview);
+        server = server.filter(
+          (m) => !deletedMediaIdsRef.current.has(m.id));
+        const locals = prev.filter((m) => m.local_preview &&
+          !deletedMediaIdsRef.current.has(m.id));
         const next = locals.length ? [...locals, ...server] : server;
         // Nothing actually changed: keep prev array identity so the
         // whole studio does not re-render on a no-op poll.
@@ -1783,9 +1793,9 @@ export default function AdminPage() {
     // show as filename tiles until their server thumbnail lands.
     let localPreviewCount = 0;
     const localTiles = files
-      .filter((f) => (f.type || "").startsWith("image/"))
-      .map((f, i) => ({
-        id: `local-${Date.now()}-${i}-${f.name}`,
+      .map((f, file_index) => ((f.type || "").startsWith("image/") ? {
+        id: `local-${Date.now()}-${file_index}-${f.name}`,
+        file_index,
         filename: f.name,
         media_type: "photo",
         status: "processing",
@@ -1794,7 +1804,8 @@ export default function AdminPage() {
         url: "",
         local_preview: true,
         width: 0, height: 0,
-      }));
+      } : null))
+      .filter(Boolean);
     if (localTiles.length) {
       setGalleryMedia((prev) => [...localTiles, ...prev]);
     }
@@ -1824,20 +1835,45 @@ export default function AdminPage() {
         },
         {
           isCancelled: () => galleryCancelRef.current,
-          onXhr: (xhr) => {
+          isUploadCancelled: (upload) =>
+            deletedMediaIdsRef.current.has(upload?.media_id),
+          onPresigned: (jobs) => {
+            for (const job of jobs) {
+              const tile = localTiles.find(
+                (t) => t.file_index === job.accepted_index);
+              if (!tile || !job.upload?.media_id) continue;
+              serverMediaByLocalRef.current.set(
+                tile.id, job.upload.media_id);
+              if (deletedLocalUploadsRef.current.has(tile.id)) {
+                deletedMediaIdsRef.current.add(job.upload.media_id);
+                deleteGalleryMedia(job.upload.media_id).catch(() => {});
+              }
+            }
+          },
+          onXhr: (xhr, upload) => {
             galleryXhrRef.current.add(xhr);
-            xhr.addEventListener("loadend", () =>
-              galleryXhrRef.current.delete(xhr)
-            );
+            if (upload?.media_id) {
+              xhrByMediaRef.current.set(upload.media_id, xhr);
+            }
+            xhr.addEventListener("loadend", () => {
+              galleryXhrRef.current.delete(xhr);
+              if (upload?.media_id &&
+                  xhrByMediaRef.current.get(upload.media_id) === xhr) {
+                xhrByMediaRef.current.delete(upload.media_id);
+              }
+            });
           },
         },
         targetFolder
       );
       clearLocalTiles();
       setGalleryMedia((prev) => {
-        const server = data.media || [];
+        const server = (data.media || []).filter(
+          (m) => !deletedMediaIdsRef.current.has(m.id));
         const serverIds = new Set(server.map((m) => m.id));
-        return [...server, ...prev.filter((m) => !serverIds.has(m.id))];
+        return [...server, ...prev.filter((m) =>
+          !serverIds.has(m.id) &&
+          !deletedMediaIdsRef.current.has(m.id))];
       });
       setGalleries((prev) =>
         prev.map((g) =>
@@ -1916,6 +1952,22 @@ export default function AdminPage() {
   const deleteGalleryItemNow = async (item) => {
     setError("");
     const galleryId = selectedGalleryId;
+    if (item.local_preview) {
+      // Still uploading: remove tile now, cancel its PUT/complete,
+      // and delete the presigned server record permanently.
+      deletedLocalUploadsRef.current.add(item.id);
+      deletedMediaIdsRef.current.add(item.id);
+      const serverId = serverMediaByLocalRef.current.get(item.id);
+      setGalleryMedia((prev) => prev.filter((m) => m.id !== item.id));
+      if (serverId) {
+        deletedMediaIdsRef.current.add(serverId);
+        try { xhrByMediaRef.current.get(serverId)?.abort(); } catch {}
+        await deleteGalleryMedia(serverId);
+        refreshGallery(galleryId, true);
+      }
+      return;
+    }
+    deletedMediaIdsRef.current.add(item.id);
     try {
       const data = await deleteGalleryMedia(item.id);
       // Processing/failed delete: remove everywhere immediately.
@@ -1943,6 +1995,8 @@ export default function AdminPage() {
       if (!data?.counts) refreshGallery(galleryId, true);
       refreshDuplicateReport(galleryId, true);
     } catch (err) {
+      deletedMediaIdsRef.current.delete(item.id);
+      refreshGallery(galleryId, true);
       throw err;
     }
   };
@@ -3386,7 +3440,7 @@ label,
                                 setConfirmDialog((d) => d && { ...d, busy: true, error: "" });
                                 setBulkBusy(true);
                                 if (demoBlocked("deleting photos")) { setConfirmDialog(null); return; }
-                                try { const ids = [...selectedMedia]; const d = await bulkGalleryMedia(selectedGalleryId, "delete", ids); const gone = new Set(d.deleted_ids?.length ? d.deleted_ids : ids); setGalleryMedia((prev) => prev.filter((m) => !gone.has(m.id))); if (Array.isArray(d.reupload_files)) setReuploadFiles(d.reupload_files); setGalleries((prev) => prev.map((g) => g.id === selectedGalleryId ? applyGalleryCounts(g, d) : g)); setSelectedMedia([]); refreshGallery(selectedGalleryId); refreshDuplicateReport(selectedGalleryId, true); setConfirmDialog(null); }
+                                try { const ids = [...selectedMedia]; const d = await bulkGalleryMedia(selectedGalleryId, "delete", ids); const gone = new Set(d.deleted_ids?.length ? d.deleted_ids : ids); gone.forEach((id) => deletedMediaIdsRef.current.add(id)); setGalleryMedia((prev) => prev.filter((m) => !gone.has(m.id))); if (Array.isArray(d.reupload_files)) setReuploadFiles(d.reupload_files); setGalleries((prev) => prev.map((g) => g.id === selectedGalleryId ? applyGalleryCounts(g, d) : g)); setSelectedMedia([]); refreshGallery(selectedGalleryId); refreshDuplicateReport(selectedGalleryId, true); setConfirmDialog(null); }
                                 catch (e) { setConfirmDialog((d) => d && { ...d, busy: false, error: e.message }); }
                                 finally { setBulkBusy(false); }
                               },
@@ -3541,10 +3595,17 @@ label,
                                 <span className="max-w-full truncate text-xs" style={{ color: "var(--ws-muted)" }}>{m.filename}</span>
                                 {m.processing_error && <span className="line-clamp-3 text-[11px] leading-snug text-[#8A4B4B]">{m.processing_error}</span>}
                                 {canEditGallery && (
-                                <button type="button" disabled={reprocessingId === m.id} onClick={() => handleReprocess(m)}
-                                  className="min-h-[44px] rounded-full bg-wine px-4 text-[13px] font-bold text-ivory disabled:opacity-50">
-                                  {reprocessingId === m.id ? "Retrying…" : "Retry processing"}
-                                </button>
+                                <span className="flex flex-wrap justify-center gap-2">
+                                  <button type="button" disabled={reprocessingId === m.id} onClick={() => handleReprocess(m)}
+                                    className="min-h-[44px] rounded-full bg-wine px-4 text-[13px] font-bold text-ivory disabled:opacity-50">
+                                    {reprocessingId === m.id ? "Retrying…" : "Retry processing"}
+                                  </button>
+                                  <button type="button" onClick={() => handleDeleteGalleryItem(m)}
+                                    aria-label={`Delete failed photo ${m.filename}`}
+                                    className="min-h-[44px] rounded-full border border-[rgba(214,69,69,0.45)] bg-white px-4 text-[13px] font-bold text-[#B32626]">
+                                    Delete
+                                  </button>
+                                </span>
                                 )}
                               </div>
                             ) : (m.status === "processing" || m.status === "uploaded") && !(m.thumb_url || m.display_url || m.url) ? (
@@ -3558,7 +3619,7 @@ label,
                                 <span className="text-[11px] font-bold uppercase tracking-wide text-wine">
                                   {m.status === "uploaded" ? "Uploaded · processing" : "Processing"}
                                 </span>
-                                {canEditGallery && !m.local_preview && (
+                                {canEditGallery && (
                                   <button type="button"
                                     onClick={() => handleDeleteGalleryItem(m)}
                                     aria-label={`Delete processing photo ${m.filename}`}
@@ -3635,6 +3696,16 @@ label,
                                 </button>
                                 )}
                               </span>
+                            )}
+                            {canEditGallery && (m.local_preview ||
+                              (m.status === "failed" &&
+                               (m.thumb_url || m.display_url || m.url))) && (
+                              <button type="button"
+                                onClick={() => handleDeleteGalleryItem(m)}
+                                aria-label={`Delete ${m.status} photo ${m.filename}`}
+                                className="absolute bottom-2 right-2 z-20 min-h-[44px] rounded-full border border-[rgba(214,69,69,0.45)] bg-white px-3 text-[11px] font-bold text-[#B32626] shadow-float">
+                                Delete
+                              </button>
                             )}
                             {m.media_type === "video" && m.status !== "processing" && (
                               <span

@@ -20,6 +20,32 @@ from observability import log_event, log_exception
 from store import get_store
 
 
+def _cleanup_deleted_original(key, item=None):
+    """Delete won / row gone, but a presigned PUT landed after the
+    delete: remove original + every deterministic derivative so
+    nothing remains stored in background."""
+    keys = [key]
+    if item is not None:
+        keys.extend([item.s3_preview_key, item.s3_full_key,
+                     getattr(item, "s3_thumb_key", None)])
+    # Derive preview/full/thumb/poster from original key layout:
+    # originals/galleries/<slug>/[sub/]<id>-<filename>
+    try:
+        rest = key[len("originals/"):]
+        directory, _, name = rest.rpartition("/")
+        media_id, _, filename = name.partition("-")
+        stem = filename.rsplit(".", 1)[0] or "file"
+        for suffix in ("preview", "full", "thumb", "poster"):
+            keys.append(
+                f"previews/{directory}/{media_id}-{stem}-{suffix}.jpg")
+    except Exception:
+        pass
+    try:
+        gallery_s3.delete_media(keys)
+    except Exception as exc:
+        log_exception("deleted_original_cleanup_failed", exc, key=key)
+
+
 def _cleanup_deleted_derivatives(item):
     """Delete won the race: remove preview/full/thumb objects the
     worker may have just written. Original is delete's own job."""
@@ -115,9 +141,11 @@ def _process_gallery_media(store, item, force=False):
     # must re-check existence/tombstone before storing anything.
     current = store.get_media(item.id)
     if current is None:
+        _cleanup_deleted_original(item.s3_key, item)
         return {"key": item.s3_key, "status": "ignored-deleted"}
     item = current
     if item.status == "deleting":
+        _cleanup_deleted_original(item.s3_key, item)
         return {"key": item.s3_key, "status": "ignored-deleting"}
     initial_status = item.status or "processing"
     if item.status == "ready" and item.media_type == "photo" and not force:
@@ -334,6 +362,9 @@ def derivative_handler(event, context):
             continue
         item = store.get_media(media_id)
         if item is None:
+            # Presign creates the row before any PUT URL exists, so
+            # a landed original with no row is a deleted upload.
+            _cleanup_deleted_original(key)
             results.append({"key": key, "status": "ignored-no-record"})
             continue
         results.append(_process_gallery_media(store, item))

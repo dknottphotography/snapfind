@@ -931,7 +931,7 @@ def extract_video_poster(video_path: str):
 def upload_media(file_storage, media_type: str, gallery_slug: str,
                  folder_sub: str = "", filename: str = "",
                  wm_variant: str = None, wm_size=None, wm_position="left",
-                 logo_bytes=None) -> dict:
+                 logo_bytes=None, media_id: str = None) -> dict:
     """Upload one photo/video (plus derivatives) to the private bucket.
 
     `file_storage` is a Flask/Werkzeug FileStorage. Returns
@@ -944,7 +944,7 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
     client = get_client()
     safe_name = _safe_filename(filename or getattr(file_storage, "filename", ""))
     stem = os.path.splitext(safe_name)[0] or "file"
-    uid = uuid.uuid4().hex
+    uid = media_id or uuid.uuid4().hex
     slug = _safe_segment(gallery_slug) or "gallery"
     sub = _safe_segment(folder_sub)
     middle = f"galleries/{slug}/" + (f"{sub}/" if sub else "")

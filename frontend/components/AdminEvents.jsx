@@ -152,6 +152,8 @@ export default function AdminEvents({ demoMode = false }) {
   const cancelRef = useRef({ cancelled: false, xhrs: new Set() });
   // Media race guard (H12): only the latest load may paint.
   const mediaGenRef = useRef(0);
+  // Delete means delete: never re-add a deleted id on poll/refresh.
+  const deletedMediaIdsRef = useRef(new Set());
   const selectedIdRef = useRef(null);
   const detailRef = useRef(null);
   // Selected-event settings drafts (rename/retention/cap/date/cover/
@@ -267,7 +269,8 @@ export default function AdminEvents({ demoMode = false }) {
     try {
       const data = await listEventMedia(eventId);
       if (gen !== mediaGenRef.current) return; // stale: another event won
-      setMedia(data.media);
+      setMedia((data.media || []).filter(
+        (m) => !deletedMediaIdsRef.current.has(m.id)));
       setEvents((prev) => prev.map((ev) =>
         ev.id === eventId ? applyEventCounts(ev, data) : ev));
     } catch (err) {
@@ -384,6 +387,7 @@ export default function AdminEvents({ demoMode = false }) {
   const deleteMediaNow = async (item) => {
     const eventId = selectedIdRef.current;
     setMediaBusyId(item.id); setError("");
+    deletedMediaIdsRef.current.add(item.id);
     try {
       const data = demo ? null : await deleteEventMedia(item.id);
       if (selectedIdRef.current === eventId)
@@ -396,7 +400,11 @@ export default function AdminEvents({ demoMode = false }) {
       if (!demo && !data?.counts) loadMedia(eventId);
       if (!demo) refreshDuplicateReport(eventId, true);
       setNote("Photo deleted.");
-    } catch (err) { throw err; }
+    } catch (err) {
+      deletedMediaIdsRef.current.delete(item.id);
+      loadMedia(eventId);
+      throw err;
+    }
     finally { setMediaBusyId(null); }
   };
 
@@ -1597,7 +1605,9 @@ export default function AdminEvents({ demoMode = false }) {
                               className="absolute inset-0 h-full w-full object-cover" loading="lazy" decoding="async" />
                           ) : (
                             <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs font-semibold text-warmgrey">
-                              Processing…
+                              {item.status === "failed"
+                                ? "Preview failed"
+                                : "Processing…"}
                             </span>
                           )}
                           <span className="absolute left-2 top-2 rounded-full bg-[rgba(23,18,20,0.62)] px-2 py-0.5 text-[11px] font-semibold text-white">
@@ -1634,11 +1644,13 @@ export default function AdminEvents({ demoMode = false }) {
                                 Set cover
                               </button>
                             )}
-                            {item.index_status === "failed" && (
+                            {(item.index_status === "failed" ||
+                              item.status === "failed") && (
                               <button type="button" disabled={mediaBusyId === item.id}
                                 onClick={() => handleReindexMedia(item)}
-                                className="min-h-[36px] flex-1 rounded-full border border-hairline bg-white px-2 text-xs font-semibold text-wine disabled:opacity-50">
-                                {mediaBusyId === item.id ? "…" : "Reindex"}
+                                aria-label={`Retry processing ${item.filename}`}
+                                className="min-h-[44px] flex-1 rounded-full border border-hairline bg-white px-2 text-xs font-semibold text-wine disabled:opacity-50">
+                                {mediaBusyId === item.id ? "…" : "Retry"}
                               </button>
                             )}
                             <button type="button" disabled={mediaBusyId === item.id}
