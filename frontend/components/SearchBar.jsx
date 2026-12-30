@@ -59,12 +59,6 @@ export default function SearchBar({
             style={{ background: "var(--ws-soft, #F3E4E7)", color: "var(--admin-accent, var(--ws-accent, #521324))" }}>
             <IconX size={15} />
           </button>
-        ) : shortcut ? (
-          <kbd aria-hidden="true"
-            className="pointer-events-none mr-2 hidden shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold opacity-60 sm:block"
-            style={{ borderColor: "var(--admin-line, var(--ws-line, #E7DFD6))" }}>
-            /
-          </kbd>
         ) : (
           <span aria-hidden="true" className="w-2 shrink-0" />
         )}
