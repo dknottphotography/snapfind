@@ -3071,14 +3071,14 @@ export default function AdminPage() {
                           return (
                             <button key={f} type="button" aria-pressed={active}
                               onClick={() => { setGalleryFolderFilter(f); setDetailTab("albums"); setDiffuseNonce((n) => n + 1); }}
-                              className={`relative block h-[76px] w-[152px] shrink-0 overflow-hidden rounded-[8px] text-left transition sm:w-[168px] ${active ? "ring-2 ring-[var(--admin-accent)]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
+                              className={`relative block h-[76px] w-[152px] shrink-0 overflow-hidden rounded-[8px] text-left transition sm:w-[168px] ${active ? "ring-[3px] ring-[var(--admin-accent)] ring-offset-1 ring-offset-[var(--ws-ground)]" : "ring-1 ring-[var(--ws-line)] hover:ring-[var(--ws-accent)]"}`}>
                               <span className="relative block h-full [background:var(--ws-btn)]">
-                                {cover && <CoverImage src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} fallbackSrc={cover.clean_url || null} />}
+                                {cover && <CoverImage fit="contain" src={cover.status === "ready" ? (cover.display_url || cover.url) : cover.clean_url} fallbackSrc={cover.clean_url || null} />}
                                 {meta.locked && (
                                   <span className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-[rgba(23,18,20,0.68)] px-2 py-0.5 text-[10.5px] font-bold text-white">
                                     <IconLock size={11}/> Locked
                                   </span>)}
-                                <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(23,18,20,0.72))] px-2.5 pb-1.5 pt-5">
+                                <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(23,18,20,0.62))] px-2.5 pb-1.5 pt-5 [text-shadow:0_1px_4px_rgba(0,0,0,0.55)]">
                                   <span className="block break-words text-[11px] font-bold uppercase leading-tight tracking-wide text-white">{f}</span>
                                   <span className="block text-[11px] text-[rgba(255,255,255,0.85)]">{albumCount(f)} photo{albumCount(f) === 1 ? "" : "s"}</span>
                                 </span>
@@ -4279,7 +4279,7 @@ export default function AdminPage() {
                                         } finally { setDialogBusy(false); }
                                       }}
                                       className={`relative aspect-square overflow-hidden rounded-[14px] ${isCurrent ? "ring-[3px] ring-wine" : "ring-1 ring-hairline"}`}>
-                                      <CoverImage src={m.display_url || m.url} fallbackSrc={m.clean_url || null} />
+                                      <CoverImage fit="contain" src={m.display_url || m.url} fallbackSrc={m.clean_url || null} />
                                       {isCurrent && <span className="absolute bottom-1.5 left-1.5 z-10 rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold text-ivory">{isAutoCover ? "Current cover (auto)" : "Current cover ✓"}</span>}
                                     </button>
                                   );

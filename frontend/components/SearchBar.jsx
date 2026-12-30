@@ -114,7 +114,7 @@ export function FolderMatchChips({ folders, onPick, label = "Matching album", al
             <span aria-hidden="true" className="relative my-2 ml-1.5 block h-[52px] w-[38px] shrink-0 self-center overflow-hidden rounded-[9px]"
               style={{ background: "var(--ws-btn, linear-gradient(120deg, #521324, #A12B4C))", color: "var(--ws-on-accent, #FAF7F2)" }}>
               <span className="absolute inset-0 flex items-center justify-center"><IconFolder size={16} /></span>
-              {cover && <CoverImage src={cover} fallbackSrc={fallbackCover || null} />}
+              {cover && <CoverImage fit="contain" src={cover} fallbackSrc={fallbackCover || null} />}
             </span>
             {/* name + count */}
             <span className="flex min-w-0 flex-1 flex-col justify-center py-1.5 pl-2 pr-1">
