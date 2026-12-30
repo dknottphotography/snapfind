@@ -1,0 +1,1 @@
+(function(){try{var q=new URLSearchParams(location.search).get('theme');var s=localStorage.getItem('dknott:admin-theme');var t=(q==='light'||q==='dark')?q:(s==='light'||s==='dark')?s:(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');document.documentElement.dataset.adminTheme=t;}catch(e){document.documentElement.dataset.adminTheme='dark';}})();

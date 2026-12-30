@@ -115,13 +115,13 @@ export default function Dropdown({
         aria-label={ariaLabel}
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={onButtonKeyDown}
-        className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-[14px] border bg-white px-4 py-2.5 text-left text-sm shadow-soft outline-none transition disabled:opacity-50 ${
+        className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-[14px] border bg-[var(--admin-surface,#FFFFFF)] px-4 py-2.5 text-left text-sm shadow-soft outline-none transition disabled:opacity-50 ${
           open
             ? "border-wine ring-4 ring-[rgba(82,19,36,0.12)]"
-            : "border-hairline hover:border-[#CFC2B2]"
+            : "border-[var(--admin-line,#E7DFD6)] hover:border-[#CFC2B2]"
         } ${buttonClassName}`}
       >
-        <span className={`truncate ${selected ? "font-semibold text-ink" : "text-[#B4AA9C]"}`}>
+        <span className={`truncate ${selected ? "font-semibold text-[var(--admin-text,#171214)]" : "text-[#B4AA9C]"}`}>
           {selected ? selected.label : placeholder}
         </span>
         <span
@@ -135,7 +135,7 @@ export default function Dropdown({
         <ul
           role="listbox"
           aria-label={ariaLabel || placeholder}
-          className={`absolute ${align === "right" ? "right-0" : "left-0"} ${flipUp ? "bottom-full mb-2" : "top-full mt-2"} z-50 max-h-[min(18rem,70vh)] w-full min-w-[min(13rem,calc(100vw-2rem))] overflow-auto rounded-[18px] border border-hairline bg-white p-1.5 shadow-float`}
+          className={`absolute ${align === "right" ? "right-0" : "left-0"} ${flipUp ? "bottom-full mb-2" : "top-full mt-2"} z-50 max-h-[min(18rem,70vh)] w-full min-w-[min(13rem,calc(100vw-2rem))] overflow-auto rounded-[18px] border border-[var(--admin-line,#E7DFD6)] bg-[var(--admin-surface,#FFFFFF)] p-1.5 shadow-float`}
         >
           {opts.map((opt, idx) => {
             const isSel = opt.value === value;
@@ -143,7 +143,7 @@ export default function Dropdown({
               <li
                 key={opt.value}
                 role="presentation"
-                className={dividerBefore && opt.value === dividerBefore ? "mt-1.5 border-t border-hairline pt-1.5" : ""}
+                className={dividerBefore && opt.value === dividerBefore ? "mt-1.5 border-t border-[var(--admin-line,#E7DFD6)] pt-1.5" : ""}
               >
                 <button
                   type="button"
@@ -157,8 +157,8 @@ export default function Dropdown({
                     isSel
                       ? "bg-wine font-semibold text-ivory"
                       : focusIdx === idx
-                        ? "bg-wine-soft text-ink"
-                        : "text-ink"
+                        ? "bg-wine-soft text-[var(--admin-text,#171214)]"
+                        : "text-[var(--admin-text,#171214)]"
                   }`}
                 >
                   <span className="truncate">{opt.label}</span>

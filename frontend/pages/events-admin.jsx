@@ -3,6 +3,7 @@ import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import StudioHeader from "../components/StudioHeader";
+import { useAdminTheme, AdminThemeToggle } from "../components/AdminTheme";
 import AdminEvents from "../components/AdminEvents";
 import { getToken, clearAuth, fetchMe } from "../lib/api";
 
@@ -15,6 +16,7 @@ const serif = { fontFamily: "'Instrument Serif', Georgia, 'Times New Roman', ser
 
 export default function EventsAdminPage() {
   const router = useRouter();
+  const [adminTheme, setAdminTheme] = useAdminTheme();
   const [me, setMe] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [notAdmin, setNotAdmin] = useState(false);
@@ -63,7 +65,7 @@ export default function EventsAdminPage() {
 
   if (!authChecked) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-ivory text-warmgrey">
+      <div className="flex min-h-screen items-center justify-center reference-admin text-[var(--admin-muted)]">
         Loading…
       </div>
     );
@@ -71,8 +73,8 @@ export default function EventsAdminPage() {
 
   if (notAdmin) {
     return (
-      <div className="min-h-screen bg-ivory text-ink">
-        <StudioHeader studioName="Dknott Events Studio" homeHref="/events" onLogout={handleLogout} />
+      <div className="reference-admin min-h-screen" data-admin-theme={adminTheme}>
+        <StudioHeader dark={adminTheme==="dark"} studioName="Dknott Events Studio" homeHref="/events" onLogout={handleLogout} />
         <div className="mx-auto max-w-xl px-5 pb-24 pt-32 text-center sm:px-8">
           <h1 style={serif} className="text-4xl font-normal">
             Admins only
@@ -99,8 +101,8 @@ export default function EventsAdminPage() {
       <Head>
         <title>Dknott</title>
       </Head>
-      <div className="min-h-screen bg-ivory text-ink">
-        <StudioHeader studioName="Dknott Events Studio" homeHref="/events" onLogout={handleLogout} />
+      <div className="reference-admin min-h-screen" data-admin-theme={adminTheme}>
+        <StudioHeader dark={adminTheme==="dark"} studioName="Dknott Events Studio" homeHref="/events" onLogout={handleLogout} />
 
         <main className="mx-auto w-full max-w-[1600px] px-5 pb-16 pt-24 sm:px-8">
           {/* ------- Events studio header (own logout) ------- */}
@@ -155,7 +157,7 @@ export default function EventsAdminPage() {
             </div>
           </div>
 
-          <AdminEvents demoMode={demoAdmin} />
+          <AdminEvents adminTheme={adminTheme} onAdminTheme={setAdminTheme} demoMode={demoAdmin} />
         </main>
       </div>
     </>

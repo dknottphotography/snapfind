@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import UploadDropzone from "./UploadDropzone";
 import SearchBar, { matchesQuery } from "./SearchBar";
 import ShareSheet from "./ShareSheet";
+import { AdminThemeToggle } from "./AdminTheme";
 import Dropdown from "./Dropdown";
 import ConfirmDialog from "./ConfirmDialog";
 import DuplicateReportDialog from "./DuplicateWarningDialog";
@@ -75,7 +76,7 @@ function slugify(name) {
     .slice(0, 60);
 }
 
-export default function AdminEvents({ demoMode = false }) {
+export default function AdminEvents({ demoMode = false, adminTheme = "dark", onAdminTheme = () => {} }) {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [demo, setDemo] = useState(demoMode);
@@ -885,6 +886,7 @@ export default function AdminEvents({ demoMode = false }) {
       <div className="mt-8 grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
         {/* ------- left: create + list ------- */}
         <div className="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
+          <div className="card mb-3 p-3"><p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--admin-muted)]">Settings · Theme</p><AdminThemeToggle theme={adminTheme} onChange={onAdminTheme} /></div>
           <form
             id="new-event-form"
             onSubmit={handleCreate}
