@@ -221,10 +221,21 @@ assert.ok(!pinRevealSource.includes("backdrop-blur"));
 assert.ok(!pinRevealSource.includes("bg-[var(--admin-surface)]"));
 
 // Gallery card hover overlay: full-bleed cover, text on hover/focus/touch.
+// Overlay name/meta clicks must fall through to the card-open button;
+// only the PIN eye toggles capture clicks (and stop propagation above).
 assert.match(adminSource, /gallery-hover-card group relative aspect-\[4\/5\]/);
-assert.match(adminSource, /gallery-hover-overlay absolute inset-x-0 bottom-0/);
+assert.match(adminSource, /gallery-hover-overlay pointer-events-none absolute inset-x-0 bottom-0/);
 assert.match(adminSource, /GalleryPinReveal overlay label="PIN"/);
 assert.match(adminSource, /object-cover object-\[center_18%\]/);
+assert.match(pinRevealSource, /gallery-pin-reveal pointer-events-auto/);
+const globalsSource = fs.readFileSync(path.join(here, "../styles/globals.css"), "utf8");
+assert.match(globalsSource, /\.gallery-hover-card:hover \.gallery-hover-overlay[^{]*\{[^}]*pointer-events:none\}/);
+assert.match(globalsSource, /@media \(hover:none\),\(pointer:coarse\)\{\.gallery-hover-card \.gallery-hover-overlay\{[^}]*pointer-events:none\}\}/);
+assert.match(globalsSource, /\.gallery-hover-card \.gallery-pin-reveal\{pointer-events:auto\}/);
+assert.ok(!globalsSource.includes(".gallery-hover-overlay{opacity:1;transform:none;pointer-events:auto}"));
+// Hover overlay has no black gradient/background/line — text-shadow only.
+assert.match(adminSource, /gallery-hover-overlay pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-transparent/);
+assert.ok(!adminSource.includes("bg-[linear-gradient(to_top,rgba(8,6,7"));
 
 // Admin counts: total primary everywhere, ready breakdown only.
 const shareefCounts = {
