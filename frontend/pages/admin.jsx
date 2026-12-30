@@ -3061,7 +3061,7 @@ export default function AdminPage() {
                         className="min-h-[44px] min-w-0 flex-1 rounded-[10px] border border-[var(--ws-line)] bg-[var(--ws-soft2)] px-3 text-sm outline-none placeholder:text-[var(--ws-muted)] focus:border-[var(--ws-accent)] sm:max-w-[240px]" />
                       <button type="button" disabled={folderCreating || !newFolderName.trim()}
                         onClick={() => handleCreateFolder(newFolderName)}
-                        className="min-h-[44px] rounded-[10px] px-3.5 text-sm font-bold text-[var(--ws-on-accent)] [background:var(--ws-btn)] transition disabled:opacity-40">
+                        className="min-h-[44px] rounded-[10px] px-3.5 text-sm font-bold text-[var(--ws-on-accent)] [background:var(--ws-btn)] transition disabled:opacity-70">
                         {folderCreating ? "Creating…" : "+ Create album"}</button>
                     </div>
 
@@ -3129,7 +3129,7 @@ export default function AdminPage() {
                                 <p className="mt-9 text-sm font-semibold">Logo placement</p>
                                 <div className="mt-2 grid grid-cols-2 gap-2">
                                   {[["left", "Bottom Left"], ["right", "Bottom Right"]].map(([value, label]) => (
-                                    <button key={value} type="button" onClick={() => setWmPosition(value)} className="min-h-[48px] rounded-full px-4 py-2 text-sm font-semibold" style={wmPosition === value ? { backgroundColor: TEAL, color: "#ffffff" } : { backgroundColor: "#F3E4E7", color: PAPER, boxShadow: "inset 0 0 0 1px #E7DFD6" }}>{label}</button>
+                                    <button key={value} type="button" onClick={() => setWmPosition(value)} className="min-h-[48px] rounded-full px-4 py-2 text-sm font-semibold" style={wmPosition === value ? { backgroundColor: TEAL, color: "var(--admin-on-primary)" } : { backgroundColor: "var(--admin-soft)", color: PAPER, boxShadow: "inset 0 0 0 1px var(--admin-line)" }}>{label}</button>
                                   ))}
                                 </div>
                                 <div className="mt-8 border-t border-hairline pt-5">
@@ -3140,7 +3140,7 @@ export default function AdminPage() {
                                         onClick={() => setEditParams((e) => ({ ...e, filter: value }))}
                                         aria-pressed={editParams.filter === value}
                                         className="min-h-[44px] rounded-full px-3.5 text-[13px] font-semibold"
-                                        style={editParams.filter === value ? { backgroundColor: TEAL, color: "#fff" } : { backgroundColor: "#F3E4E7", color: PAPER }}>
+                                        style={editParams.filter === value ? { backgroundColor: TEAL, color: "var(--admin-on-primary)" } : { backgroundColor: "var(--admin-soft)", color: PAPER }}>
                                         {text}
                                       </button>
                                     ))}
@@ -3157,7 +3157,7 @@ export default function AdminPage() {
                                       <button key={text} type="button" onClick={() => setLogoOverride(value)}
                                         aria-pressed={logoOverride === value}
                                         className="min-h-[44px] rounded-full px-3 text-[13px] font-semibold"
-                                        style={logoOverride === value ? { backgroundColor: TEAL, color: "#fff" } : { backgroundColor: "#F3E4E7", color: PAPER }}>
+                                        style={logoOverride === value ? { backgroundColor: TEAL, color: "var(--admin-on-primary)" } : { backgroundColor: "var(--admin-soft)", color: PAPER }}>
                                         {text}
                                       </button>
                                     ))}
@@ -3170,7 +3170,7 @@ export default function AdminPage() {
                                       <button key={a} type="button"
                                         onClick={() => setEditParams((e) => ({ ...e, aspect: a }))}
                                         className="min-h-[44px] rounded-full px-3.5 text-[13px] font-semibold"
-                                        style={editParams.aspect === a ? { backgroundColor: TEAL, color: "#fff" } : { backgroundColor: "#F3E4E7", color: PAPER }}>
+                                        style={editParams.aspect === a ? { backgroundColor: TEAL, color: "var(--admin-on-primary)" } : { backgroundColor: "var(--admin-soft)", color: PAPER }}>
                                         {a === "free" ? "Free" : a}
                                       </button>
                                     ))}
@@ -3294,7 +3294,7 @@ export default function AdminPage() {
                     {(galleryMedia.length > 0 || activeFolderFilter !== "All") && detailTab !== "insights" && (
                       <div className={`mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 ${selectMode ? "sticky top-3 z-30 rounded-[20px] bg-[var(--ws-card)] p-3 shadow-float backdrop-blur-xl" : ""}`}>
                         {(() => { const tb = "inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-3 text-sm font-semibold transition hover:bg-[var(--ws-soft)]";
-                          const tbOn = `${tb} bg-[var(--ws-soft)] ring-1 ring-[var(--ws-line)]`;
+                          const tbOn = `${tb} admin-active`;
                           const toggleSelect = () => { const next = !selectMode; setSelectMode(next); setSelectedMedia([]); if (next) setBulkFolder(activeFolderFilter !== "All" ? activeFolderFilter : ""); };
                           return (<>
                         {canEditGallery && (visibleGalleryMedia.length > 0 || selectMode) && (<>
@@ -3840,7 +3840,7 @@ export default function AdminPage() {
                     {menuItem &&
                       createPortal(
                         <div
-                          className="fixed inset-0 z-[9998] flex items-end justify-center sm:items-center"
+                          className="admin-portal fixed inset-0 z-[9998] flex items-end justify-center sm:items-center" data-admin-theme={adminTheme}
                           role="dialog"
                           aria-modal="true"
                           aria-label="Photo settings"
