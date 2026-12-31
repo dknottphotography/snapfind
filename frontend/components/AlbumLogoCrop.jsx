@@ -14,42 +14,14 @@ export function normalizeCrop(crop) {
   };
 }
 
-// Mirrors backend LOGO_VERIFIED_SCORE: below this, a stored
-// has_logo is stale state from the old 0.32 threshold — not a
-// verified visible logo, and never a reason to skip printing.
-export const LOGO_VERIFIED_SCORE = 0.44;
-
 export function logoState(media) {
   const override = media?.logo_override || "";
   const uploadOff = media?.wm_apply === false && override !== "force";
-  const score = Number(media?.logo_score) || 0;
-  const verified = Boolean(media?.has_logo)
-    && (media?.logo_verified === true || score >= LOGO_VERIFIED_SCORE);
-  const stale = Boolean(media?.logo_stale)
-    || (Boolean(media?.has_logo) && !verified);
-  // Stale/unverified shows switch OFF: tapping Logo ON reprocesses
-  // just this photo (force) and adds the watermark. Manual
-  // force/none still wins over everything.
-  const on = override === "force"
-    || (override !== "none" && !uploadOff && !stale);
-  const where = media?.logo_position ? ` at ${media.logo_position}` : "";
-  const conf = score ? ` · ${Math.round(score * 100)}% match` : "";
-  let label = "Logo added automatically";
-  if (stale && override !== "force") {
-    label = `No visible logo · old match not verified · needs review${conf} — turn Logo ON to add`;
-  }
-  else if (media?.logo_needs_review) {
-    label = on
-      ? `Logo not visible in preview · needs review${where}${conf}`
-      : `Logo OFF · not visible in preview, needs review${where}${conf}`;
-  }
-  else if (override === "force") label = "Logo ON · added by you";
-  else if (override === "none" && verified) label = `Added logo OFF · original logo stays${where}${conf}`;
-  else if (override === "none") label = "Logo OFF";
-  else if (uploadOff && verified) label = `Logo OFF at upload · existing logo preserved${where}${conf}`;
-  else if (uploadOff) label = "Logo OFF · chosen at upload";
-  else if (verified) label = `Existing logo found${where} · adding skipped${conf}`;
-  return { on, label, verified, stale };
+  const on = override === "force" || (override !== "none" && !uploadOff);
+  let label = "Logo ON · added at upload";
+  if (override === "force") label = "Logo added by you";
+  else if (override === "none" || uploadOff) label = "Logo OFF";
+  return { on, label, override, uploadOff };
 }
 
 /** Phone-gallery style free crop: drag corners, edges, or the box. */
@@ -139,7 +111,7 @@ export function AlbumLogoPanel({ album, media, busyId, onClose, onToggleLogo, on
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--admin-accent)]">Album Settings</p>
             <h2 className="mt-1 break-words font-serif text-[26px] leading-tight">Logo &amp; crop</h2>
             <p className="mt-1 text-[13px] leading-relaxed text-[var(--admin-muted)]">
-              {album} · Automatic check runs on every new photo. Use Logo ON/OFF only when it fails. OFF removes the added watermark; a logo already inside the original photo stays.
+              {album} · Logo ON prints the watermark on this photo. Logo OFF removes the added watermark.
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close logo and crop"
@@ -159,7 +131,7 @@ export function AlbumLogoPanel({ album, media, busyId, onClose, onToggleLogo, on
             const state = logoState(m);
             const busy = busyId === m.id;
             return (
-              <div key={m.id} className="flex min-w-0 items-center gap-3 border-b border-[var(--admin-line)] py-3 last:border-b-0">
+              <div key={m.id} className="flex min-w-0 items-start gap-2.5 border-b sm:gap-3 border-[var(--admin-line)] py-3 last:border-b-0">
                 {(m.display_url || m.url || m.clean_url) ? (
                   <img src={m.display_url || m.url || m.clean_url} alt="" loading="lazy" decoding="async"
                     className="h-14 w-14 shrink-0 rounded-[10px] bg-[var(--admin-soft)] object-contain" />
@@ -167,21 +139,37 @@ export function AlbumLogoPanel({ album, media, busyId, onClose, onToggleLogo, on
                 <div className="min-w-0 flex-1">
                   <p className="break-all text-sm font-bold leading-snug">{m.filename}</p>
                   <p className="mt-0.5 text-[12px] leading-snug text-[var(--admin-muted)]">{state.label}</p>
+                  <div className="mt-2 grid w-full min-w-0 grid-cols-2 gap-2" role="group" aria-label={`Logo choice for ${m.filename}`}>
+                    <button type="button" disabled={busy || m.status === "processing"}
+                      onClick={() => onToggleLogo(m, true)}
+                      aria-label={`Logo on for ${m.filename}`} aria-pressed={state.on}
+                      className={`min-h-[44px] min-w-0 whitespace-nowrap rounded-full border px-2 text-sm font-bold disabled:opacity-40 ${state.on ? "border-transparent bg-[var(--admin-primary-bg)] text-[var(--admin-on-primary)] shadow-sm" : "border-[var(--admin-line)] bg-[var(--admin-bg)] text-[var(--admin-text)]"}`}>
+                      {busy ? "Working…" : "Logo ON"}
+                    </button>
+                    <button type="button" disabled={busy || m.status === "processing" || state.override === "none" || state.uploadOff}
+                      onClick={() => onToggleLogo(m, false)}
+                      aria-label={`Logo off for ${m.filename}`} aria-pressed={!state.on} style={!state.on ? { opacity: 1 } : undefined}
+                      className={`min-h-[44px] min-w-0 whitespace-nowrap rounded-full border px-2 text-sm font-bold disabled:opacity-40 ${!state.on ? "border-transparent bg-[var(--admin-primary-bg)] text-[var(--admin-on-primary)] shadow-sm" : "border-[var(--admin-line)] bg-[var(--admin-bg)] text-[var(--admin-text)]"}`}>
+                      Logo OFF
+                    </button>
+                  </div>
+                  <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
+                    <button type="button" disabled={busy || m.status === "processing"} onClick={() => onCrop(m)}
+                      className="min-h-[44px] shrink-0 rounded-full border border-[var(--admin-line)] px-3.5 text-sm font-bold disabled:opacity-40">
+                      Crop
+                    </button>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className="text-[12px] font-bold">{state.on ? "ON" : "OFF"}</span>
+                      <button type="button" role="switch" aria-checked={state.on}
+                        aria-label={`Logo for ${m.filename}`} disabled={busy || m.status === "processing"}
+                        onClick={() => onToggleLogo(m, !state.on)}
+                        className="relative h-11 w-14 shrink-0 rounded-full disabled:opacity-40">
+                        <span aria-hidden="true" className={`absolute inset-x-1 top-1/2 h-7 -translate-y-1/2 rounded-full transition ${state.on ? "bg-[var(--admin-primary-bg)]" : "bg-[var(--admin-soft)]"}`} />
+                        <span aria-hidden="true" className={`absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full bg-white shadow transition-all ${state.on ? "left-[28px]" : "left-2"}`} />
+                      </button>
+                    </span>
+                  </div>
                 </div>
-                <button type="button" disabled={busy || m.status === "processing"} onClick={() => onCrop(m)}
-                  className="min-h-[44px] shrink-0 rounded-full border border-[var(--admin-line)] px-3.5 text-sm font-bold disabled:opacity-40">
-                  Crop
-                </button>
-                <span className="flex shrink-0 items-center gap-1.5">
-                  <span className="text-[12px] font-bold">{state.on ? "ON" : "OFF"}</span>
-                  <button type="button" role="switch" aria-checked={state.on}
-                    aria-label={`Logo for ${m.filename}`} disabled={busy || m.status === "processing"}
-                    onClick={() => onToggleLogo(m, !state.on)}
-                    className="relative h-11 w-14 shrink-0 rounded-full disabled:opacity-40">
-                    <span aria-hidden="true" className={`absolute inset-x-1 top-1/2 h-7 -translate-y-1/2 rounded-full transition ${state.on ? "bg-[var(--admin-primary-bg)]" : "bg-[var(--admin-soft)]"}`} />
-                    <span aria-hidden="true" className={`absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full bg-white shadow transition-all ${state.on ? "left-[28px]" : "left-2"}`} />
-                  </button>
-                </span>
               </div>
             );
           })}

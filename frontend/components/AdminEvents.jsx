@@ -1641,10 +1641,6 @@ export default function AdminEvents({ demoMode = false }) {
                               Cover
                             </span>
                           )}
-                          {item.has_logo && (
-                            <span className="absolute bottom-2 right-2 rounded-full bg-[rgba(31,157,99,0.9)] px-2 py-0.5 text-[11px] font-bold text-white"
-                              title="DKNOTT logo already present — not printed again">Logo ✓</span>
-                          )}
                           <span className="absolute right-2 top-2 max-w-[46%] truncate rounded-full bg-[rgba(82,19,36,0.88)] px-2 py-0.5 text-[11px] font-semibold text-white">
                             {item.index_status === "indexed"
                               ? `${item.face_count} face${item.face_count === 1 ? "" : "s"}`

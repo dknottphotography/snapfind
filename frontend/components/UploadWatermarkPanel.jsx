@@ -184,9 +184,9 @@ export default function UploadWatermarkPanel({
 
         <p className="mt-2 text-[12.5px] leading-relaxed"
           style={{ color: "var(--admin-muted,rgba(250,247,242,.68))" }}>
-          Every photo is scanned first — if it already has a logo anywhere,
-          adding is skipped and the existing logo is preserved. You can
-          change Logo ON/OFF per photo later in Album Settings.
+          Apply ON adds the watermark to every selected photo.
+          Apply OFF adds none. You can use Logo ON or Logo OFF
+          per photo later in Album Settings.
         </p>
 
         <div className="mt-5 flex gap-2.5">

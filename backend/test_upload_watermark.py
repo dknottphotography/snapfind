@@ -1,8 +1,7 @@
-"""ve.ai-style upload watermark panel + logo visibility verification.
+"""Simple photographer-choice watermark logic.
 
-Regression for: system said "already has logo" but gallery preview
-showed none (false positive / cropped-out / washed-out logo).
-Memory store + FakeS3, no AWS."""
+Apply ON/Add logo adds; Apply OFF/Logo OFF adds none. No
+ existing-logo detection. Memory store + FakeS3, no AWS."""
 import io
 import os
 import random
@@ -68,7 +67,6 @@ class UploadWatermarkTest(unittest.TestCase):
         self.mod._admin_ensured = False
         self.s3 = FakeS3()
         gallery_s3.set_client_for_tests(self.s3)
-        gallery_s3._DETECT_CACHE.clear()
         self.client = self.app.test_client()
         resp = self.client.post("/api/auth/login", json={
             "email": "admin@test.local", "password": "admin-pass-123"})
@@ -166,12 +164,12 @@ class UploadWatermarkTest(unittest.TestCase):
         self.assertFalse(m.logo_needs_review)
         self.assertTrue(self._preview_logo_visible(m)["detected"])
 
-    def test_existing_logo_skips_and_is_visible(self):
+    def test_existing_logo_apply_on_still_adds_logo(self):
         m = self._media(stamp(photo()), wm_apply=True, wm_size=9)
         gallery_s3.generate_derivatives(m)
-        self.assertTrue(m.has_logo)
-        self.assertEqual(m.logo_position, "left")
-        self.assertGreater(m.logo_score, 0.44)
+        self.assertFalse(m.has_logo)
+        self.assertEqual(m.logo_position, "")
+        self.assertEqual(m.logo_score, 0)
         self.assertFalse(m.logo_needs_review)
         self.assertTrue(self._preview_logo_visible(m)["detected"])
 
@@ -183,11 +181,11 @@ class UploadWatermarkTest(unittest.TestCase):
         stamp(im, pct=13, x=10, y=1200 - lh - 4)
         m = self._media(im, wm_apply=True, wm_size=9)
         gallery_s3.generate_derivatives(m)
-        self.assertTrue(m.has_logo, m.logo_score)
+        self.assertFalse(m.has_logo)
         self.assertTrue(self._preview_logo_visible(m)["detected"])
 
     # ---- the reported bug: said has-logo, preview showed none
-    def test_busy_false_positive_never_silently_skips(self):
+    def test_busy_photo_apply_on_adds_logo(self):
         from PIL import Image, ImageDraw
         random.seed(7)
         busy = Image.new("RGB", (900, 1200), (250, 240, 245))
@@ -198,22 +196,14 @@ class UploadWatermarkTest(unittest.TestCase):
             d.ellipse([x, y, x + r, y + r // 2], fill=random.choice(
                 [(240, 80, 130), (250, 150, 180), (255, 255, 255),
                  (220, 40, 100), (255, 255, 255)]))
-        det = gallery_s3.detect_existing_logo_detailed(busy)
         m = self._media(busy, wm_apply=True, wm_size=9)
         gallery_s3.generate_derivatives(m)
-        # Whatever the scan said, the delivered preview must show a
-        # logo (added if the "existing" one was not really visible),
-        # and state must not claim a visible existing logo falsely.
-        visible = self._preview_logo_visible(m)
-        self.assertTrue(visible["detected"],
-                        (det, m.has_logo, m.logo_needs_review))
-        if not det["detected"]:
-            self.assertFalse(m.has_logo)
+        self.assertTrue(self._preview_logo_visible(m)["detected"])
+        self.assertFalse(m.has_logo)
+        self.assertFalse(m.logo_needs_review)
 
-    def test_cropped_out_logo_reprocessed_with_watermark(self):
-        # Existing bottom logo + free crop that cuts the bottom off:
-        # derivative would show no logo -> must add watermark and
-        # flag review, never silently skip.
+    def test_crop_apply_on_adds_logo(self):
+        # Crop cuts original bottom logo off; Apply ON still adds.
         import json
         m = self._media(
             stamp(photo()), wm_apply=True, wm_size=9,
@@ -221,22 +211,19 @@ class UploadWatermarkTest(unittest.TestCase):
                 {"crop": {"x": 0, "y": 0, "w": 1, "h": 0.7}}))
         gallery_s3.generate_derivatives(m)
         self.assertFalse(m.has_logo)
-        self.assertTrue(m.logo_needs_review)
+        self.assertFalse(m.logo_needs_review)
         self.assertTrue(self._preview_logo_visible(m)["detected"])
 
-    def test_faint_existing_logo_not_claimed_visible(self):
-        # Very faint existing logo (washed out): either verified
-        # visible, or watermark added + review. Never has_logo with
-        # an invisible preview.
+    def test_faint_existing_logo_apply_on_adds_logo(self):
+        # Faint original logo does not matter: Apply ON adds.
         m = self._media(stamp(photo(), opacity=0.12),
                         wm_apply=True, wm_size=9)
         gallery_s3.generate_derivatives(m)
-        visible = self._preview_logo_visible(m)["detected"]
-        self.assertTrue(visible, (m.has_logo, m.logo_needs_review))
-        if m.has_logo:
-            self.assertTrue(visible)
+        self.assertTrue(self._preview_logo_visible(m)["detected"])
+        self.assertFalse(m.has_logo)
+        self.assertFalse(m.logo_needs_review)
 
-    def test_apply_off_existing_invisible_flags_review(self):
+    def test_apply_off_adds_none_even_with_existing_logo(self):
         import json
         m = self._media(
             stamp(photo()), wm_apply=False, wm_size=9,
@@ -244,18 +231,16 @@ class UploadWatermarkTest(unittest.TestCase):
                 {"crop": {"x": 0, "y": 0, "w": 1, "h": 0.7}}))
         gallery_s3.generate_derivatives(m)
         self.assertFalse(m.has_logo)
-        self.assertTrue(m.logo_needs_review)
-        # Apply OFF is honoured: no logo added either.
+        self.assertFalse(m.logo_needs_review)
+        # Apply OFF honoured; crop removed original logo too.
         self.assertFalse(self._preview_logo_visible(m)["detected"])
 
     def test_manual_toggle_wins_and_keeps_opacity(self):
-        # Upload OFF at 40% opacity, then Album Logo ON (force):
-        # reprints at stored size/opacity; has_logo stays truthful.
+        # Upload OFF, then Add logo (force) at stored size/opacity.
         m = self._media(photo(), wm_apply=False, wm_opacity=0.4,
                         wm_size=15, logo_override="force")
         gallery_s3.generate_derivatives(m)
-        # 40% opacity is below the strict full-scan colour gate, but
-        # targeted known-box verification must confirm it visible.
+        # Test-only known-box check confirms faint added logo.
         self.assertFalse(m.logo_needs_review)
         from PIL import Image
         preview = Image.open(io.BytesIO(
@@ -263,13 +248,24 @@ class UploadWatermarkTest(unittest.TestCase):
         box = gallery_s3.added_logo_box(preview.size, "white", 15, "left")
         self.assertTrue(gallery_s3.verify_logo_at_box(
             preview, "white", box)["detected"])
-        # Toggle OFF on a photo with an original logo: state must
-        # still record the original logo (not erased).
+        # Logo OFF adds none; original printed logo remains in pixels.
         m2 = self._media(stamp(photo()), wm_apply=False,
                          logo_override="none")
         gallery_s3.generate_derivatives(m2)
-        self.assertTrue(m2.has_logo)
-        self.assertEqual(m2.logo_position, "left")
+        self.assertFalse(m2.has_logo)
+        self.assertEqual(m2.logo_position, "")
+
+    def test_add_logo_action_forces_even_with_existing_logo(self):
+        # Add logo adds another; Logo OFF removes only added one.
+        m = self._media(stamp(photo()), wm_apply=True, wm_opacity=0.85,
+                        wm_size=9, logo_override="force")
+        gallery_s3.generate_derivatives(m)
+        self.assertFalse(m.has_logo)
+        self.assertTrue(self._preview_logo_visible(m)["detected"])
+        m.logo_override = "none"
+        gallery_s3.generate_derivatives(m)
+        self.assertFalse(m.has_logo)
+        self.assertTrue(self._preview_logo_visible(m)["detected"])
 
     def test_toggle_while_processing_conflicts(self):
         m = GalleryMedia(gallery_id=self.g["id"], filename="p.jpg",
@@ -280,69 +276,38 @@ class UploadWatermarkTest(unittest.TestCase):
             json={"edit": {}, "logo_override": "force"})
         self.assertEqual(r.status_code, 409)
 
-    # ---- stale pre-0.44 state: "32% match, adding skipped", no logo
-    def test_stale_32pct_state_not_verified(self):
-        state = gallery_s3.normalize_logo_state(True, 0.32, False)
-        self.assertFalse(state["has_logo"])
-        self.assertFalse(state["logo_verified"])
-        self.assertTrue(state["logo_stale"])
-        self.assertTrue(state["logo_needs_review"])
-        self.assertEqual(state["logo_score"], 0.32)
-        # Verified state passes through; no-logo state is untouched.
-        ok = gallery_s3.normalize_logo_state(True, 0.82, False)
-        self.assertTrue(ok["has_logo"] and ok["logo_verified"])
-        self.assertFalse(ok["logo_stale"] or ok["logo_needs_review"])
-        none = gallery_s3.normalize_logo_state(False, 0.32, False)
-        self.assertFalse(none["has_logo"] or none["logo_stale"]
-                         or none["logo_needs_review"])
-
-    def test_stale_payload_and_one_photo_toggle_recheck(self):
-        # DSC_5084-style row: processed under old 0.32 threshold,
-        # preview shows no logo. Payload must not claim existing
-        # logo; Logo ON reprocesses only this photo and adds it.
-        m = self._media(photo(), has_logo=True,
-                        logo_score=0.32, logo_position="left",
+    def test_legacy_detection_fields_cleared_in_payload(self):
+        state = gallery_s3.normalize_logo_state(True, 0.32, True)
+        self.assertEqual(state, {
+            "has_logo": False, "logo_verified": False,
+            "logo_stale": False, "logo_score": 0.0,
+            "logo_needs_review": False})
+        m = self._media(photo(), has_logo=True, logo_score=0.32,
+                        logo_position="left", logo_needs_review=True,
                         wm_apply=True, wm_size=9)
         m.status = "ready"
         self.store.put_media(m)
         payload = self.mod.gallery_media_payload(m, admin=True)
         self.assertFalse(payload["has_logo"])
-        self.assertTrue(payload["logo_stale"])
-        self.assertTrue(payload["logo_needs_review"])
-        self.assertFalse(payload["logo_verified"])
+        self.assertFalse(payload["logo_stale"])
+        self.assertFalse(payload["logo_needs_review"])
+        self.assertEqual(payload["logo_score"], 0)
+        self.assertEqual(payload["logo_position"], "")
+        # Add logo reprocesses only this photo and adds watermark.
         r = self.client.put(
             f"/api/admin/gallery-media/{m.id}/edit", headers=self.h,
             json={"edit": {}, "logo_override": "force"})
         self.assertEqual(r.status_code, 200, r.get_json())
-        media = r.get_json()["media"]
-        self.assertFalse(media["logo_stale"])
         self.assertTrue(self._preview_logo_visible(m)["detected"])
-
-    def test_stale_crop_recheck_adds_logo(self):
-        # Applying a crop also rechecks one stale photo: rescan at
-        # the verified threshold finds no logo, so watermark prints.
-        m = self._media(photo(), has_logo=True,
-                        logo_score=0.32, wm_apply=True, wm_size=9)
-        m.status = "ready"
-        self.store.put_media(m)
+        # Logo OFF reprocesses and removes added watermark.
         r = self.client.put(
             f"/api/admin/gallery-media/{m.id}/edit", headers=self.h,
-            json={"edit": {"crop": {"x": 0, "y": 0, "w": 1, "h": 0.9}}})
+            json={"edit": {}, "logo_override": "none"})
         self.assertEqual(r.status_code, 200, r.get_json())
-        self.assertFalse(r.get_json()["media"]["logo_stale"])
-        self.assertTrue(self._preview_logo_visible(m)["detected"])
-
-    def test_detect_cache_idempotent(self):
-        im = stamp(photo())
-        sha = gallery_s3.sha256_bytes(jpeg(im))
-        a = gallery_s3.detect_cached(im, sha)
-        b = gallery_s3.detect_cached(photo(), sha)  # same key: cached
-        self.assertEqual(a, b)
-        self.assertTrue(a["detected"])
-        self.assertIsNotNone(a["box"])
+        self.assertFalse(self._preview_logo_visible(m)["detected"])
 
     def test_bulk_timing_simulation(self):
-        # 12 photos scan+verify; report timing, assert bounded.
+        # 12 photos, no detection; report timing, assert bounded.
         times = []
         for i in range(12):
             im = stamp(photo(base=(50 + i * 3, 55, 70))) if i % 2 \
