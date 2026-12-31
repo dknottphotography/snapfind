@@ -4,6 +4,7 @@ import SearchBar, { matchesQuery } from "./SearchBar";
 import ShareSheet from "./ShareSheet";
 import Dropdown from "./Dropdown";
 import ConfirmDialog from "./ConfirmDialog";
+import UploadWatermarkPanel from "./UploadWatermarkPanel";
 import DuplicateReportDialog from "./DuplicateWarningDialog";
 import { IconCopy, IconDownload, IconLock, IconRefresh, IconShare } from "./icons";
 import {
@@ -146,6 +147,8 @@ export default function AdminEvents({ demoMode = false }) {
   const [uploadEventId, setUploadEventId] = useState(null);
   const [uploadEventName, setUploadEventName] = useState("");
   const [failedUpload, setFailedUpload] = useState(null); // {eventId, files}
+  const [pendingUpload, setPendingUpload] = useState(null); // {eventId,eventName,files}
+  const [lastWatermarkChoice, setLastWatermarkChoice] = useState(null);
   const [dropzoneKey, setDropzoneKey] = useState(0);
   const queueRef = useRef([]);
   const uploadingRef = useRef(false);
@@ -483,7 +486,7 @@ export default function AdminEvents({ demoMode = false }) {
     }
   };
 
-  const processUploadBatch = async ({ eventId, eventName, files }) => {
+  const processUploadBatch = async ({ eventId, eventName, files, watermark }) => {
     uploadingRef.current = true;
     setUploading(true);
     setUploadEventId(eventId);
@@ -533,7 +536,7 @@ export default function AdminEvents({ demoMode = false }) {
         const data = await uploadEventPhotosProgress(eventId, files, throttledProgress, {
           isCancelled: () => cancelRef.current.cancelled,
           onXhr: (xhr) => cancelRef.current.xhrs.add(xhr),
-        });
+        }, watermark);
         if (data.errors.length) {
           setError(data.errors.join(" "));
           const realErrors = data.errors;
@@ -583,7 +586,18 @@ export default function AdminEvents({ demoMode = false }) {
     else setError("");
     if (!photosOnly.length) return;
     setNote("");
-    const batch = { eventId: target.id, eventName: target.name, files: photosOnly };
+    // ve.ai-style panel first: Apply/Opacity/Size for this batch.
+    setPendingUpload({ eventId: target.id, eventName: target.name, files: photosOnly });
+  };
+
+  const confirmEventUpload = (watermark) => {
+    const pending = pendingUpload;
+    setPendingUpload(null);
+    if (!pending) return;
+    setLastWatermarkChoice(watermark);
+    const batch = { ...pending, watermark };
+    const photosOnly = pending.files;
+    const target = { id: pending.eventId, name: pending.eventName };
     if (uploadingRef.current) {
       // Queue, never silently lose a batch dropped mid-upload.
       queueRef.current.push(batch);
@@ -870,6 +884,14 @@ export default function AdminEvents({ demoMode = false }) {
         </div>
       )}
 
+      {pendingUpload && (
+        <UploadWatermarkPanel
+          files={pendingUpload.files}
+          initial={lastWatermarkChoice || { apply: true, opacity: 85, size: 9 }}
+          contextLabel={pendingUpload.eventName}
+          onCancel={() => setPendingUpload(null)}
+          onConfirm={confirmEventUpload} />
+      )}
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
       <DuplicateReportDialog
         open={duplicateReportOpen}

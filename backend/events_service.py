@@ -344,15 +344,44 @@ def process_event_media(store, event, media, force_reindex: bool = False):
     logo = logos.get(variant)
     # Full-frame scan: logo anywhere -> skip watermark and preserve
     # it; no logo -> attach watermark. New uploads/manual only.
-    try:
-        detected, score, _pos = gallery_s3.detect_existing_logo(_probe, logos)
-    except Exception:
-        detected, score = False, 0.0
-    media.has_logo = bool(detected)
+    det = gallery_s3.detect_existing_logo_detailed(_probe, logos)
+    detected, score = det["detected"], det["score"]
     media.logo_score = float(score or 0)
-    preview_bytes, full_bytes = gallery_s3.make_photo_derivatives(
-        data, variant, skip_watermark=bool(detected), logo_bytes=logo,
-        decoded_img=_probe)
+    media.logo_position = det["position"] or ""
+    # Upload-panel choice: Apply OFF never adds; existing logo
+    # found anywhere -> skip and preserve; else chosen size/opacity.
+    apply_watermark = getattr(media, "wm_apply", True) is not False
+    skip_watermark = bool(detected) or not apply_watermark
+    (preview_bytes, full_bytes,
+     preview_img, full_img) = gallery_s3.make_photo_derivatives(
+        data, variant, getattr(media, "wm_size", None),
+        skip_watermark=skip_watermark,
+        logo_bytes=logo, decoded_img=_probe,
+        opacity=getattr(media, "wm_opacity", None), return_images=True)
+    # Verify delivered pixels (see gallery_s3.generate_derivatives):
+    # detected-but-not-visible must never silently skip.
+    visible = gallery_s3.verify_delivered_logo(
+        preview_img, det, skip_watermark, variant,
+        getattr(media, "wm_size", None), "left", logo, logos)
+    media.logo_needs_review = False
+    if detected and skip_watermark and not visible["detected"]:
+        media.logo_needs_review = True
+        media.has_logo = False
+        if apply_watermark:
+            (preview_bytes, full_bytes,
+             preview_img, full_img) = gallery_s3.make_photo_derivatives(
+                data, variant, getattr(media, "wm_size", None),
+                skip_watermark=False, logo_bytes=logo,
+                opacity=getattr(media, "wm_opacity", None),
+                return_images=True)
+    elif detected and visible["detected"]:
+        media.has_logo = True
+        if visible["position"]:
+            media.logo_position = visible["position"]
+    else:
+        media.has_logo = bool(detected and visible["detected"])
+        if not skip_watermark and not visible["detected"]:
+            media.logo_needs_review = True
     gallery_s3._put_bytes(client, media.s3_preview_key, preview_bytes,
                           "image/jpeg", tier="preview")
     gallery_s3._put_bytes(client, media.s3_full_key, full_bytes,
@@ -411,6 +440,8 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         "index_error": media.index_error, "face_count": media.face_count,
         "face_ids": media.face_ids, "wm_variant": media.wm_variant,
         "has_logo": media.has_logo, "logo_score": media.logo_score,
+        "logo_position": getattr(media, "logo_position", "") or "",
+        "logo_needs_review": bool(getattr(media, "logo_needs_review", False)),
         "content_sha256": getattr(media, "content_sha256", "") or "",
         "perceptual_hash": getattr(media, "perceptual_hash", "") or "",
         "quarantined": False,

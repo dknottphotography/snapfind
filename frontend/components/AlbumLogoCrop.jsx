@@ -16,12 +16,23 @@ export function normalizeCrop(crop) {
 
 export function logoState(media) {
   const override = media?.logo_override || "";
-  const on = override !== "none";
+  const uploadOff = media?.wm_apply === false && override !== "force";
+  const on = override !== "none" && !uploadOff;
+  const where = media?.logo_position ? ` at ${media.logo_position}` : "";
+  const conf = media?.logo_score
+    ? ` · ${Math.round(media.logo_score * 100)}% match` : "";
   let label = "Logo added automatically";
-  if (override === "force") label = "Logo ON · added by you";
-  else if (override === "none" && media?.has_logo) label = "Added logo OFF · original logo stays";
+  if (media?.logo_needs_review) {
+    label = on
+      ? `Logo not visible in preview · needs review${where}${conf}`
+      : `Logo OFF · not visible in preview, needs review${where}${conf}`;
+  }
+  else if (override === "force") label = "Logo ON · added by you";
+  else if (override === "none" && media?.has_logo) label = `Added logo OFF · original logo stays${where}${conf}`;
   else if (override === "none") label = "Logo OFF";
-  else if (media?.has_logo) label = "Existing logo found · adding skipped";
+  else if (uploadOff && media?.has_logo) label = `Logo OFF at upload · existing logo preserved${where}${conf}`;
+  else if (uploadOff) label = "Logo OFF · chosen at upload";
+  else if (media?.has_logo) label = `Existing logo found${where} · adding skipped${conf}`;
   return { on, label };
 }
 

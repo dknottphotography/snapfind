@@ -16,6 +16,7 @@ import CoverImage from "../components/CoverImage";
 import DpCropEditor, { DpCropPreview } from "../components/DpCrop";
 import MasonryGrid, { mediaHeightRatio, useLearnedRatios } from "../components/MasonryGrid";
 import { AlbumLogoPanel, FreeCropOverlay, FULL_CROP, logoState, normalizeCrop } from "../components/AlbumLogoCrop";
+import UploadWatermarkPanel from "../components/UploadWatermarkPanel";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
 import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconEyeOff, IconSearch, IconX, IconImage, IconQr, IconUsers, IconWhatsApp, IconMenu } from "../components/icons";
@@ -316,6 +317,10 @@ export default function AdminPage() {
   const [diffuseNonce, setDiffuseNonce] = useState(0);
   const [addDragOver, setAddDragOver] = useState(false);
   const [queuedUploadCount, setQueuedUploadCount] = useState(0);
+  // ve.ai-style pre-upload watermark panel: selected batch waits
+  // here for Apply/Opacity/Size; choice is stored per photo.
+  const [pendingUploadFiles, setPendingUploadFiles] = useState(null);
+  const [lastWatermarkChoice, setLastWatermarkChoice] = useState(null);
   const uploadInputRef = useRef(null);
   const uploadQueueRef = useRef([]);
   const uploadProcessingRef = useRef(false);
@@ -1814,7 +1819,7 @@ export default function AdminPage() {
     }
   };
 
-  const uploadGalleryBatch = async (files) => {
+  const uploadGalleryBatch = async (files, watermark) => {
     if (!selectedGalleryId || !files.length || !canEditGallery) return;
     galleryCancelRef.current = false;
     galleryXhrRef.current = new Set();
@@ -1901,7 +1906,8 @@ export default function AdminPage() {
             });
           },
         },
-        targetFolder
+        targetFolder,
+        watermark
       );
       clearLocalTiles();
       setGalleryMedia((prev) => {
@@ -1944,15 +1950,25 @@ export default function AdminPage() {
     }
   };
 
-  // Queue: drops/picks during an upload wait their turn, never vanish.
+  // Selected files first open the watermark panel (Apply/Opacity/
+  // Size + live preview); Start upload queues the batch with that
+  // choice. Queue: drops/picks during an upload wait their turn.
   const handleGalleryFiles = (files) => {
     const filtered = filterGalleryUploadFiles(files || []);
     const arr = filtered.accepted;
     if (filtered.message) setError(filtered.message);
     if (!arr.length || !canEditGallery) return;
     if (demoBlocked("uploading")) return;
-    uploadQueueRef.current.push(arr);
-    setQueuedUploadCount(uploadQueueRef.current.reduce((n, b) => n + b.length, 0));
+    setPendingUploadFiles(arr);
+  };
+
+  const confirmGalleryUpload = (watermark) => {
+    const arr = pendingUploadFiles;
+    setPendingUploadFiles(null);
+    if (!arr?.length) return;
+    setLastWatermarkChoice(watermark);
+    uploadQueueRef.current.push({ files: arr, watermark });
+    setQueuedUploadCount(uploadQueueRef.current.reduce((n, b) => n + b.files.length, 0));
     if (uploadProcessingRef.current) {
       setGalleryNote(`Queued ${arr.length} file${arr.length === 1 ? "" : "s"} — uploading after the current batch.`);
       return;
@@ -1962,8 +1978,8 @@ export default function AdminPage() {
       try {
         while (uploadQueueRef.current.length) {
           const batch = uploadQueueRef.current.shift();
-          setQueuedUploadCount(uploadQueueRef.current.reduce((n, b) => n + b.length, 0));
-          await uploadGalleryBatch(batch);
+          setQueuedUploadCount(uploadQueueRef.current.reduce((n, b) => n + b.files.length, 0));
+          await uploadGalleryBatch(batch.files, batch.watermark);
         }
       } finally {
         uploadProcessingRef.current = false;
@@ -3132,6 +3148,19 @@ export default function AdminPage() {
                         </div>
                       );
                     })()}
+                      {pendingUploadFiles && (
+                        <UploadWatermarkPanel
+                          files={pendingUploadFiles}
+                          initial={lastWatermarkChoice || {
+                            apply: true, opacity: 85,
+                            size: logoSettings?.wm_default_size || 9,
+                          }}
+                          logoWhiteUrl={logoSettings?.wm_white_url || ""}
+                          logoBlackUrl={logoSettings?.wm_black_url || ""}
+                          contextLabel={activeFolderFilter || ""}
+                          onCancel={() => setPendingUploadFiles(null)}
+                          onConfirm={confirmGalleryUpload} />
+                      )}
                     {albumLogoOpen && activeFolderFilter !== "All" && (
                       <AlbumLogoPanel album={activeFolderFilter} media={albumItems(activeFolderFilter)}
                         busyId={logoToggleBusyId} onClose={() => setAlbumLogoOpen(false)}

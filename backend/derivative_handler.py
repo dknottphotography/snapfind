@@ -184,6 +184,9 @@ def _process_gallery_media(store, item, force=False):
             "processing_attempts": 0,
             "has_logo": bool(getattr(item, "has_logo", False)),
             "logo_score": float(getattr(item, "logo_score", 0) or 0),
+            "logo_position": getattr(item, "logo_position", "") or "",
+            "logo_needs_review": bool(
+                getattr(item, "logo_needs_review", False)),
             "poster_status": getattr(item, "poster_status", "") or "",
             "s3_thumb_key": getattr(item, "s3_thumb_key", None),
             "width": int(getattr(item, "width", 0) or 0),

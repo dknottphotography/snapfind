@@ -1673,6 +1673,12 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
         payload["has_logo"] = bool(getattr(item, "has_logo", False))
         payload["logo_score"] = float(getattr(item, "logo_score", 0) or 0)
         payload["logo_override"] = getattr(item, "logo_override", "") or ""
+        payload["logo_position"] = getattr(item, "logo_position", "") or ""
+        payload["logo_needs_review"] = bool(
+            getattr(item, "logo_needs_review", False))
+        payload["wm_apply"] = getattr(item, "wm_apply", True) is not False
+        _op = getattr(item, "wm_opacity", None)
+        payload["wm_opacity"] = float(_op) if _op is not None else None
         try:
             payload["edit"] = json.loads(getattr(item, "edit_json", "{}") or "{}")
         except Exception:
@@ -4101,6 +4107,12 @@ def presign_gallery_media(gallery_id):
     if quota:
         return jsonify({"error": quota}), 413
     folder_name = _str_value(data, "folder", 80)
+    owner_for_wm = _gallery_owner(gallery)
+    try:
+        wm_choice = _parse_upload_watermark(
+            data, float(getattr(owner_for_wm, "wm_default_size", 9) or 9))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     if _remember_gallery_folder(gallery, folder_name):
         _save_fields("galleries", gallery, "folders_json")
     folder_sub = _folder_sub(folder_name)
@@ -4149,8 +4161,10 @@ def presign_gallery_media(gallery_id):
             content_sha256=content_sha256,
             perceptual_hash=perceptual_hash,
             duplicate_confirmed=False,
-            wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
+            wm_size=wm_choice["size"],
             wm_position=getattr(owner, "wm_default_position", "left") or "left",
+            wm_apply=wm_choice["apply"],
+            wm_opacity=wm_choice["opacity"],
         )
         keys = gallery_s3.build_keys(
             item.id, filename, media_type, gallery.slug,
@@ -4313,6 +4327,7 @@ def complete_gallery_media(gallery_id):
                     "media", item, "status", "processing_error",
                     "processing_error_code", "quarantined",
                     "wm_variant", "poster_status", "has_logo",
+                    "logo_position", "logo_needs_review",
                     "logo_score", "width", "height",
                     "processing_attempts", "s3_thumb_key",
                     "content_sha256", "perceptual_hash"):
@@ -4366,6 +4381,22 @@ def upload_gallery_media(gallery_id):
     if quota:
         return jsonify({"error": quota}), 413
     folder_name = (request.form.get("folder") or "").strip()[:80]
+    try:
+        wm_choice = _parse_upload_watermark(
+            {"watermark": {
+                "apply": (request.form.get("watermark_apply") or "1")
+                not in ("0", "false", "off"),
+                "opacity": request.form.get("watermark_opacity") or 85,
+                "size": request.form.get("watermark_size")
+                or float(getattr(_gallery_owner(gallery),
+                                 "wm_default_size", 9) or 9),
+            }} if "watermark_apply" in request.form
+            or "watermark_opacity" in request.form
+            or "watermark_size" in request.form else {},
+            float(getattr(_gallery_owner(gallery),
+                          "wm_default_size", 9) or 9))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     if _remember_gallery_folder(gallery, folder_name):
         _save_fields("galleries", gallery, "folders_json")
     folder_sub = _folder_sub(folder_name)
@@ -4401,8 +4432,9 @@ def upload_gallery_media(gallery_id):
             gallery_id=gallery.id, filename=filename,
             media_type=media_type, status="processing",
             folder=item_folder,
-            wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
-            wm_position=getattr(owner, "wm_default_position", "left") or "left")
+            wm_size=wm_choice["size"],
+            wm_position=getattr(owner, "wm_default_position", "left") or "left",
+            wm_apply=wm_choice["apply"], wm_opacity=wm_choice["opacity"])
         keys = gallery_s3.build_keys(
             item.id, filename, media_type, gallery.slug,
             _folder_sub(item_folder))
@@ -4416,10 +4448,13 @@ def upload_gallery_media(gallery_id):
                 f, media_type, gallery.slug,
                 folder_sub=_folder_sub(item_folder),
                 filename=filename, wm_variant=wm_variant,
-                wm_size=float(getattr(owner, "wm_default_size", 9) or 9),
+                wm_size=wm_choice["size"],
                 wm_position=getattr(owner, "wm_default_position", "left") or "left",
                 logo_bytes=owner_logos.get(wm_variant),
                 media_id=item.id,
+                wm_apply=wm_choice["apply"],
+                wm_opacity=wm_choice["opacity"],
+                logo_bytes_by_variant=owner_logos,
             )
         except GalleryStorageError as exc:
             store().delete_media(item.id)
@@ -4438,6 +4473,10 @@ def upload_gallery_media(gallery_id):
         item.s3_full_key = up.get("s3_full_key")
         item.s3_thumb_key = up.get("s3_thumb_key")
         item.wm_variant = up.get("wm_variant") or wm_variant
+        item.has_logo = bool(up.get("has_logo"))
+        item.logo_score = float(up.get("logo_score") or 0)
+        item.logo_position = up.get("logo_position") or ""
+        item.logo_needs_review = bool(up.get("logo_needs_review"))
         item.poster_status = up.get("poster_status", "")
         item.width = int(up.get("width") or 0)
         item.height = int(up.get("height") or 0)
@@ -4447,6 +4486,8 @@ def upload_gallery_media(gallery_id):
                 "media", item, "status", "size_bytes", "s3_key",
                 "s3_preview_key", "s3_full_key", "s3_thumb_key",
                 "wm_variant", "poster_status", "width", "height",
+                "has_logo", "logo_score", "logo_position",
+                 "logo_needs_review",
                 "content_sha256", "perceptual_hash"):
             saved.append(item)
     return jsonify({
@@ -4625,7 +4666,9 @@ def _reprocess_one_sync(item, gallery):
     item.quarantined = False
     _save_fields("media", item, "status", "processing_error",
                  "processing_error_code", "quarantined",
-                 "wm_variant", "poster_status", "has_logo", "logo_score", "width", "height","processing_attempts",
+                 "wm_variant", "poster_status", "has_logo",
+                    "logo_position", "logo_needs_review", "logo_score",
+                 "width", "height", "processing_attempts",
                  "s3_thumb_key")
     return True, None
 
@@ -4908,6 +4951,37 @@ def delete_gallery_media(media_id):
         **_gallery_count_fields(gallery, remaining)})
 
 
+def _parse_upload_watermark(data, default_size=9):
+    """ve.ai-style upload panel choice {watermark:{apply,opacity,size}}.
+
+    opacity is a percent 10-100 (stored as a fraction), size is
+    percent of photo width 5-25. Absent = apply ON at defaults, so
+    older clients keep today's behaviour. Raises ValueError."""
+    raw = data.get("watermark") if isinstance(data, dict) else None
+    if raw is None:
+        return {"apply": True, "size": float(default_size or 9),
+                "opacity": gallery_s3.WATERMARK_OPACITY}
+    if not isinstance(raw, dict):
+        raise ValueError("watermark must be an object.")
+    apply = raw.get("apply", True)
+    if not isinstance(apply, bool):
+        raise ValueError("watermark.apply must be true or false.")
+    try:
+        size = float(raw.get("size", default_size or 9))
+        opacity_pct = float(raw.get("opacity", 85))
+    except (TypeError, ValueError):
+        raise ValueError("watermark size/opacity must be numbers.")
+    if isinstance(raw.get("size"), bool) or isinstance(raw.get("opacity"), bool):
+        raise ValueError("watermark size/opacity must be numbers.")
+    if not gallery_s3.WATERMARK_SIZE_MIN <= size <= gallery_s3.WATERMARK_SIZE_MAX:
+        raise ValueError(
+            f"Logo size must be between {gallery_s3.WATERMARK_SIZE_MIN} "
+            f"and {gallery_s3.WATERMARK_SIZE_MAX}.")
+    if not 10 <= opacity_pct <= 100:
+        raise ValueError("Logo opacity must be between 10 and 100.")
+    return {"apply": apply, "size": size, "opacity": opacity_pct / 100.0}
+
+
 def _parse_wm_position(data, current="left"):
     raw = data.get("position")
     pos = (raw.strip().lower() if isinstance(raw, str)
@@ -4925,6 +4999,33 @@ def _parse_logo_override(data, current=""):
     if value not in ("", "force", "none"):
         raise ValueError("logo_override must be force, none or empty.")
     return value
+
+
+def _parse_wm_opacity(data, current=None):
+    """Optional opacity percent 10-100 -> stored fraction."""
+    if "opacity" not in data or data.get("opacity") is None:
+        return current
+    raw = data.get("opacity")
+    if isinstance(raw, bool):
+        raise ValueError("Logo opacity must be a number.")
+    try:
+        pct = float(raw)
+    except (TypeError, ValueError):
+        raise ValueError("Logo opacity must be a number.")
+    if not 10 <= pct <= 100:
+        raise ValueError("Logo opacity must be between 10 and 100.")
+    return pct / 100.0
+
+
+def _sync_wm_apply(item, override):
+    """Album Logo ON/OFF and the upload-panel choice stay in sync:
+    force -> apply True, none -> apply False, auto -> unchanged.
+    Stored size/opacity are kept, so toggling ON reprints exactly
+    what the upload panel chose."""
+    if override == "force":
+        item.wm_apply = True
+    elif override == "none":
+        item.wm_apply = False
 
 
 def _parse_wm_size(data):
@@ -4956,22 +5057,33 @@ def set_media_watermark(media_id):
         return jsonify({"error": "Not your gallery."}), 403
     if (item.media_type or "photo") != "photo":
         return jsonify({"error": "Only photos carry the logo."}), 400
+    if item.status in ("processing", "uploaded"):
+        # Manual toggle wins, but not mid-flight: racing the worker
+        # could resurrect/overwrite derivatives. Retry when ready.
+        return jsonify({"error": "Photo is still processing — "
+                                 "try again in a moment."}), 409
     data = _json_body()
     try:
         size = _parse_wm_size(data)
         position = _parse_wm_position(data, getattr(item, "wm_position", "left"))
         override = _parse_logo_override(data, getattr(item, "logo_override", ""))
+        opacity = _parse_wm_opacity(data, getattr(item, "wm_opacity", None))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     old_size, old_pos = item.wm_size, getattr(item, "wm_position", "left")
     old_override = getattr(item, "logo_override", "")
+    old_apply = getattr(item, "wm_apply", True)
+    old_opacity = getattr(item, "wm_opacity", None)
     item.wm_size, item.wm_position = size, position
     item.logo_override = override
+    item.wm_opacity = opacity
+    _sync_wm_apply(item, override)
     try:
         variant = _generate_derivatives(item)
     except GalleryStorageError as exc:
         item.wm_size, item.wm_position = old_size, old_pos
         item.logo_override = old_override
+        item.wm_apply, item.wm_opacity = old_apply, old_opacity
         return jsonify({"error": str(exc)}), 502
     if variant:
         item.wm_variant = variant
@@ -4979,7 +5091,9 @@ def set_media_watermark(media_id):
     item.processing_error = None
     _save_fields("media", item, "status", "processing_error",
                  "wm_variant", "wm_size", "wm_position", "logo_override",
-                 "edit_json", "has_logo", "logo_score", "width", "height",
+                 "wm_apply", "wm_opacity",
+                 "edit_json", "has_logo", "logo_score", "logo_position",
+                 "logo_needs_review", "width", "height",
                  "s3_thumb_key")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
@@ -4999,6 +5113,9 @@ def set_media_edit(media_id):
         return jsonify({"error": "Not your gallery."}), 403
     if (item.media_type or "photo") != "photo":
         return jsonify({"error": "Only photos can be edited."}), 400
+    if item.status in ("processing", "uploaded"):
+        return jsonify({"error": "Photo is still processing — "
+                                 "try again in a moment."}), 409
     data = _json_body()
     try:
         size = _parse_wm_size(data) if "size" in data else item.wm_size
@@ -5009,20 +5126,26 @@ def set_media_edit(media_id):
         return jsonify({"error": str(exc)}), 400
     try:
         override = _parse_logo_override(data, getattr(item, "logo_override", ""))
+        opacity = _parse_wm_opacity(data, getattr(item, "wm_opacity", None))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     if "edit" in data and not isinstance(data.get("edit"), dict):
         return jsonify({"error": "edit must be an object."}), 400
     edit = gallery_s3.normalize_edit(data.get("edit") or {})
     old = (item.edit_json, item.wm_size, item.wm_position,
-           getattr(item, "logo_override", ""))
+           getattr(item, "logo_override", ""),
+           getattr(item, "wm_apply", True),
+           getattr(item, "wm_opacity", None))
     item.edit_json = json.dumps(edit)
     item.wm_size, item.wm_position = size, position
     item.logo_override = override
+    item.wm_opacity = opacity
+    _sync_wm_apply(item, override)
     try:
         variant = _generate_derivatives(item)
     except GalleryStorageError as exc:
-        item.edit_json, item.wm_size, item.wm_position, item.logo_override = old
+        (item.edit_json, item.wm_size, item.wm_position,
+         item.logo_override, item.wm_apply, item.wm_opacity) = old
         return jsonify({"error": str(exc)}), 502
     if variant:
         item.wm_variant = variant
@@ -5030,7 +5153,9 @@ def set_media_edit(media_id):
     item.processing_error = None
     _save_fields("media", item, "status", "processing_error",
                  "wm_variant", "wm_size", "wm_position", "logo_override",
-                 "edit_json", "has_logo", "logo_score", "width", "height",
+                 "wm_apply", "wm_opacity",
+                 "edit_json", "has_logo", "logo_score", "logo_position",
+                 "logo_needs_review", "width", "height",
                  "s3_thumb_key")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
@@ -5067,7 +5192,8 @@ def set_gallery_watermark(gallery_id):
             item.wm_variant = variant
         item.status = "ready"
         _save_fields("media", item, "status", "wm_variant", "wm_size",
-                     "wm_position", "has_logo", "logo_score", "width", "height",
+                     "wm_position", "has_logo", "logo_score", "logo_position",
+                 "logo_needs_review", "width", "height",
                      "s3_thumb_key")
         updated += 1
     payload = {
@@ -5613,6 +5739,10 @@ def presign_event_media(event_id):
         MAX_MEDIA_PER_EVENT, MAX_EVENT_BYTES)
     if quota:
         return jsonify({"error": quota}), 413
+    try:
+        wm_choice = _parse_upload_watermark(data, 9)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     uploads, errors = [], []
     seen_indexes = set()
     for position, entry in enumerate(files):
@@ -5649,7 +5779,9 @@ def presign_event_media(event_id):
             status="processing", size_bytes=size,
             content_sha256=content_sha256,
             perceptual_hash=perceptual_hash,
-            duplicate_confirmed=False)
+            duplicate_confirmed=False,
+            wm_size=wm_choice["size"], wm_apply=wm_choice["apply"],
+            wm_opacity=wm_choice["opacity"])
         keys = events_service.build_event_keys(item.id, filename, event.slug)
         item.s3_key = keys["s3_key"]
         item.s3_preview_key = keys["s3_preview_key"]

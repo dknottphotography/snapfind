@@ -284,7 +284,9 @@ PREVIEW_MAX = (900, 900)
 THUMB_MAX = (400, 400)  # masonry grid tile; preview stays 900px
 THUMB_QUALITY = 80
 JPEG_QUALITY = 88
-WATERMARK_OPACITY = 0.85
+WATERMARK_OPACITY = 0.85  # legacy/default when no per-photo opacity
+WATERMARK_OPACITY_MIN = 0.10
+WATERMARK_OPACITY_MAX = 1.0
 
 # Test hook: tests inject a fake client here instead of talking to AWS.
 _client_override = None
@@ -430,6 +432,17 @@ def _content_type(filename: str, default="application/octet-stream") -> str:
         mimetypes.guess_type(filename)[0] or default
 
 
+def clamp_opacity(opacity) -> float:
+    """Per-photo watermark opacity fraction; None/invalid = default."""
+    try:
+        value = float(opacity) if opacity is not None else WATERMARK_OPACITY
+    except (TypeError, ValueError):
+        value = WATERMARK_OPACITY
+    if value != value:  # NaN
+        value = WATERMARK_OPACITY
+    return max(WATERMARK_OPACITY_MIN, min(WATERMARK_OPACITY_MAX, value))
+
+
 def _clamp_size(size) -> float:
     try:
         pct = float(size) if size is not None else WATERMARK_SIZE_DEFAULT
@@ -508,7 +521,7 @@ def _load_logo(variant: str, custom_bytes=None):
     return logo
 
 
-def _apply_watermark(img, variant: str, size=None, position="left", logo_bytes=None):
+def _apply_watermark(img, variant: str, size=None, position="left", logo_bytes=None, opacity=None):
     """Paste the DKNOTT logo bottom-left on an RGB Pillow image (in place)."""
     from PIL import Image
 
@@ -518,9 +531,10 @@ def _apply_watermark(img, variant: str, size=None, position="left", logo_bytes=N
     logo = _load_logo(variant, logo_bytes)
     logo_h = max(1, int(round(logo.height * logo_w / logo.width)))
     logo = logo.resize((logo_w, logo_h), Image.LANCZOS)
-    if WATERMARK_OPACITY < 1:
+    alpha_scale = clamp_opacity(opacity)
+    if alpha_scale < 1:
         alpha = logo.getchannel("A").point(
-            lambda a: int(a * WATERMARK_OPACITY)
+            lambda a: int(a * alpha_scale)
         )
         logo.putalpha(alpha)
     # ~18 px margin on a ~1200 px-wide image, scaled with width so the
@@ -740,6 +754,12 @@ def _rect_sum(table, x0, y0, x1, y1):
 
 
 def detect_existing_logo(img, logo_bytes_by_variant=None):
+    """(detected, score, position) — see detailed variant."""
+    d = detect_existing_logo_detailed(img, logo_bytes_by_variant)
+    return (d["detected"], d["score"], d["position"])
+
+
+def detect_existing_logo_detailed(img, logo_bytes_by_variant=None):
     """Full-frame DKNOTT-logo detection, anywhere in the photo.
 
     New logic (31 Dec 2026): scan the WHOLE image inch by inch —
@@ -757,11 +777,14 @@ def detect_existing_logo(img, logo_bytes_by_variant=None):
     best candidates get exact sampled-template correlation with
     colour/contrast gates. Built-in logos and any custom Logo
     settings logos are both scanned.
-    Returns (detected: bool, score: float, position: str|None).
+    Returns dict {detected, score, position, variant, box} where
+    box is relative {x,y,w,h} of the best candidate (or None).
     """
     from PIL import Image
+    _miss = {"detected": False, "score": 0.0, "position": None,
+             "variant": None, "box": None}
     if img is None:
-        return (False, 0.0, None)
+        return dict(_miss)
     try:
         work = _to_rgb(img)
         scale = min(1.0, 448 / work.width, 672 / work.height)
@@ -772,7 +795,7 @@ def detect_existing_logo(img, logo_bytes_by_variant=None):
                 Image.LANCZOS, reducing_gap=3.0)
         W, H = work.size
         if W < 40 or H < 40:
-            return (False, 0.0, None)
+            return dict(_miss)
         from PIL import ImageChops
         r_ch, g_ch, b_ch = work.split()[:3]
         channels = {
@@ -851,16 +874,16 @@ def detect_existing_logo(img, logo_bytes_by_variant=None):
         capped, per_variant = [], {}
         for cand in candidates:
             n = per_variant.get(cand[1], 0)
-            if n >= 28:
+            if n >= 22:
                 continue
             per_variant[cand[1]] = n + 1
             capped.append(cand)
-            if len(capped) >= 48:
+            if len(capped) >= 44:
                 break
         candidates = capped
 
         # ---- exact sampled-template correlation on candidates
-        best = (0.0, None)
+        best = (0.0, None, None, None)  # score, position, variant, box
 
         def exact_score(variant, custom, tw, x0, y0, target=170):
             cached = _logo_mask_pts(variant, tw, custom, target)
@@ -898,6 +921,7 @@ def detect_existing_logo(img, logo_bytes_by_variant=None):
         dense_done = 0
         for _quick, variant, custom, lw, _lh, ox, oy, step in candidates:
             local = (0.0, lw, ox, oy, _lh)
+            penalized = False
             for factor in (1.0,):
                 tw = max(12, round(lw * factor))
                 refine = max(1, step // 2)
@@ -909,8 +933,10 @@ def detect_existing_logo(img, logo_bytes_by_variant=None):
                             local = (score, tw, ox + dx, oy + dy, th)
             # Hill-climb at 1px around the coarse winner: thin logo
             # strokes lose correlation fast when offset by 2px.
+            # Only for promising candidates (bounded work in bulk).
             _s, tw, bx, by, _th = local
-            for tw2 in (round(tw*.85), round(tw*.92), tw-2, tw-1, tw, tw+1, tw+2, round(tw*1.08), round(tw*1.16)):
+            for tw2 in ((round(tw*.85), round(tw*.92), tw-2, tw-1, tw, tw+1, tw+2, round(tw*1.08), round(tw*1.16))
+                        if local[0] > 0.15 else ()):
                 if tw2 < 12:
                     continue
                 for dy in range(-2, 3):
@@ -952,6 +978,7 @@ def detect_existing_logo(img, logo_bytes_by_variant=None):
                         shifted = max(shifted, sc)
                     local = (dense[0] - 0.30 * shifted,
                              tw, bx, by, th)
+                    penalized = True
             score, tw, bx, by, th = local
             if score > best[0]:
                 cx = (min(max(0, bx), W - tw) + tw / 2) / W
@@ -962,14 +989,209 @@ def detect_existing_logo(img, logo_bytes_by_variant=None):
                     pos = "top-left" if cx < 0.5 else "top-right"
                 else:
                     pos = "center-left" if cx < 0.5 else "center-right"
-                best = (score, pos)
-                if best[0] >= 0.60:
-                    return (True, round(best[0], 3), best[1])
-        return (best[0] >= 0.44, round(best[0], 3), best[1])
+                # No early accept: a busy bright/dark blob can score
+                # >=0.60 before the dense peak-sharpness penalty and
+                # was reported as "already has logo" while the
+                # delivered preview showed none. Every candidate
+                # must survive the same gates.
+                bx_c = min(max(0, bx), W - tw)
+                by_c = min(max(0, by), H - th)
+                best = (score, pos, variant,
+                        {"x": round(bx_c / W, 4), "y": round(by_c / H, 4),
+                         "w": round(tw / W, 4), "h": round(th / H, 4)})
+                # Safe early exit only AFTER the dense peak-sharpness
+                # penalty: a penalized score this high is a real
+                # logo, remaining candidates cannot change the call.
+                if penalized and best[0] >= 0.72:
+                    break
+        return {"detected": best[0] >= 0.44,
+                "score": round(best[0], 3), "position": best[1],
+                "variant": best[2], "box": best[3]}
     except Exception:
-        return (False, 0.0, None)
+        return dict(_miss)
 
-def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position="left", edit=None, skip_watermark=False, logo_bytes=None, decoded_img=None):
+
+_DETECT_CACHE = {}
+
+
+def _detect_cache_key(content_sha, logo_bytes_by_variant):
+    import hashlib
+    parts = [content_sha or ""]
+    for v in ("white", "black"):
+        custom = (logo_bytes_by_variant or {}).get(v)
+        parts.append(hashlib.sha256(custom).hexdigest()[:12]
+                     if custom else "")
+    return tuple(parts)
+
+
+def detect_cached(img, content_sha, logo_bytes_by_variant=None):
+    """Full-frame scan with a bounded warm-Lambda cache: manual
+    toggle/crop reprocess of the same photo must not rescan.
+    Keyed by content hash + custom-logo hashes, so a changed logo
+    or photo can never hit a stale verdict."""
+    if not content_sha:
+        return detect_existing_logo_detailed(img, logo_bytes_by_variant)
+    key = _detect_cache_key(content_sha, logo_bytes_by_variant)
+    hit = _DETECT_CACHE.get(key)
+    if hit is not None:
+        return dict(hit)
+    result = detect_existing_logo_detailed(img, logo_bytes_by_variant)
+    if len(_DETECT_CACHE) >= 128:
+        _DETECT_CACHE.clear()
+    _DETECT_CACHE[key] = dict(result)
+    return result
+
+
+def verify_logo_at_box(img, variant, box, logo_bytes_by_variant=None):
+    """Targeted visibility check at a KNOWN logo box on the
+    delivered preview. One template, no full-frame scan — this is
+    the fast path that replaces a second scan per photo. Gates are
+    relaxed vs detection (no near-white colour fraction) so a
+    deliberately faint chosen opacity (e.g. 40%) still verifies,
+    while a cropped-out / washed-out / false-positive logo does
+    not. Returns detailed dict; never raises."""
+    miss = {"detected": False, "score": 0.0, "position": None,
+            "variant": variant, "box": box}
+    try:
+        if img is None or not box or variant not in ("white", "black"):
+            return miss
+        from PIL import ImageChops
+        work = _to_rgb(img)
+        W, H = work.size
+        lw = max(14, int(round(box["w"] * W)))
+        custom = (logo_bytes_by_variant or {}).get(variant)
+        cached = _logo_mask_pts(variant, lw, custom, target=420)
+        if not cached:
+            return miss
+        lh, pts, n_logo = cached
+        if lw >= W or lh >= H:
+            return miss
+        r_ch, g_ch, b_ch = work.split()[:3]
+        ch = (ImageChops.darker(ImageChops.darker(r_ch, g_ch), b_ch)
+              if variant == "white" else ImageChops.invert(
+                  ImageChops.lighter(ImageChops.lighter(r_ch, g_ch), b_ch)))
+        data = ch.tobytes()
+        rows = [data[y * W:(y + 1) * W] for y in range(H)]
+        # Small local search: derivative resize/edit can shift a
+        # few px from the original detection box.
+        best = 0.0
+        x0 = int(round(box["x"] * W))
+        y0 = int(round(box["y"] * H))
+        search = max(2, lw // 12)
+        for oy in range(y0 - search, y0 + search + 1, max(1, search // 2)):
+            for ox in range(x0 - search, x0 + search + 1,
+                            max(1, search // 2)):
+                ox_c = min(max(0, ox), W - lw)
+                oy_c = min(max(0, oy), H - lh)
+                logo_sum = bg_sum = sumsq = 0
+                for x, y, m in pts:
+                    v = rows[oy_c + y][ox_c + x]
+                    sumsq += v * v
+                    if m:
+                        logo_sum += v
+                    else:
+                        bg_sum += v
+                n_bg = len(pts) - n_logo
+                if not n_logo or not n_bg:
+                    continue
+                diff = logo_sum / n_logo - bg_sum / n_bg
+                if diff < 10:
+                    continue
+                mean = (logo_sum + bg_sum) / len(pts)
+                var = sumsq / len(pts) - mean * mean
+                if var <= 0:
+                    continue
+                p_frac = n_logo / len(pts)
+                corr = diff / (var ** 0.5) * (p_frac * (1 - p_frac)) ** 0.5
+                score = min(1.0, corr) * min(1.0, diff / 55.0)
+                best = max(best, score)
+        return {"detected": best >= 0.30, "score": round(best, 3),
+                "position": None, "variant": variant, "box": box}
+    except Exception:
+        return dict(miss, verify_error=True)
+
+
+def added_logo_box(img_size, variant, size, position, logo_bytes=None):
+    """Relative box where _apply_watermark prints on an image of
+    img_size — for targeted verification of a just-added logo."""
+    try:
+        w, h = img_size
+        pct = _clamp_size(size)
+        logo_w = max(1, int(round(w * pct / 100.0)))
+        logo = _load_logo(variant, logo_bytes)
+        # _apply_watermark pastes the full logo canvas (with its
+        # transparent margins); detection templates use the alpha
+        # bbox, so report the bbox inside the pasted canvas.
+        alpha = logo.getchannel("A")
+        bbox = alpha.getbbox() or (0, 0, logo.width, logo.height)
+        logo_h = max(1, int(round(logo.height * logo_w / logo.width)))
+        margin = max(10, int(round(w * 0.015)))
+        x = max(0, w - logo_w - margin) if position == "right" else margin
+        y = max(0, h - logo_h - margin)
+        sx = logo_w / logo.width
+        sy = logo_h / logo.height
+        return {"x": (x + bbox[0] * sx) / w, "y": (y + bbox[1] * sy) / h,
+                "w": (bbox[2] - bbox[0]) * sx / w,
+                "h": (bbox[3] - bbox[1]) * sy / h}
+    except Exception:
+        return None
+
+
+def verify_delivered_logo(preview_img, det, skip_watermark, variant,
+                          size, position, logo_bytes=None,
+                          logo_bytes_by_variant=None, edit_present=False):
+    """Fast delivered-preview verification. Known-box targeted
+    check in the common paths; a full scan only when an edit may
+    have moved (not removed) an existing logo. Never raises."""
+    miss = {"detected": False, "score": 0.0, "position": None,
+            "variant": None, "box": None}
+    try:
+        if preview_img is None:
+            return miss
+        if det and det.get("detected") and skip_watermark:
+            got = verify_logo_at_box(
+                preview_img, det.get("variant"), det.get("box"),
+                logo_bytes_by_variant)
+            if got["detected"]:
+                got["position"] = det.get("position")
+                return got
+            if edit_present:
+                full = verify_logo_visible(
+                    preview_img, None, logo_bytes_by_variant)
+                if full["detected"]:
+                    return full
+            return got
+        if not skip_watermark:
+            box = added_logo_box(preview_img.size, variant, size,
+                                 position, logo_bytes)
+            return verify_logo_at_box(
+                preview_img, variant, box, logo_bytes_by_variant)
+        return miss
+    except Exception:
+        return dict(miss, verify_error=True)
+
+
+def verify_logo_visible(preview_img, full_img, logo_bytes_by_variant=None):
+    """Is a logo actually visible in the DELIVERED derivative?
+
+    Detection on the original is not enough: a crop/edit can cut
+    the existing logo out, a filter/resize/JPEG can wash a faint
+    logo away, and a false positive never had one. Check the
+    preview (what the gallery shows). Bounded work: one scan of
+    the 900px preview, never the full-size frame; the full copy is
+    only checked when there is no preview. Never raises — a verify
+    failure must not block processing (caller flags needs-review).
+    Returns the detailed detection dict."""
+    try:
+        if preview_img is not None:
+            return detect_existing_logo_detailed(
+                preview_img, logo_bytes_by_variant)
+        return detect_existing_logo_detailed(full_img, logo_bytes_by_variant)
+    except Exception:
+        return {"detected": False, "score": 0.0, "position": None,
+                "variant": None, "box": None, "verify_error": True}
+
+def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position="left", edit=None, skip_watermark=False, logo_bytes=None, decoded_img=None, opacity=None, return_images=False):
     """Return (preview_jpeg_bytes, full_jpeg_bytes), both watermarked.
 
     EXIF orientation is respected. Raises GalleryStorageError when the
@@ -1034,13 +1256,16 @@ def make_photo_derivatives(image_bytes: bytes, variant: str, size=None, position
         (max(1, round(img.width * scale)), max(1, round(img.height * scale))),
         Image.LANCZOS, reducing_gap=3.0) if scale < 1.0 else img.copy()
     if not skip_watermark:
-        preview = _apply_watermark(preview, variant, size, position, logo_bytes)
+        preview = _apply_watermark(preview, variant, size, position, logo_bytes, opacity)
     preview_buf = io.BytesIO()
     preview.save(preview_buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
-    del preview
-    full = img if skip_watermark else _apply_watermark(img, variant, size, position, logo_bytes)
+    full = img if skip_watermark else _apply_watermark(img, variant, size, position, logo_bytes, opacity)
     full_buf = io.BytesIO()
     full.save(full_buf, format="JPEG", quality=JPEG_QUALITY, optimize=False)
+    if return_images:
+        # Caller verifies logo visibility on the exact delivered
+        # pixels (preview + full), not on the original.
+        return preview_buf.getvalue(), full_buf.getvalue(), preview, full
     return preview_buf.getvalue(), full_buf.getvalue()
 
 
@@ -1141,7 +1366,9 @@ def extract_video_poster(video_path: str):
 def upload_media(file_storage, media_type: str, gallery_slug: str,
                  folder_sub: str = "", filename: str = "",
                  wm_variant: str = None, wm_size=None, wm_position="left",
-                 logo_bytes=None, media_id: str = None) -> dict:
+                 logo_bytes=None, media_id: str = None,
+                 wm_apply=True, wm_opacity=None,
+                 logo_bytes_by_variant=None) -> dict:
     """Upload one photo/video (plus derivatives) to the private bucket.
 
     `file_storage` is a Flask/Werkzeug FileStorage. Returns
@@ -1177,10 +1404,44 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
                 raise GalleryStorageError(
                     f"{safe_name}: file content does not match its type.")
             variant = wm_variant if wm_variant in LOGO_FILES else corner_variant(data)
+            # Same logic as presign path: full-frame existing-logo
+            # scan; found -> skip adding, preserve. Apply OFF -> no
+            # added logo either way.
+            logos = logo_bytes_by_variant or (
+                {variant: logo_bytes} if logo_bytes else {})
+            det = {"detected": False, "score": 0.0, "position": None}
+            try:
+                from PIL import ImageOps as _Ops
+                _probe = _Ops.exif_transpose(
+                    open_image_checked(data, allow_truncated=True))
+                det = detect_existing_logo_detailed(_probe, logos)
+            except Exception:
+                pass
+            detected, score = det["detected"], det["score"]
+            skip_watermark = bool(detected) or wm_apply is False
             # Derivatives first: a corrupt photo fails before any upload.
-            preview_bytes, full_bytes = make_photo_derivatives(
-                data, variant, wm_size, wm_position, logo_bytes=logo_bytes
+            (preview_bytes, full_bytes,
+             preview_img, full_img) = make_photo_derivatives(
+                data, variant, wm_size, wm_position, logo_bytes=logo_bytes,
+                skip_watermark=skip_watermark,
+                opacity=wm_opacity, return_images=True
             )
+            visible = verify_delivered_logo(
+                preview_img, det, skip_watermark, variant, wm_size,
+                wm_position, logo_bytes, logos)
+            logo_needs_review = False
+            has_logo = bool(detected and visible["detected"])
+            if detected and skip_watermark and not visible["detected"]:
+                logo_needs_review = True
+                has_logo = False
+                if wm_apply is not False:
+                    (preview_bytes, full_bytes,
+                     preview_img, full_img) = make_photo_derivatives(
+                        data, variant, wm_size, wm_position,
+                        logo_bytes=logo_bytes, skip_watermark=False,
+                        opacity=wm_opacity, return_images=True)
+            elif not skip_watermark and not visible["detected"]:
+                logo_needs_review = True
             _put_bytes(client, original_key, data,
                        _content_type(safe_name, "image/jpeg"), tier="original")
             uploaded.append(original_key)
@@ -1199,6 +1460,10 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
                 "s3_full_key": full_key,
                 "s3_thumb_key": thumb_key,
                 "wm_variant": variant,
+                "has_logo": has_logo,
+                "logo_score": float(score or 0),
+                "logo_position": det["position"] or "",
+                "logo_needs_review": logo_needs_review,
                 "width": pw,
                 "height": ph,
             }
@@ -1937,26 +2202,68 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
         # no logo -> attach watermark below. New uploads and manual
         # reprocess only; existing galleries are never auto-reprocessed.
         override = getattr(media, "logo_override", "") or ""
-        if override in ("force", "none"):
-            detected, score = False, 0.0  # override decides; skip scan
-        else:
-            try:
-                detected, score, _pos = detect_existing_logo(
-                    decoded, logo_bytes_by_variant)
-            except Exception:
-                detected, score = False, 0.0
-        media.has_logo = bool(detected)
+        # Always scan, even under force/none: the override decides
+        # printing, but has_logo must stay truthful (toggling OFF
+        # used to erase the record of an original logo that is
+        # still in the photo).
+        det = detect_cached(decoded, media.content_sha256,
+                            logo_bytes_by_variant)
+        detected, score = det["detected"], det["score"]
         media.logo_score = float(score or 0)
-        skip_watermark = override == "none" or (detected and override != "force")
+        media.logo_position = det["position"] or ""
+        # Upload-panel Apply OFF (wm_apply False) never adds a logo;
+        # manual force (Album Logo ON) wins over the upload choice.
+        apply_watermark = getattr(media, "wm_apply", True)
+        skip_watermark = (override == "none"
+                          or (apply_watermark is False and override != "force")
+                          or (detected and override != "force"))
         try:
             edit = json.loads(getattr(media, "edit_json", "{}") or "{}")
         except Exception:
             edit = {}
         custom = (logo_bytes_by_variant or {}).get(variant)
-        preview_bytes, full_bytes = make_photo_derivatives(
+        opacity = getattr(media, "wm_opacity", None)
+        (preview_bytes, full_bytes,
+         preview_img, full_img) = make_photo_derivatives(
             data, variant, media.wm_size, position, edit=edit,
             skip_watermark=skip_watermark, logo_bytes=custom,
-            decoded_img=decoded)
+            decoded_img=decoded, opacity=opacity, return_images=True)
+        # Verify on the DELIVERED pixels, never silently skip: an
+        # existing logo can be cropped out by the edit, washed out
+        # by filter/resize/JPEG, or be a false positive — in all
+        # three the preview shows no logo while state said it had
+        # one. If it is not visible and printing is allowed,
+        # reprocess WITH the watermark; if the photographer chose
+        # OFF, flag needs-review instead of claiming a logo.
+        visible = verify_delivered_logo(
+            preview_img, det, skip_watermark, variant, media.wm_size,
+            position, custom, logo_bytes_by_variant,
+            edit_present=bool(edit))
+        media.logo_needs_review = False
+        if detected and skip_watermark and not visible["detected"]:
+            if override == "" and apply_watermark is not False:
+                (preview_bytes, full_bytes,
+                 preview_img, full_img) = make_photo_derivatives(
+                    data, variant, media.wm_size, position, edit=edit,
+                    skip_watermark=False, logo_bytes=custom,
+                    opacity=opacity, return_images=True)
+                visible = verify_delivered_logo(
+                    preview_img, det, False, variant, media.wm_size,
+                    position, custom, logo_bytes_by_variant)
+                media.logo_needs_review = True
+                media.has_logo = False
+            else:
+                media.logo_needs_review = True
+                media.has_logo = False
+        elif detected and visible["detected"]:
+            media.has_logo = True
+            if visible["position"]:
+                media.logo_position = visible["position"]
+        else:
+            media.has_logo = bool(detected and visible["detected"])
+            if not skip_watermark and not visible["detected"]:
+                # Added logo too faint/small/washed to see delivered.
+                media.logo_needs_review = True
         _put_bytes(client, media.s3_preview_key, preview_bytes,
                    "image/jpeg", tier="preview")
         _put_bytes(client, media.s3_full_key, full_bytes,
