@@ -431,12 +431,24 @@ class GalleryMedia:
     wm_variant: str = None
     wm_size: float = None
     wm_position: str = "left"  # left | right (bottom corner)
+    # ve.ai-style upload panel choice, stored per photo: apply ON/OFF
+    # + opacity (0.10-1.0; None = legacy default 0.85). Size is
+    # wm_size above. Manual Album toggle flips wm_apply with
+    # logo_override force/none.
+    wm_apply: bool = True
+    wm_opacity: float = None
     folder: str = ""
     sort_order: int = 0  # 0 = unordered (newest first); >=1 rearranged
     edit_json: str = "{}"  # crop/adjust params, original untouched
     has_logo: bool = False  # DKNOTT logo detected anywhere (full-frame scan)
     logo_score: float = 0.0
     logo_override: str = ""  # "" auto | "force" always print | "none" never
+    # Where the existing logo was found (left/right/top-left/...) and
+    # whether the delivered preview/full actually shows a logo.
+    # has_logo is only True when verified visible in the derivative;
+    # logo_needs_review = detected/added logo not visible delivered.
+    logo_position: str = ""
+    logo_needs_review: bool = False
     processing_error: str = None  # derivative failure reason (status=failed)
     processing_error_code: str = None  # structured code, e.g. decode_failed
     # Magic-byte/size rejects are quarantined in place: original kept
@@ -556,6 +568,12 @@ class EventMedia:
     wm_variant: str = None
     has_logo: bool = False
     logo_score: float = 0.0
+    # ve.ai-style upload panel choice (see GalleryMedia).
+    wm_size: float = None
+    wm_apply: bool = True
+    wm_opacity: float = None
+    logo_position: str = ""
+    logo_needs_review: bool = False
     id: str = field(default_factory=_new_id)
     created_at: str = field(default_factory=_now_iso)
 

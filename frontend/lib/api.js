@@ -1170,7 +1170,7 @@ export async function putFileToS3(file, upload, report, hooks, refreshUpload) {
   }
 }
 
-export async function uploadGalleryMediaProgress(galleryId, files, onProgress, hooks, folder) {
+export async function uploadGalleryMediaProgress(galleryId, files, onProgress, hooks, folder, watermark) {
   assertNotDemo();
   const filtered = filterGalleryUploadFiles(files);
   let list = filtered.accepted;
@@ -1219,6 +1219,7 @@ export async function uploadGalleryMediaProgress(galleryId, files, onProgress, h
           method: "POST",
           body: {
             folder: folder || "",
+            ...(watermark ? { watermark } : {}),
             files: batch.map((f, client_index) => ({
               filename: f.name,
               content_type: f.type || "application/octet-stream",
@@ -1534,7 +1535,7 @@ export const updateEventUser = (id, fields) =>
  *      watermarked derivatives + face indexing then run server-side.
  * Resolves { uploaded, errors }; per-file failures land in `errors`.
  */
-export async function uploadEventPhotosProgress(eventId, files, onProgress, hooks) {
+export async function uploadEventPhotosProgress(eventId, files, onProgress, hooks, watermark) {
   assertNotDemo();
   const isCancelled = () => !!(hooks && hooks.isCancelled && hooks.isCancelled());
   const filtered = filterEventUploadFiles(files);
@@ -1570,6 +1571,7 @@ export async function uploadEventPhotosProgress(eventId, files, onProgress, hook
         {
           method: "POST",
           body: {
+            ...(watermark ? { watermark } : {}),
             files: batch.map((f, client_index) => ({
               filename: f.name,
               content_type: f.type || "application/octet-stream",
