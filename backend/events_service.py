@@ -312,7 +312,7 @@ def process_event_media(store, event, media, force_reindex: bool = False):
             "This file's content hash does not match the upload check.",
             error_code="invalid_type", permanent=True)
 
-    # Decode once for corner + detect + derivatives (was 3x).
+    # Decode once for corner + derivatives.
     _probe = None
     try:
         from PIL import ImageOps as _Ops
@@ -325,8 +325,7 @@ def process_event_media(store, event, media, force_reindex: bool = False):
     variant = gallery_s3.corner_variant(data, img=_probe)
     # Custom-logo lookup must never fail the photo (see
     # derivative_handler): denied/unavailable -> built-in logo.
-    # Both variants are fetched so the full-frame scan can also
-    # recognise a custom logo the photographer already printed.
+    # Both variants are fetched for light/dark watermark choice.
     logos = {}
     try:
         owner = store.get_user(event.admin_id) if getattr(event, "admin_id", "") else None
@@ -342,46 +341,20 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         log_exception("event_logo_lookup_failed", logo_exc)
         logos = {}
     logo = logos.get(variant)
-    # Full-frame scan: logo anywhere -> skip watermark and preserve
-    # it; no logo -> attach watermark. New uploads/manual only.
-    det = gallery_s3.detect_existing_logo_detailed(_probe, logos)
-    detected, score = det["detected"], det["score"]
-    media.logo_score = float(score or 0)
-    media.logo_position = det["position"] or ""
-    # Upload-panel choice: Apply OFF never adds; existing logo
-    # found anywhere -> skip and preserve; else chosen size/opacity.
+    # Simple photographer-choice logic only: Apply ON adds the
+    # watermark, Apply OFF adds none. No existing-logo scan.
     apply_watermark = getattr(media, "wm_apply", True) is not False
-    skip_watermark = bool(detected) or not apply_watermark
+    skip_watermark = not apply_watermark
+    media.has_logo = False
+    media.logo_score = 0.0
+    media.logo_position = ""
+    media.logo_needs_review = False
     (preview_bytes, full_bytes,
      preview_img, full_img) = gallery_s3.make_photo_derivatives(
         data, variant, getattr(media, "wm_size", None),
         skip_watermark=skip_watermark,
         logo_bytes=logo, decoded_img=_probe,
         opacity=getattr(media, "wm_opacity", None), return_images=True)
-    # Verify delivered pixels (see gallery_s3.generate_derivatives):
-    # detected-but-not-visible must never silently skip.
-    visible = gallery_s3.verify_delivered_logo(
-        preview_img, det, skip_watermark, variant,
-        getattr(media, "wm_size", None), "left", logo, logos)
-    media.logo_needs_review = False
-    if detected and skip_watermark and not visible["detected"]:
-        media.logo_needs_review = True
-        media.has_logo = False
-        if apply_watermark:
-            (preview_bytes, full_bytes,
-             preview_img, full_img) = gallery_s3.make_photo_derivatives(
-                data, variant, getattr(media, "wm_size", None),
-                skip_watermark=False, logo_bytes=logo,
-                opacity=getattr(media, "wm_opacity", None),
-                return_images=True)
-    elif detected and visible["detected"]:
-        media.has_logo = True
-        if visible["position"]:
-            media.logo_position = visible["position"]
-    else:
-        media.has_logo = bool(detected and visible["detected"])
-        if not skip_watermark and not visible["detected"]:
-            media.logo_needs_review = True
     gallery_s3._put_bytes(client, media.s3_preview_key, preview_bytes,
                           "image/jpeg", tier="preview")
     gallery_s3._put_bytes(client, media.s3_full_key, full_bytes,

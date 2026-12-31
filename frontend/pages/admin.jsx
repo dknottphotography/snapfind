@@ -545,7 +545,7 @@ export default function AdminPage() {
         display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,${["h_900","h_520","h_700","h_460"][i % 4]},c_fill,g_auto,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         clean_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
-        has_logo: i % 7 === 2, logo_score: i % 7 === 2 ? 0.82 : 0, logo_position: "left", logo_override: i % 11 === 3 ? "none" : "", wm_size: 9, wm_position: "left",
+        logo_override: i % 11 === 3 ? "none" : "", wm_size: 9, wm_position: "left",
         edit: i === 2 ? { crop: { x: 0.12, y: 0.08, w: 0.76, h: 0.84 } } : {},
       }));
       const demoCover = (id) => `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,h_460,c_fill,g_auto,q_auto,f_auto/${id}`;
@@ -882,7 +882,7 @@ export default function AdminPage() {
             // Unchanged ready item: keep the exact same object so
             // memoised tiles/grid skip re-rendering on every poll.
             if (old.filename === m.filename && old.folder === m.folder &&
-                old.has_logo === m.has_logo && old.width === m.width &&
+                old.width === m.width &&
                 old.height === m.height && old.size_bytes === m.size_bytes) return old;
             const merged = { ...m };
             for (const k of ["thumb_url", "display_url", "url",
@@ -1751,8 +1751,7 @@ export default function AdminPage() {
     const override = on ? "force" : "none";
     if (demoAdmin) {
       setGalleryMedia((prev) => prev.map((p) => p.id === m.id ? { ...p, logo_override: override } : p));
-      showAdminToast(on ? `Logo ON for ${m.filename}.` : m.has_logo
-        ? `Added logo OFF for ${m.filename} — original logo stays.`
+      showAdminToast(on ? `Logo added for ${m.filename}.`
         : `Logo OFF for ${m.filename}.`);
       return;
     }
@@ -1761,8 +1760,7 @@ export default function AdminPage() {
       const data = await setMediaEdit(m.id, m.edit || {}, m.wm_size || 9,
         m.wm_position || "left", override);
       if (data.media) setGalleryMedia((prev) => prev.map((p) => p.id === m.id ? data.media : p));
-      showAdminToast(on ? `Logo ON for ${m.filename} — photo reprocessed.` : m.has_logo
-        ? `Added logo OFF for ${m.filename} — original logo stays.`
+      showAdminToast(on ? `Logo added for ${m.filename} — photo reprocessed.`
         : `Logo OFF for ${m.filename} — photo reprocessed.`);
     } catch (err) { setError(err.message); }
     finally { setLogoToggleBusyId(null); }
@@ -3680,13 +3678,6 @@ export default function AdminPage() {
                                 style={{ backgroundColor: "rgba(23,18,20,0.72)" }}
                               >
                                 ▶
-                              </span>
-                            )}
-                            {m.has_logo && (
-                              <span className="absolute bottom-2 right-2 rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
-                                style={{ backgroundColor: "rgba(31,157,99,0.9)" }}
-                                title="DKNOTT logo already present — not printed again">
-                                Logo ✓
                               </span>
                             )}
                             {m.id === selectedGallery.cover_media_id && (

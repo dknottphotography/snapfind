@@ -57,38 +57,29 @@ WATERMARK_SIZE_DEFAULT = 9
 WATERMARK_SIZE_MIN = 5
 WATERMARK_SIZE_MAX = 25
 WATERMARK_BRIGHT_THRESHOLD = 150
-# Shared verified-logo threshold (frontend AlbumLogoCrop mirrors it):
-# an existing logo only counts — and only skips printing — at/above
-# this score AND verified visible in the delivered preview. State
-# stored under the old 0.32 threshold (e.g. "32% match, adding
-# skipped" with no logo visible) is stale/unverified, never proof.
+# Retained only for test-only logo visibility helpers; production
+# processing performs no existing-logo detection.
 LOGO_VERIFIED_SCORE = 0.44
-# Added-logo visibility gate stays lower: a deliberately faint chosen
-# opacity (e.g. 40%) must still verify as printed.
 LOGO_ADDED_VERIFY_SCORE = 0.30
 
 
-def normalize_logo_state(has_logo, logo_score, logo_needs_review=False):
-    """Truthful logo state for payloads, incl. stale pre-0.44 rows.
+def normalize_logo_state(has_logo=False, logo_score=0,
+                         logo_needs_review=False):
+    """Legacy logo-detection fields are compatibility-only.
 
-    has_logo stored with a low/missing score was accepted under the
-    old 0.32 threshold and may be a false positive whose preview
-    shows no logo. Report it as not verified + needs review so the
-    UI never claims "existing logo, adding skipped" and Logo ON can
-    reprocess that one photo. Pure/read-only: no bulk migration."""
-    try:
-        score = float(logo_score or 0)
-    except (TypeError, ValueError):
-        score = 0.0
-    verified = bool(has_logo) and score >= LOGO_VERIFIED_SCORE
-    stale = bool(has_logo) and not verified
+    Existing-logo detection was removed: photographer choice alone
+    decides printing (Apply ON/OFF, Add logo, Logo OFF). Old rows
+    may carry has_logo/score/review values; payloads always report
+    them cleared so no match/existing/needs-review label can show.
+    Pure/read-only: no bulk migration or reprocess."""
     return {
-        "has_logo": verified,
-        "logo_verified": verified,
-        "logo_stale": stale,
-        "logo_score": score,
-        "logo_needs_review": bool(logo_needs_review) or stale,
+        "has_logo": False,
+        "logo_verified": False,
+        "logo_stale": False,
+        "logo_score": 0.0,
+        "logo_needs_review": False,
     }
+
 
 # Upload caps: photos are decoded in Lambda memory, so they get a far
 # tighter cap than videos (streamed / poster-only). Env-tunable.
@@ -1440,44 +1431,18 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
                 raise GalleryStorageError(
                     f"{safe_name}: file content does not match its type.")
             variant = wm_variant if wm_variant in LOGO_FILES else corner_variant(data)
-            # Same logic as presign path: full-frame existing-logo
-            # scan; found -> skip adding, preserve. Apply OFF -> no
-            # added logo either way.
-            logos = logo_bytes_by_variant or (
-                {variant: logo_bytes} if logo_bytes else {})
-            det = {"detected": False, "score": 0.0, "position": None}
-            try:
-                from PIL import ImageOps as _Ops
-                _probe = _Ops.exif_transpose(
-                    open_image_checked(data, allow_truncated=True))
-                det = detect_existing_logo_detailed(_probe, logos)
-            except Exception:
-                pass
-            detected, score = det["detected"], det["score"]
-            skip_watermark = bool(detected) or wm_apply is False
-            # Derivatives first: a corrupt photo fails before any upload.
+            # Simple photographer-choice logic only: Apply ON adds
+            # the watermark, Apply OFF adds none. No existing-logo
+            # scan/detection/skip.
+            skip_watermark = wm_apply is False
             (preview_bytes, full_bytes,
              preview_img, full_img) = make_photo_derivatives(
                 data, variant, wm_size, wm_position, logo_bytes=logo_bytes,
                 skip_watermark=skip_watermark,
                 opacity=wm_opacity, return_images=True
             )
-            visible = verify_delivered_logo(
-                preview_img, det, skip_watermark, variant, wm_size,
-                wm_position, logo_bytes, logos)
             logo_needs_review = False
-            has_logo = bool(detected and visible["detected"])
-            if detected and skip_watermark and not visible["detected"]:
-                logo_needs_review = True
-                has_logo = False
-                if wm_apply is not False:
-                    (preview_bytes, full_bytes,
-                     preview_img, full_img) = make_photo_derivatives(
-                        data, variant, wm_size, wm_position,
-                        logo_bytes=logo_bytes, skip_watermark=False,
-                        opacity=wm_opacity, return_images=True)
-            elif not skip_watermark and not visible["detected"]:
-                logo_needs_review = True
+            has_logo = False
             _put_bytes(client, original_key, data,
                        _content_type(safe_name, "image/jpeg"), tier="original")
             uploaded.append(original_key)
@@ -1497,8 +1462,8 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
                 "s3_thumb_key": thumb_key,
                 "wm_variant": variant,
                 "has_logo": has_logo,
-                "logo_score": float(score or 0),
-                "logo_position": det["position"] or "",
+                "logo_score": 0.0,
+                "logo_position": "",
                 "logo_needs_review": logo_needs_review,
                 "width": pw,
                 "height": ph,
@@ -2233,26 +2198,19 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
         if decoded is not None:
             media.perceptual_hash = perceptual_hash_image(decoded)
         variant = corner_variant(data, position, img=decoded)
-        # Full-frame existing-logo scan on the ORIGINAL (pre-edit):
-        # logo anywhere -> skip watermark, preserve it exactly;
-        # no logo -> attach watermark below. New uploads and manual
-        # reprocess only; existing galleries are never auto-reprocessed.
+        # Simple photographer-choice logic only: manual Add logo
+        # (force) adds, Logo OFF (none) removes/skips, otherwise
+        # upload Apply ON adds and Apply OFF adds none. No
+        # existing-logo scan/detection/skip/verification.
         override = getattr(media, "logo_override", "") or ""
-        # Always scan, even under force/none: the override decides
-        # printing, but has_logo must stay truthful (toggling OFF
-        # used to erase the record of an original logo that is
-        # still in the photo).
-        det = detect_cached(decoded, media.content_sha256,
-                            logo_bytes_by_variant)
-        detected, score = det["detected"], det["score"]
-        media.logo_score = float(score or 0)
-        media.logo_position = det["position"] or ""
-        # Upload-panel Apply OFF (wm_apply False) never adds a logo;
-        # manual force (Album Logo ON) wins over the upload choice.
         apply_watermark = getattr(media, "wm_apply", True)
         skip_watermark = (override == "none"
-                          or (apply_watermark is False and override != "force")
-                          or (detected and override != "force"))
+                          or (apply_watermark is False
+                              and override != "force"))
+        media.has_logo = False
+        media.logo_score = 0.0
+        media.logo_position = ""
+        media.logo_needs_review = False
         try:
             edit = json.loads(getattr(media, "edit_json", "{}") or "{}")
         except Exception:
@@ -2264,42 +2222,6 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
             data, variant, media.wm_size, position, edit=edit,
             skip_watermark=skip_watermark, logo_bytes=custom,
             decoded_img=decoded, opacity=opacity, return_images=True)
-        # Verify on the DELIVERED pixels, never silently skip: an
-        # existing logo can be cropped out by the edit, washed out
-        # by filter/resize/JPEG, or be a false positive — in all
-        # three the preview shows no logo while state said it had
-        # one. If it is not visible and printing is allowed,
-        # reprocess WITH the watermark; if the photographer chose
-        # OFF, flag needs-review instead of claiming a logo.
-        visible = verify_delivered_logo(
-            preview_img, det, skip_watermark, variant, media.wm_size,
-            position, custom, logo_bytes_by_variant,
-            edit_present=bool(edit))
-        media.logo_needs_review = False
-        if detected and skip_watermark and not visible["detected"]:
-            if override == "" and apply_watermark is not False:
-                (preview_bytes, full_bytes,
-                 preview_img, full_img) = make_photo_derivatives(
-                    data, variant, media.wm_size, position, edit=edit,
-                    skip_watermark=False, logo_bytes=custom,
-                    opacity=opacity, return_images=True)
-                visible = verify_delivered_logo(
-                    preview_img, det, False, variant, media.wm_size,
-                    position, custom, logo_bytes_by_variant)
-                media.logo_needs_review = True
-                media.has_logo = False
-            else:
-                media.logo_needs_review = True
-                media.has_logo = False
-        elif detected and visible["detected"]:
-            media.has_logo = True
-            if visible["position"]:
-                media.logo_position = visible["position"]
-        else:
-            media.has_logo = bool(detected and visible["detected"])
-            if not skip_watermark and not visible["detected"]:
-                # Added logo too faint/small/washed to see delivered.
-                media.logo_needs_review = True
         _put_bytes(client, media.s3_preview_key, preview_bytes,
                    "image/jpeg", tier="preview")
         _put_bytes(client, media.s3_full_key, full_bytes,
