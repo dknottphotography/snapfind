@@ -1670,12 +1670,14 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
             payload["thumb_url"] = payload["thumb_url"] or payload["clean_url"]
             payload["url"] = payload["url"] or payload["clean_url"]
             payload["preview_fallback"] = "original"
-        payload["has_logo"] = bool(getattr(item, "has_logo", False))
-        payload["logo_score"] = float(getattr(item, "logo_score", 0) or 0)
+        # Stale pre-0.44 state (has_logo at 32%) is not verified:
+        # payload reports needs-review, never "existing logo".
+        payload.update(gallery_s3.normalize_logo_state(
+            getattr(item, "has_logo", False),
+            getattr(item, "logo_score", 0),
+            getattr(item, "logo_needs_review", False)))
         payload["logo_override"] = getattr(item, "logo_override", "") or ""
         payload["logo_position"] = getattr(item, "logo_position", "") or ""
-        payload["logo_needs_review"] = bool(
-            getattr(item, "logo_needs_review", False))
         payload["wm_apply"] = getattr(item, "wm_apply", True) is not False
         _op = getattr(item, "wm_opacity", None)
         payload["wm_opacity"] = float(_op) if _op is not None else None

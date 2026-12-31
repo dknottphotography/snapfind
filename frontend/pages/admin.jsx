@@ -545,7 +545,7 @@ export default function AdminPage() {
         display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,${["h_900","h_520","h_700","h_460"][i % 4]},c_fill,g_auto,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         clean_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
-        has_logo: i % 7 === 2, logo_override: i % 11 === 3 ? "none" : "", wm_size: 9, wm_position: "left",
+        has_logo: i % 7 === 2, logo_score: i % 7 === 2 ? 0.82 : 0, logo_position: "left", logo_override: i % 11 === 3 ? "none" : "", wm_size: 9, wm_position: "left",
         edit: i === 2 ? { crop: { x: 0.12, y: 0.08, w: 0.76, h: 0.84 } } : {},
       }));
       const demoCover = (id) => `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,h_460,c_fill,g_auto,q_auto,f_auto/${id}`;
