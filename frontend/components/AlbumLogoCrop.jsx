@@ -14,26 +14,42 @@ export function normalizeCrop(crop) {
   };
 }
 
+// Mirrors backend LOGO_VERIFIED_SCORE: below this, a stored
+// has_logo is stale state from the old 0.32 threshold — not a
+// verified visible logo, and never a reason to skip printing.
+export const LOGO_VERIFIED_SCORE = 0.44;
+
 export function logoState(media) {
   const override = media?.logo_override || "";
   const uploadOff = media?.wm_apply === false && override !== "force";
-  const on = override !== "none" && !uploadOff;
+  const score = Number(media?.logo_score) || 0;
+  const verified = Boolean(media?.has_logo)
+    && (media?.logo_verified === true || score >= LOGO_VERIFIED_SCORE);
+  const stale = Boolean(media?.logo_stale)
+    || (Boolean(media?.has_logo) && !verified);
+  // Stale/unverified shows switch OFF: tapping Logo ON reprocesses
+  // just this photo (force) and adds the watermark. Manual
+  // force/none still wins over everything.
+  const on = override === "force"
+    || (override !== "none" && !uploadOff && !stale);
   const where = media?.logo_position ? ` at ${media.logo_position}` : "";
-  const conf = media?.logo_score
-    ? ` · ${Math.round(media.logo_score * 100)}% match` : "";
+  const conf = score ? ` · ${Math.round(score * 100)}% match` : "";
   let label = "Logo added automatically";
-  if (media?.logo_needs_review) {
+  if (stale && override !== "force") {
+    label = `No visible logo · old match not verified · needs review${conf} — turn Logo ON to add`;
+  }
+  else if (media?.logo_needs_review) {
     label = on
       ? `Logo not visible in preview · needs review${where}${conf}`
       : `Logo OFF · not visible in preview, needs review${where}${conf}`;
   }
   else if (override === "force") label = "Logo ON · added by you";
-  else if (override === "none" && media?.has_logo) label = `Added logo OFF · original logo stays${where}${conf}`;
+  else if (override === "none" && verified) label = `Added logo OFF · original logo stays${where}${conf}`;
   else if (override === "none") label = "Logo OFF";
-  else if (uploadOff && media?.has_logo) label = `Logo OFF at upload · existing logo preserved${where}${conf}`;
+  else if (uploadOff && verified) label = `Logo OFF at upload · existing logo preserved${where}${conf}`;
   else if (uploadOff) label = "Logo OFF · chosen at upload";
-  else if (media?.has_logo) label = `Existing logo found${where} · adding skipped${conf}`;
-  return { on, label };
+  else if (verified) label = `Existing logo found${where} · adding skipped${conf}`;
+  return { on, label, verified, stale };
 }
 
 /** Phone-gallery style free crop: drag corners, edges, or the box. */

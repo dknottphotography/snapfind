@@ -280,6 +280,58 @@ class UploadWatermarkTest(unittest.TestCase):
             json={"edit": {}, "logo_override": "force"})
         self.assertEqual(r.status_code, 409)
 
+    # ---- stale pre-0.44 state: "32% match, adding skipped", no logo
+    def test_stale_32pct_state_not_verified(self):
+        state = gallery_s3.normalize_logo_state(True, 0.32, False)
+        self.assertFalse(state["has_logo"])
+        self.assertFalse(state["logo_verified"])
+        self.assertTrue(state["logo_stale"])
+        self.assertTrue(state["logo_needs_review"])
+        self.assertEqual(state["logo_score"], 0.32)
+        # Verified state passes through; no-logo state is untouched.
+        ok = gallery_s3.normalize_logo_state(True, 0.82, False)
+        self.assertTrue(ok["has_logo"] and ok["logo_verified"])
+        self.assertFalse(ok["logo_stale"] or ok["logo_needs_review"])
+        none = gallery_s3.normalize_logo_state(False, 0.32, False)
+        self.assertFalse(none["has_logo"] or none["logo_stale"]
+                         or none["logo_needs_review"])
+
+    def test_stale_payload_and_one_photo_toggle_recheck(self):
+        # DSC_5084-style row: processed under old 0.32 threshold,
+        # preview shows no logo. Payload must not claim existing
+        # logo; Logo ON reprocesses only this photo and adds it.
+        m = self._media(photo(), has_logo=True,
+                        logo_score=0.32, logo_position="left",
+                        wm_apply=True, wm_size=9)
+        m.status = "ready"
+        self.store.put_media(m)
+        payload = self.mod.gallery_media_payload(m, admin=True)
+        self.assertFalse(payload["has_logo"])
+        self.assertTrue(payload["logo_stale"])
+        self.assertTrue(payload["logo_needs_review"])
+        self.assertFalse(payload["logo_verified"])
+        r = self.client.put(
+            f"/api/admin/gallery-media/{m.id}/edit", headers=self.h,
+            json={"edit": {}, "logo_override": "force"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        media = r.get_json()["media"]
+        self.assertFalse(media["logo_stale"])
+        self.assertTrue(self._preview_logo_visible(m)["detected"])
+
+    def test_stale_crop_recheck_adds_logo(self):
+        # Applying a crop also rechecks one stale photo: rescan at
+        # the verified threshold finds no logo, so watermark prints.
+        m = self._media(photo(), has_logo=True,
+                        logo_score=0.32, wm_apply=True, wm_size=9)
+        m.status = "ready"
+        self.store.put_media(m)
+        r = self.client.put(
+            f"/api/admin/gallery-media/{m.id}/edit", headers=self.h,
+            json={"edit": {"crop": {"x": 0, "y": 0, "w": 1, "h": 0.9}}})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertFalse(r.get_json()["media"]["logo_stale"])
+        self.assertTrue(self._preview_logo_visible(m)["detected"])
+
     def test_detect_cache_idempotent(self):
         im = stamp(photo())
         sha = gallery_s3.sha256_bytes(jpeg(im))

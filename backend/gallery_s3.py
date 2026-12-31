@@ -57,6 +57,38 @@ WATERMARK_SIZE_DEFAULT = 9
 WATERMARK_SIZE_MIN = 5
 WATERMARK_SIZE_MAX = 25
 WATERMARK_BRIGHT_THRESHOLD = 150
+# Shared verified-logo threshold (frontend AlbumLogoCrop mirrors it):
+# an existing logo only counts — and only skips printing — at/above
+# this score AND verified visible in the delivered preview. State
+# stored under the old 0.32 threshold (e.g. "32% match, adding
+# skipped" with no logo visible) is stale/unverified, never proof.
+LOGO_VERIFIED_SCORE = 0.44
+# Added-logo visibility gate stays lower: a deliberately faint chosen
+# opacity (e.g. 40%) must still verify as printed.
+LOGO_ADDED_VERIFY_SCORE = 0.30
+
+
+def normalize_logo_state(has_logo, logo_score, logo_needs_review=False):
+    """Truthful logo state for payloads, incl. stale pre-0.44 rows.
+
+    has_logo stored with a low/missing score was accepted under the
+    old 0.32 threshold and may be a false positive whose preview
+    shows no logo. Report it as not verified + needs review so the
+    UI never claims "existing logo, adding skipped" and Logo ON can
+    reprocess that one photo. Pure/read-only: no bulk migration."""
+    try:
+        score = float(logo_score or 0)
+    except (TypeError, ValueError):
+        score = 0.0
+    verified = bool(has_logo) and score >= LOGO_VERIFIED_SCORE
+    stale = bool(has_logo) and not verified
+    return {
+        "has_logo": verified,
+        "logo_verified": verified,
+        "logo_stale": stale,
+        "logo_score": score,
+        "logo_needs_review": bool(logo_needs_review) or stale,
+    }
 
 # Upload caps: photos are decoded in Lambda memory, so they get a far
 # tighter cap than videos (streamed / poster-only). Env-tunable.
@@ -1004,7 +1036,7 @@ def detect_existing_logo_detailed(img, logo_bytes_by_variant=None):
                 # logo, remaining candidates cannot change the call.
                 if penalized and best[0] >= 0.72:
                     break
-        return {"detected": best[0] >= 0.44,
+        return {"detected": best[0] >= LOGO_VERIFIED_SCORE,
                 "score": round(best[0], 3), "position": best[1],
                 "variant": best[2], "box": best[3]}
     except Exception:
@@ -1042,7 +1074,8 @@ def detect_cached(img, content_sha, logo_bytes_by_variant=None):
     return result
 
 
-def verify_logo_at_box(img, variant, box, logo_bytes_by_variant=None):
+def verify_logo_at_box(img, variant, box, logo_bytes_by_variant=None,
+                       min_score=LOGO_ADDED_VERIFY_SCORE):
     """Targeted visibility check at a KNOWN logo box on the
     delivered preview. One template, no full-frame scan — this is
     the fast path that replaces a second scan per photo. Gates are
@@ -1105,7 +1138,7 @@ def verify_logo_at_box(img, variant, box, logo_bytes_by_variant=None):
                 corr = diff / (var ** 0.5) * (p_frac * (1 - p_frac)) ** 0.5
                 score = min(1.0, corr) * min(1.0, diff / 55.0)
                 best = max(best, score)
-        return {"detected": best >= 0.30, "score": round(best, 3),
+        return {"detected": best >= min_score, "score": round(best, 3),
                 "position": None, "variant": variant, "box": box}
     except Exception:
         return dict(miss, verify_error=True)
@@ -1149,9 +1182,12 @@ def verify_delivered_logo(preview_img, det, skip_watermark, variant,
         if preview_img is None:
             return miss
         if det and det.get("detected") and skip_watermark:
+            # Existing-logo skip needs the full verified gate on the
+            # delivered pixels too — a weak 0.30 correlation on a
+            # busy photo is not a visible logo.
             got = verify_logo_at_box(
                 preview_img, det.get("variant"), det.get("box"),
-                logo_bytes_by_variant)
+                logo_bytes_by_variant, min_score=LOGO_VERIFIED_SCORE)
             if got["detected"]:
                 got["position"] = det.get("position")
                 return got
