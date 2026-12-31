@@ -463,29 +463,49 @@ def _delete_keys_best_effort(client, keys) -> None:
 
 
 # ------------------------------------------------------------- watermarking
+_LOGO_IMAGE_CACHE = {}
+
+
 def _load_logo(variant: str, custom_bytes=None):
+    """Logo image, cached: full-frame detection asks for many mask
+    sizes and reopening the PNG each time is slow and can stall on
+    unclosed file handles. Callers resize before mutating."""
+    import hashlib
     import io
 
     from PIL import Image
 
+    key = (variant, hashlib.sha256(custom_bytes).hexdigest()[:16]
+           if custom_bytes else "")
+    hit = _LOGO_IMAGE_CACHE.get(key)
+    if hit is not None:
+        return hit
+    logo = None
     if custom_bytes:
         try:
-            return Image.open(io.BytesIO(custom_bytes)).convert("RGBA")
+            with Image.open(io.BytesIO(custom_bytes)) as im:
+                logo = im.convert("RGBA")
         except Exception:
-            pass  # fall through to built-in logo
+            logo = None  # fall through to built-in logo
+    if logo is None:
+        path = LOGO_FILES.get(variant) or LOGO_FILES["white"]
+        if os.path.exists(path):
+            with Image.open(path) as im:
+                logo = im.convert("RGBA")
+        else:
+            # Deployed zip may not carry the PNG files (binary
+            # assets); logos are embedded base64 in logo_assets.py.
+            import base64
 
-    path = LOGO_FILES.get(variant) or LOGO_FILES["white"]
-    if os.path.exists(path):
-        return Image.open(path).convert("RGBA")
-    # Deployed zip may not carry the PNG files (binary assets); the logos
-    # are also embedded base64 in logo_assets.py.
-    import logo_assets
+            import logo_assets
 
-    b64 = (logo_assets.BLACK_LOGO_PNG_B64 if variant == "black"
-           else logo_assets.WHITE_LOGO_PNG_B64)
-    import base64
-
-    return Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGBA")
+            b64 = (logo_assets.BLACK_LOGO_PNG_B64 if variant == "black"
+                   else logo_assets.WHITE_LOGO_PNG_B64)
+            with Image.open(io.BytesIO(base64.b64decode(b64))) as im:
+                logo = im.convert("RGBA")
+    if len(_LOGO_IMAGE_CACHE) < 16:
+        _LOGO_IMAGE_CACHE[key] = logo
+    return logo
 
 
 def _apply_watermark(img, variant: str, size=None, position="left", logo_bytes=None):
@@ -545,7 +565,21 @@ def normalize_edit(edit) -> dict:
         rotate = 0
     if rotate not in (0, 90, 180, 270):
         rotate = 0
+    crop = None
+    raw_crop = edit.get("crop")
+    if isinstance(raw_crop, dict):
+        try:
+            cx = max(0.0, min(0.98, float(raw_crop.get("x", 0))))
+            cy = max(0.0, min(0.98, float(raw_crop.get("y", 0))))
+            cw = max(0.02, min(1.0 - cx, float(raw_crop.get("w", 1))))
+            ch = max(0.02, min(1.0 - cy, float(raw_crop.get("h", 1))))
+            if not (cx <= 0.001 and cy <= 0.001 and cw >= 0.999 and ch >= 0.999):
+                crop = {"x": round(cx, 6), "y": round(cy, 6),
+                        "w": round(cw, 6), "h": round(ch, 6)}
+        except (TypeError, ValueError):
+            crop = None
     out = {
+        "crop": crop,
         "filter": edit.get("filter") if edit.get("filter") in FILTER_PRESETS else "original",
         "aspect": aspect,
         "zoom": clamp("zoom", 1.0, 1.0, 3.0),
@@ -556,7 +590,7 @@ def normalize_edit(edit) -> dict:
         "contrast": clamp("contrast", 1.0, 0.5, 1.5),
         "saturation": clamp("saturation", 1.0, 0.0, 2.0),
     }
-    if (aspect == "free" and out["zoom"] == 1.0 and rotate == 0
+    if (not crop and aspect == "free" and out["zoom"] == 1.0 and rotate == 0
             and out["filter"] == "original"
             and out["brightness"] == out["contrast"] == out["saturation"] == 1.0):
         return {}
@@ -603,6 +637,16 @@ def apply_image_edit(img, edit):
     if not edit:
         return img
     from PIL import Image, ImageEnhance
+    # Free phone-gallery crop: normalized rectangle in the
+    # EXIF-oriented original. Legacy aspect/zoom/pan edits below
+    # remain supported for already-saved photos.
+    if edit.get("crop"):
+        c = edit["crop"]; w0, h0 = img.size
+        left = max(0, min(w0 - 16, int(round(c["x"] * w0))))
+        top = max(0, min(h0 - 16, int(round(c["y"] * h0))))
+        right = max(left + 16, min(w0, int(round((c["x"] + c["w"]) * w0))))
+        bottom = max(top + 16, min(h0, int(round((c["y"] + c["h"]) * h0))))
+        img = img.crop((left, top, right, bottom))
     rotate = edit["rotate"]
     if rotate:
         img = img.transpose({90: Image.ROTATE_270, 180: Image.ROTATE_180,
@@ -636,16 +680,18 @@ def apply_image_edit(img, edit):
 _LOGO_MASK_PTS_CACHE = {}
 
 
-def _logo_mask_pts(variant, lw):
+def _logo_mask_pts(variant, lw, custom_bytes=None, target=170):
     """Sampled (x, y, is_logo) points for a logo mask at width lw,
-    cached across invocations in a warm Lambda container. Building
-    these per photo (34 resize+scan passes) was pure repeat work."""
-    key = (variant, lw)
+    cached across invocations in a warm Lambda container."""
+    import hashlib
+    key = (variant, lw, target,
+           hashlib.sha256(custom_bytes).hexdigest()[:16]
+           if custom_bytes else "")
     hit = _LOGO_MASK_PTS_CACHE.get(key)
     if hit is not None:
         return hit
     from PIL import Image
-    logo = _load_logo(variant)
+    logo = _load_logo(variant, custom_bytes)
     alpha = logo.getchannel("A")
     bbox = alpha.getbbox()
     if not bbox:
@@ -654,108 +700,272 @@ def _logo_mask_pts(variant, lw):
     lh = max(6, int(alpha.height * lw / alpha.width))
     mask = alpha.resize((lw, lh), Image.LANCZOS)
     mp = mask.load()
-    step = max(1, int((lw * lh / 450) ** 0.5))
+    step = max(1, int((lw * lh / target) ** 0.5))
     pts = [(x, y, mp[x, y] > 220)
            for y in range(0, lh, step) for x in range(0, lw, step)
            if mp[x, y] > 220 or mp[x, y] < 10]
     n_logo = sum(1 for _, _, m in pts if m)
-    out = (lh, pts, n_logo) if 20 <= n_logo < len(pts) else None
-    if len(_LOGO_MASK_PTS_CACHE) < 64:
+    out = (lh, pts, n_logo) if 8 <= n_logo < len(pts) else None
+    if len(_LOGO_MASK_PTS_CACHE) < 128:
         _LOGO_MASK_PTS_CACHE[key] = out
     return out
 
 
-def detect_existing_logo(img):
-    """DKNOTT-logo detection in bottom-left/right corners.
+def _integral(rows, width, height, threshold=None):
+    """Summed-area table; threshold=None sums values, else counts
+    values above threshold. Lets the full-frame scan score every
+    candidate window in O(1) instead of rescanning pixels."""
+    table = [[0] * (width + 1)]
+    for y in range(height):
+        row = rows[y]
+        prev = table[y]
+        cur = [0] * (width + 1)
+        running = 0
+        if threshold is None:
+            for x in range(width):
+                running += row[x]
+                cur[x + 1] = prev[x + 1] + running
+        else:
+            for x in range(width):
+                if row[x] > threshold:
+                    running += 1
+                cur[x + 1] = prev[x + 1] + running
+        table.append(cur)
+    return table
 
-    Template match: logo alpha mask (both variants, sizes 4-25% of
-    width, margin search 0.5-6% — external editors inset more than
-    our own 1.5%) against a colour-aware feature channel: white
-    logo = min(R,G,B) (white stays high, pink/red petals drop),
-    black logo = 255-max(R,G,B). Plain luminance missed a white
-    logo on a white/pink background (diff gate) and any logo inset
-    beyond ~2.5%. A hit needs masked correlation AND logo pixels
-    near the variant colour AND feature contrast vs surroundings.
+
+def _rect_sum(table, x0, y0, x1, y1):
+    return (table[y1][x1] - table[y0][x1]
+            - table[y1][x0] + table[y0][x0])
+
+
+def detect_existing_logo(img, logo_bytes_by_variant=None):
+    """Full-frame DKNOTT-logo detection, anywhere in the photo.
+
+    New logic (31 Dec 2026): scan the WHOLE image inch by inch —
+    top, bottom, sides and centre, at logo widths 4-25% — not only
+    the bottom corners/margins the old logic searched. If a logo is
+    found the caller skips watermarking and the existing logo is
+    preserved exactly; if none is found the caller attaches the
+    watermark (dark photo -> light logo, light photo -> dark logo).
+
+    Efficient enough for bulk uploads: the frame is downscaled to
+    at most 448x672, colour-aware feature channels are built once
+    (white logo = min(R,G,B); black logo = 255-max(R,G,B)), an
+    integral image scores every position/scale window in O(1) by
+    near-logo-colour density vs its surrounding ring, and only the
+    best candidates get exact sampled-template correlation with
+    colour/contrast gates. Built-in logos and any custom Logo
+    settings logos are both scanned.
     Returns (detected: bool, score: float, position: str|None).
     """
     from PIL import Image
+    if img is None:
+        return (False, 0.0, None)
     try:
-        # Logo lives in a bottom corner (max 25% width, height
-        # capped at 45% of frame below): crop the bottom 55%
-        # BEFORE any full-frame copy/resize. On a 45MP frame the
-        # old copy+resize cost ~1s before the search even started.
-        src = img
-        if src.height > src.width * 0.55:
-            src = src.crop((0, src.height - int(src.width * 0.55),
-                            src.width, src.height))
-        work = _to_rgb(src)
-        if work.width > 640:
+        work = _to_rgb(img)
+        scale = min(1.0, 448 / work.width, 672 / work.height)
+        if scale < 1.0:
             work = work.resize(
-                (640, max(1, int(work.height * 640 / work.width))),
+                (max(1, round(work.width * scale)),
+                 max(1, round(work.height * scale))),
                 Image.LANCZOS, reducing_gap=3.0)
-        if work.height > 960:
-            work = work.crop((0, work.height - 960, work.width, work.height))
         W, H = work.size
-        # Feature channels built once, in C via ImageChops
-        # (per-pixel Python loop cost ~1s+/photo, 26 Dec 2026):
-        # white = min(R,G,B), black = 255-max(R,G,B).
+        if W < 40 or H < 40:
+            return (False, 0.0, None)
         from PIL import ImageChops
         r_ch, g_ch, b_ch = work.split()[:3]
-        white_ch = ImageChops.darker(ImageChops.darker(r_ch, g_ch), b_ch)
-        black_ch = ImageChops.invert(
-            ImageChops.lighter(ImageChops.lighter(r_ch, g_ch), b_ch))
-        def _rows(ch):
-            data = list(ch.getdata())
-            return [data[y * W:(y + 1) * W] for y in range(H)]
-        feat = {"white": _rows(white_ch), "black": _rows(black_ch)}
-        best = (0.0, None)
-        margins = tuple(i * 0.005 for i in range(15))  # 0-7%
+        channels = {
+            "white": ImageChops.darker(ImageChops.darker(r_ch, g_ch), b_ch),
+            "black": ImageChops.invert(
+                ImageChops.lighter(ImageChops.lighter(r_ch, g_ch), b_ch)),
+        }
+        feat, hi_tables = {}, {}
+        for variant, ch in channels.items():
+            data = ch.tobytes()
+            rows = [data[y * W:(y + 1) * W] for y in range(H)]
+            feat[variant] = rows
+            hi_tables[variant] = _integral(rows, W, H, threshold=165)
+
+        templates = []
         for variant in ("white", "black"):
-            grid = feat[variant]
-            for pct in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 25):
-                lw = max(12, int(W * pct / 100))
-                cached = _logo_mask_pts(variant, lw)
+            templates.append((variant, None))
+            custom = (logo_bytes_by_variant or {}).get(variant)
+            if custom:
+                templates.append((variant, custom))
+
+        # ---- candidate windows over the full frame, every scale
+        candidates = []  # (quick_score, variant, custom, lw, lh, ox, oy, step)
+        for variant, custom in templates:
+            table = hi_tables[variant]
+            for pct in (4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 20, 23, 25):
+                lw = max(14, int(W * pct / 100))
+                cached = _logo_mask_pts(variant, lw, custom)
                 if not cached:
                     continue
-                lh, pts, n_logo = cached
-                if lh > H * 0.45:
+                lh, _pts, _n = cached
+                if lw >= W or lh >= H or lh > H * 0.65:
                     continue
-                for position in ("left", "right"):
-                    for mx_frac in margins:
-                        ox = int(mx_frac * W) if position == "left" \
-                            else W - lw - int(mx_frac * W)
-                        for my_frac in margins:
-                            oy = H - lh - int(my_frac * W)
-                            if ox < 0 or oy < 0 or ox + lw > W or oy + lh > H:
-                                continue
-                            logo_sum = bg_sum = sumsq = 0
-                            logo_hi = 0
-                            for x, y, m in pts:
-                                v = grid[oy + y][ox + x]
-                                sumsq += v * v
-                                if m:
-                                    logo_sum += v
-                                    if v > 165:
-                                        logo_hi += 1
-                                else:
-                                    bg_sum += v
-                            n_bg = len(pts) - n_logo
-                            lm = logo_sum / n_logo
-                            bm = bg_sum / n_bg
-                            color_frac = logo_hi / n_logo
-                            diff = lm - bm
-                            if color_frac < 0.52 or diff < 28:
-                                continue
-                            mean = (logo_sum + bg_sum) / len(pts)
-                            var = sumsq / len(pts) - mean * mean
-                            if var <= 0:
-                                continue
-                            p_frac = n_logo / len(pts)
-                            corr = diff / (var ** 0.5) * (p_frac * (1 - p_frac)) ** 0.5
-                            score = min(1.0, corr) * color_frac
-                            if score > best[0]:
-                                best = (score, position)
-        return (best[0] >= 0.32, round(best[0], 3), best[1])
+                step = max(3, round(lw / 6))
+                ring = max(3, lw // 6)
+                found = []
+                xs = list(range(0, W - lw + 1, step))
+                if xs[-1] != W - lw:
+                    xs.append(W - lw)
+                ys = list(range(0, H - lh + 1, step))
+                if ys[-1] != H - lh:
+                    ys.append(H - lh)
+                area = lw * lh
+                for oy in ys:
+                    for ox in xs:
+                        hi = _rect_sum(table, ox, oy, ox + lw, oy + lh)
+                        density = hi / area
+                        if density < 0.11:
+                            continue
+                        rx0, ry0 = max(0, ox - ring), max(0, oy - ring)
+                        rx1, ry1 = min(W, ox + lw + ring), min(H, oy + lh + ring)
+                        ring_area = (rx1 - rx0) * (ry1 - ry0) - area
+                        ring_density = (
+                            (_rect_sum(table, rx0, ry0, rx1, ry1) - hi)
+                            / ring_area) if ring_area > 0 else 0.0
+                        quick = (density - ring_density) + 0.15 * density
+                        if quick > 0.045:
+                            found.append((quick, ox, oy))
+                # Non-max suppression: keep the strongest windows,
+                # spaced apart, per template/scale.
+                found.sort(reverse=True)
+                kept = []
+                for quick, ox, oy in found:
+                    if any(abs(ox - kx) < lw // 2 and abs(oy - ky) < lh // 2
+                           for _q, kx, ky in kept):
+                        continue
+                    kept.append((quick, ox, oy))
+                    if len(kept) >= 4:
+                        break
+                for quick, ox, oy in kept:
+                    candidates.append(
+                        (quick, variant, custom, lw, lh, ox, oy, step))
+        candidates.sort(key=lambda c: c[0], reverse=True)
+        # Cap per variant so a uniformly bright/dark frame cannot
+        # crowd out the opposite variant's real logo candidates.
+        capped, per_variant = [], {}
+        for cand in candidates:
+            n = per_variant.get(cand[1], 0)
+            if n >= 28:
+                continue
+            per_variant[cand[1]] = n + 1
+            capped.append(cand)
+            if len(capped) >= 48:
+                break
+        candidates = capped
+
+        # ---- exact sampled-template correlation on candidates
+        best = (0.0, None)
+
+        def exact_score(variant, custom, tw, x0, y0, target=170):
+            cached = _logo_mask_pts(variant, tw, custom, target)
+            if not cached:
+                return 0.0, 0, 0
+            th, pts, n_logo = cached
+            if tw >= W or th >= H:
+                return 0.0, th, n_logo
+            x0 = min(max(0, x0), W - tw)
+            y0 = min(max(0, y0), H - th)
+            grid = feat[variant]
+            logo_sum = bg_sum = sumsq = logo_hi = 0
+            for x, y, m in pts:
+                v = grid[y0 + y][x0 + x]
+                sumsq += v * v
+                if m:
+                    logo_sum += v
+                    if v > 165:
+                        logo_hi += 1
+                else:
+                    bg_sum += v
+            n_bg = len(pts) - n_logo
+            color_frac = logo_hi / n_logo
+            diff = logo_sum / n_logo - bg_sum / n_bg
+            if color_frac < 0.52 or diff < 28:
+                return 0.0, th, n_logo
+            mean = (logo_sum + bg_sum) / len(pts)
+            var = sumsq / len(pts) - mean * mean
+            if var <= 0:
+                return 0.0, th, n_logo
+            p_frac = n_logo / len(pts)
+            corr = diff / (var ** 0.5) * (p_frac * (1 - p_frac)) ** 0.5
+            return min(1.0, corr) * color_frac, th, n_logo
+
+        dense_done = 0
+        for _quick, variant, custom, lw, _lh, ox, oy, step in candidates:
+            local = (0.0, lw, ox, oy, _lh)
+            for factor in (1.0,):
+                tw = max(12, round(lw * factor))
+                refine = max(1, step // 2)
+                for dy in range(-step, step + 1, refine):
+                    for dx in range(-step, step + 1, refine):
+                        score, th, _n = exact_score(
+                            variant, custom, tw, ox + dx, oy + dy)
+                        if score > local[0]:
+                            local = (score, tw, ox + dx, oy + dy, th)
+            # Hill-climb at 1px around the coarse winner: thin logo
+            # strokes lose correlation fast when offset by 2px.
+            _s, tw, bx, by, _th = local
+            for tw2 in (round(tw*.85), round(tw*.92), tw-2, tw-1, tw, tw+1, tw+2, round(tw*1.08), round(tw*1.16)):
+                if tw2 < 12:
+                    continue
+                for dy in range(-2, 3):
+                    for dx in range(-2, 3):
+                        score, th, _n = exact_score(
+                            variant, custom, tw2, bx + dx, by + dy)
+                        if score > local[0]:
+                            local = (score, tw2, bx + dx, by + dy, th)
+            # Dense rescore of promising candidates: coarse sampling
+            # scores swing with scale; 420-point template is stable.
+            if local[0] > 0.34 and dense_done < 6:
+                dense_done += 1
+                _s, tw, bx, by, _th = local
+                dense = (0.0, tw, bx, by, _th)
+                for tw2 in (round(tw * f) for f in (0.94, 1.0, 1.06)):
+                    if tw2 < 12:
+                        continue
+                    for dy in range(-1, 2):
+                        for dx in range(-1, 2):
+                            score, th, _n = exact_score(
+                                variant, custom, tw2, bx + dx, by + dy,
+                                target=420)
+                            if score > dense[0]:
+                                dense = (score, tw2, bx + dx, by + dy, th)
+                if dense[0] > 0:
+                    # Peak-sharpness penalty: a real logo score drops
+                    # when the template shifts by a third of its
+                    # width; a busy bright/dark blob scores similarly
+                    # shifted. This separates true logos from busy
+                    # backgrounds that happen to correlate.
+                    _s, tw, bx, by, th = dense
+                    shift = max(4, tw // 3)
+                    shifted = 0.0
+                    for dx, dy in ((shift, 0), (-shift, 0),
+                                   (0, shift), (0, -shift)):
+                        sc, _t, _n = exact_score(
+                            variant, custom, tw, bx + dx, by + dy,
+                            target=420)
+                        shifted = max(shifted, sc)
+                    local = (dense[0] - 0.30 * shifted,
+                             tw, bx, by, th)
+            score, tw, bx, by, th = local
+            if score > best[0]:
+                cx = (min(max(0, bx), W - tw) + tw / 2) / W
+                cy = (min(max(0, by), H - th) + th / 2) / H
+                if cy > 0.66:
+                    pos = "left" if cx < 0.5 else "right"
+                elif cy < 0.33:
+                    pos = "top-left" if cx < 0.5 else "top-right"
+                else:
+                    pos = "center-left" if cx < 0.5 else "center-right"
+                best = (score, pos)
+                if best[0] >= 0.60:
+                    return (True, round(best[0], 3), best[1])
+        return (best[0] >= 0.44, round(best[0], 3), best[1])
     except Exception:
         return (False, 0.0, None)
 
@@ -1722,14 +1932,17 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
         if decoded is not None:
             media.perceptual_hash = perceptual_hash_image(decoded)
         variant = corner_variant(data, position, img=decoded)
-        # Existing-logo detection on the ORIGINAL (pre-edit): if the
-        # photo already carries the DKNOTT logo, don't print a second.
+        # Full-frame existing-logo scan on the ORIGINAL (pre-edit):
+        # logo anywhere -> skip watermark, preserve it exactly;
+        # no logo -> attach watermark below. New uploads and manual
+        # reprocess only; existing galleries are never auto-reprocessed.
         override = getattr(media, "logo_override", "") or ""
         if override in ("force", "none"):
             detected, score = False, 0.0  # override decides; skip scan
         else:
             try:
-                detected, score, _pos = detect_existing_logo(decoded)
+                detected, score, _pos = detect_existing_logo(
+                    decoded, logo_bytes_by_variant)
             except Exception:
                 detected, score = False, 0.0
         media.has_logo = bool(detected)

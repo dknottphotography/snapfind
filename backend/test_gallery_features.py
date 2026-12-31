@@ -520,6 +520,55 @@ class GalleryFeaturesTest(unittest.TestCase):
             buf.getvalue(), "white", 9, "left", skip_watermark=True)
         self.assertTrue(preview and full)
 
+    def test_logo_detection_full_frame_anywhere(self):
+        # New logic: scan the whole image, logo anywhere -> skip;
+        # no logo -> watermark. Positions the old corner/margin
+        # search could never see (top, centre, sides).
+        from PIL import Image, ImageDraw
+        import gallery_s3
+
+        def photo(w, h, base):
+            im = Image.new("RGB", (w, h), base)
+            d = ImageDraw.Draw(im)
+            for y in range(h):
+                d.line([(0, y), (w, y)], fill=tuple(
+                    max(0, min(255, base[i] + y // max(1, h // 40) - 20))
+                    for i in range(3)))
+            return im
+
+        def stamp(im, variant, pct, x, y):
+            logo = gallery_s3._load_logo(variant)
+            lw = int(im.width * pct / 100)
+            lh = int(logo.height * lw / logo.width)
+            logo = logo.resize((lw, lh))
+            logo.putalpha(logo.getchannel("A").point(
+                lambda a: int(a * 0.85)))
+            im.paste(logo, (x, y), logo)
+            return im
+
+        cases = [
+            # (image, expected_detected, expected_position_or_None)
+            (photo(1200, 800, (90, 70, 80)), False, None),
+            (photo(1200, 800, (225, 215, 200)), False, None),
+            (stamp(photo(1200, 800, (225, 215, 200)),
+                   "black", 11, 1043, 25), True, "top-right"),
+            (stamp(photo(900, 1200, (55, 60, 75)),
+                   "white", 13, 390, 520), True, None),
+            (stamp(photo(900, 1200, (230, 225, 215)),
+                   "black", 6, 30, 35), True, "top-left"),
+            (stamp(photo(1600, 900, (45, 50, 65)),
+                   "white", 20, 40, 300), True, None),
+            (stamp(photo(1400, 900, (228, 222, 210)),
+                   "black", 8, 1250, 400), True, None),
+            (stamp(photo(1400, 900, (40, 45, 60)),
+                   "white", 5, 650, 30), True, None),
+        ]
+        for im, expected, pos in cases:
+            detected, score, got = gallery_s3.detect_existing_logo(im)
+            self.assertEqual(detected, expected, (score, got))
+            if pos:
+                self.assertEqual(got, pos, score)
+
     def test_truncated_jpeg_salvaged(self):
         # Interrupted export: final JPEG bytes missing. Derivatives
         # salvage instead of failing the whole photo.
@@ -903,3 +952,15 @@ class ImageEditTest(unittest.TestCase):
         self.assertEqual(rot.size, (600, 800))
         self.assertEqual(gs.normalize_edit({"aspect": "bogus", "zoom": 99})["zoom"], 3.0)
         self.assertEqual(gs.normalize_edit({}), {})
+        free = gs.apply_image_edit(
+            img, {"crop": {"x": 0.25, "y": 0.5, "w": 0.5, "h": 0.25}})
+        self.assertEqual(free.size, (400, 150))
+        clamped = gs.normalize_edit(
+            {"crop": {"x": -1, "y": 0.9, "w": 3, "h": 3}})["crop"]
+        self.assertEqual(clamped, {"x": 0.0, "y": 0.9, "w": 1.0, "h": 0.1})
+        self.assertEqual(gs.normalize_edit(
+            {"crop": {"x": 0, "y": 0, "w": 1, "h": 1}}), {})
+        legacy = gs.normalize_edit({"filter": "warm", "brightness": 1.1,
+                                    "crop": {"x": .1, "y": .1, "w": .8, "h": .8}})
+        self.assertEqual(legacy["filter"], "warm")
+        self.assertEqual(legacy["brightness"], 1.1)
