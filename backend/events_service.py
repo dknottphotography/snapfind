@@ -323,25 +323,33 @@ def process_event_media(store, event, media, force_reindex: bool = False):
     if _probe is not None:
         media.perceptual_hash = gallery_s3.perceptual_hash_image(_probe)
     variant = gallery_s3.corner_variant(data, img=_probe)
-    try:
-        detected, score, _pos = gallery_s3.detect_existing_logo(_probe)
-    except Exception:
-        detected, score = False, 0.0
-    media.has_logo = bool(detected)
-    media.logo_score = float(score or 0)
     # Custom-logo lookup must never fail the photo (see
     # derivative_handler): denied/unavailable -> built-in logo.
-    logo = None
+    # Both variants are fetched so the full-frame scan can also
+    # recognise a custom logo the photographer already printed.
+    logos = {}
     try:
         owner = store.get_user(event.admin_id) if getattr(event, "admin_id", "") else None
         if owner is not None and getattr(owner, "email", ""):
             # Logo settings live on the Moments account (same email).
             owner = store.get_user_by_email(owner.email, "moments") or owner
-        logo = gallery_s3.get_custom_logo_bytes(
-            getattr(owner, f"wm_logo_{variant}_key", "") or None) if owner else None
+        if owner:
+            logos = {
+                v: gallery_s3.get_custom_logo_bytes(
+                    getattr(owner, f"wm_logo_{v}_key", "") or None)
+                for v in ("white", "black")}
     except Exception as logo_exc:
         log_exception("event_logo_lookup_failed", logo_exc)
-        logo = None
+        logos = {}
+    logo = logos.get(variant)
+    # Full-frame scan: logo anywhere -> skip watermark and preserve
+    # it; no logo -> attach watermark. New uploads/manual only.
+    try:
+        detected, score, _pos = gallery_s3.detect_existing_logo(_probe, logos)
+    except Exception:
+        detected, score = False, 0.0
+    media.has_logo = bool(detected)
+    media.logo_score = float(score or 0)
     preview_bytes, full_bytes = gallery_s3.make_photo_derivatives(
         data, variant, skip_watermark=bool(detected), logo_bytes=logo,
         decoded_img=_probe)

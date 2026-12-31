@@ -1603,7 +1603,7 @@ export default function AdminEvents({ demoMode = false }) {
                         <div className="relative aspect-square w-full bg-[var(--admin-soft)]">
                           {item.thumb_url || item.url ? (
                             <img src={resolveUrl(item.thumb_url || item.url)} alt={item.filename}
-                              className="absolute inset-0 h-full w-full object-cover object-[center_22%]" loading="lazy" decoding="async" />
+                              className="absolute inset-0 h-full w-full object-contain" loading="lazy" decoding="async" />
                           ) : (
                             <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs font-semibold text-warmgrey">
                               {item.status === "failed"

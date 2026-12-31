@@ -434,7 +434,7 @@ class GalleryMedia:
     folder: str = ""
     sort_order: int = 0  # 0 = unordered (newest first); >=1 rearranged
     edit_json: str = "{}"  # crop/adjust params, original untouched
-    has_logo: bool = False  # DKNOTT logo detected in a bottom corner
+    has_logo: bool = False  # DKNOTT logo detected anywhere (full-frame scan)
     logo_score: float = 0.0
     logo_override: str = ""  # "" auto | "force" always print | "none" never
     processing_error: str = None  # derivative failure reason (status=failed)

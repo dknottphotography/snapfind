@@ -15,9 +15,10 @@ import { qrPngDataUrl } from "../lib/qrcode";
 import CoverImage from "../components/CoverImage";
 import DpCropEditor, { DpCropPreview } from "../components/DpCrop";
 import MasonryGrid, { mediaHeightRatio, useLearnedRatios } from "../components/MasonryGrid";
+import { AlbumLogoPanel, FreeCropOverlay, FULL_CROP, logoState, normalizeCrop } from "../components/AlbumLogoCrop";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
-import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShield, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconEyeOff, IconSearch, IconX, IconImage, IconQr, IconUsers, IconWhatsApp, IconMenu } from "../components/icons";
+import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconEyeOff, IconSearch, IconX, IconImage, IconQr, IconUsers, IconWhatsApp, IconMenu } from "../components/icons";
 import {
   getToken,
   clearAuth,
@@ -29,8 +30,6 @@ import {
   setGalleryPasscode,
   setGalleryCover,
   renameGallery,
-  setMediaWatermark,
-  setGalleryWatermark,
   listGalleryMedia,
   dismissGalleryReupload,
   getGalleryDuplicates,
@@ -310,13 +309,7 @@ export default function AdminPage() {
   const [wmPosition, setWmPosition] = useState("left");
   const [wmSaving, setWmSaving] = useState(false);
   const [wmNote, setWmNote] = useState("");
-  const DEFAULT_EDIT = { aspect: "free", zoom: 1, pan_x: 0, pan_y: 0, rotate: 0, brightness: 1, contrast: 1, saturation: 1, filter: "original" };
-  const FILTERS = [["original","Original"],["vivid","Vivid"],["warm","Warm"],["cool","Cool"],["bw","B&W"],["sepia","Sepia"],["fade","Fade"],["golden","Golden"],["rose","Rose"],["moody","Moody"]];
-  const FILTER_CSS = { original:"", vivid:"saturate(1.45) contrast(1.12) brightness(1.02)",
-    warm:"sepia(0.35) saturate(1.15) hue-rotate(-8deg)", cool:"saturate(1.1) hue-rotate(12deg) brightness(1.02)",
-    bw:"grayscale(1) contrast(1.1)", sepia:"sepia(0.75) contrast(1.02)", fade:"saturate(0.72) contrast(0.82) brightness(1.08)",
-    golden:"sepia(0.45) saturate(1.3) hue-rotate(-12deg) brightness(1.04)", rose:"sepia(0.3) hue-rotate(-18deg) saturate(1.2)",
-    moody:"saturate(0.82) contrast(1.22) brightness(0.88)" };
+  const DEFAULT_EDIT = { crop: FULL_CROP, aspect: "free", zoom: 1, pan_x: 0, pan_y: 0, rotate: 0, brightness: 1, contrast: 1, saturation: 1, filter: "original" };
   const [editParams, setEditParams] = useState(DEFAULT_EDIT);
   const [galleryCopied, setGalleryCopied] = useState(false);
   const [galleryFolderFilter, setGalleryFolderFilter] = useState("All");
@@ -433,6 +426,8 @@ export default function AdminPage() {
   const [detailTab, setDetailTab] = useState("albums"); // albums | videos | insights
   const [editMenuOpen, setEditMenuOpen] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
+  const [albumLogoOpen, setAlbumLogoOpen] = useState(false);
+  const [logoToggleBusyId, setLogoToggleBusyId] = useState(null);
   const [albumShare, setAlbumShare] = useState(null); // album name
   const [adminToast, setAdminToast] = useState("");
   const [editDialog, setEditDialog] = useState(null); // rename|date|expiry|cover|style
@@ -545,6 +540,8 @@ export default function AdminPage() {
         display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,${["h_900","h_520","h_700","h_460"][i % 4]},c_fill,g_auto,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         clean_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
+        has_logo: i % 7 === 2, logo_override: i % 11 === 3 ? "none" : "", wm_size: 9, wm_position: "left",
+        edit: i === 2 ? { crop: { x: 0.12, y: 0.08, w: 0.76, h: 0.84 } } : {},
       }));
       const demoCover = (id) => `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,h_460,c_fill,g_auto,q_auto,f_auto/${id}`;
       setGalleries([
@@ -560,13 +557,14 @@ export default function AdminPage() {
       if(router.query.viewer==="1") setTimeout(()=>setViewerIndex(4),600);
       if(router.query.focus==="detail") setTimeout(()=>document.getElementById("gallery-photos")?.scrollIntoView(),700);
       if(router.query.rearrange==="1") setTimeout(()=>{setRearrangeIds(demoMedia.map(m=>m.id));setRearrangeMode(true);},600);
-      const demoDetailIntent = ["share","viewer","focus","rearrange","settings","wm"].some((k) => router.query[k]) || router.query.gallery;
+      const demoDetailIntent = ["share","viewer","focus","rearrange","settings","wm","albumlogo"].some((k) => router.query[k]) || router.query.gallery;
       setSelectedGalleryId(demoDetailIntent ? "demo-gallery" : null);
       if (router.query.settings === "1") setSettingsOpen(true);
       setGalleryMedia(demoMedia);
       setAuthChecked(true);
+      if (router.query.albumlogo === "1") setTimeout(() => { setGalleryFolderFilter("Wedding"); setAlbumLogoOpen(true); }, 500);
       if (router.query.wm === "1") {
-        setTimeout(() => { setWmEditingId("demo-media-1"); setWmSize(15); setWmPosition("right"); }, 400);
+        setTimeout(() => { setEditParams({ ...DEFAULT_EDIT, crop: { x: 0.12, y: 0.08, w: 0.76, h: 0.84 } }); setWmEditingId("demo-media-3"); }, 400);
       }
       return;
     }
@@ -1509,7 +1507,7 @@ export default function AdminPage() {
   const openWatermarkEditor = (m) => {
     if (!canEditGallery) return;
     const initial = {
-      editParams: { ...DEFAULT_EDIT, ...(m.edit || {}) },
+      editParams: { ...DEFAULT_EDIT, ...(m.edit || {}), crop: normalizeCrop(m.edit?.crop) },
       wmSize: m.wm_size || 9,
       wmPosition: m.wm_position || "left",
       logoOverride: m.logo_override || "",
@@ -1526,9 +1524,8 @@ export default function AdminPage() {
   const editorDirty = () => {
     const snap = editorSnapshotRef.current;
     if (!snap) return false;
-    return JSON.stringify(editParams) !== JSON.stringify(snap.editParams)
-      || wmSize !== snap.wmSize || wmPosition !== snap.wmPosition
-      || logoOverride !== snap.logoOverride;
+    const cropPart = (e) => JSON.stringify({ crop: normalizeCrop(e.crop), aspect: e.aspect, zoom: e.zoom, pan_x: e.pan_x, pan_y: e.pan_y });
+    return cropPart(editParams) !== cropPart(snap.editParams);
   };
   const closeEditorNow = () => {
     editorSnapshotRef.current = null;
@@ -1540,7 +1537,7 @@ export default function AdminPage() {
     if (!editorDirty()) { closeEditorNow(); return; }
     setConfirmDialog({
       title: "Discard unsaved edits?",
-      body: "You changed this photo but haven't applied the changes. Closing now discards them.",
+      body: "You changed the crop but haven't applied it. Closing now discards it.",
       confirmLabel: "Discard edits",
       onConfirm: () => { setConfirmDialog(null); closeEditorNow(); },
     });
@@ -1744,77 +1741,50 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGalleryId, galleryMedia, retryAll, galleryUploading]);
 
-  const handleApplyWatermark = async (scope) => {
-    if (demoBlocked("applying photo edits")) return;
-    if (!selectedGalleryId || !wmEditingId || wmSaving || !canEditGallery) return;
-    setWmSaving(true);
-    setWmNote("");
-    setError("");
+  const handleToggleLogo = async (m, on) => {
+    if (!m || logoToggleBusyId || !canEditGallery) return;
+    const override = on ? "force" : "none";
+    if (demoAdmin) {
+      setGalleryMedia((prev) => prev.map((p) => p.id === m.id ? { ...p, logo_override: override } : p));
+      showAdminToast(on ? `Logo ON for ${m.filename}.` : m.has_logo
+        ? `Added logo OFF for ${m.filename} — original logo stays.`
+        : `Logo OFF for ${m.filename}.`);
+      return;
+    }
+    setLogoToggleBusyId(m.id); setError("");
     try {
-      const data =
-        scope === "all"
-          ? await setGalleryWatermark(selectedGalleryId, wmSize, wmPosition)
-          : await setMediaEdit(wmEditingId, editParams, wmSize, wmPosition, logoOverride);
-      const updated = scope === "all" ? data.media : [data.media];
-      setGalleryMedia((prev) =>
-        prev.map((p) => {
-          const fresh = updated.find((u) => u.id === p.id);
-          return fresh || p;
-        })
-      );
-      setWmNote(
-        scope === "all"
-          ? `Logo set to ${wmSize}% on ${data.updated ?? updated.length} photo${(data.updated ?? updated.length) === 1 ? "" : "s"}.`
-          : `Edit + logo applied to this photo.`
-      );
-      // Watermark-all returns one page only; paginated refresh
-      // brings fresh previews for every photo.
-      if (scope === "all") refreshGallery(selectedGalleryId, true);
-      if (scope !== "all") {
-        editorSnapshotRef.current = { editParams, wmSize, wmPosition, logoOverride };
+      const data = await setMediaEdit(m.id, m.edit || {}, m.wm_size || 9,
+        m.wm_position || "left", override);
+      if (data.media) setGalleryMedia((prev) => prev.map((p) => p.id === m.id ? data.media : p));
+      showAdminToast(on ? `Logo ON for ${m.filename} — photo reprocessed.` : m.has_logo
+        ? `Added logo OFF for ${m.filename} — original logo stays.`
+        : `Logo OFF for ${m.filename} — photo reprocessed.`);
+    } catch (err) { setError(err.message); }
+    finally { setLogoToggleBusyId(null); }
+  };
+
+  const handleApplyCrop = async () => {
+    if (!selectedGalleryId || !wmEditingId || wmSaving || !canEditGallery) return;
+    const editing = galleryMedia.find((m) => m.id === wmEditingId);
+    setWmSaving(true); setWmNote(""); setError("");
+    try {
+      if (demoAdmin) {
+        setGalleryMedia((prev) => prev.map((p) => p.id === wmEditingId ? { ...p, edit: editParams } : p));
+      } else {
+        const data = await setMediaEdit(wmEditingId, editParams,
+          editing?.wm_size || wmSize, editing?.wm_position || wmPosition,
+          editing?.logo_override || "");
+        if (data.media) setGalleryMedia((prev) => prev.map((p) => p.id === wmEditingId ? data.media : p));
       }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setWmSaving(false);
-    }
+      editorSnapshotRef.current = { editParams, wmSize, wmPosition, logoOverride };
+      setWmNote("Crop applied to this photo. Original stays untouched.");
+    } catch (err) { setError(err.message); }
+    finally { setWmSaving(false); }
   };
 
-  const confirmApplyLogoToAll = () => {
-    const count = galleryMedia.filter((m) => m.media_type !== "video").length;
-    setConfirmDialog({
-      title: "Apply logo to all photos?",
-      body: `Logo size ${wmSize}% (${wmPosition === "right" ? "bottom right" : "bottom left"}) will be applied to all ${count} photos in this gallery. Crop, filter and other edits on this photo are NOT copied.`,
-      confirmLabel: "Apply logo to all",
-      danger: false,
-      onConfirm: () => { setConfirmDialog(null); handleApplyWatermark("all"); },
-    });
-  };
-
-  const handleResetWatermark = async () => {
-    if (demoBlocked("resetting photo edits")) return;
-    if (!selectedGalleryId || !wmEditingId || wmSaving || !canEditGallery) return;
-    setWmSaving(true);
+  const handleResetCrop = () => {
+    setEditParams((e) => ({ ...e, crop: FULL_CROP, aspect: "free", zoom: 1, pan_x: 0, pan_y: 0 }));
     setWmNote("");
-    setError("");
-    try {
-      const data = await setMediaEdit(wmEditingId, {}, null, "left");
-      setEditParams(DEFAULT_EDIT);
-      setGalleryMedia((prev) =>
-        prev.map((p) => (p.id === wmEditingId ? data.media : p))
-      );
-      setWmSize(9);
-      setWmPosition("left");
-      setLogoOverride("");
-      editorSnapshotRef.current = {
-        editParams: DEFAULT_EDIT, wmSize: 9, wmPosition: "left", logoOverride: "",
-      };
-      setWmNote("Edit cleared, logo reset to standard on this photo.");
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setWmSaving(false);
-    }
   };
 
   // Current display picture for the WhatsApp preview: the admin-picked
@@ -3105,145 +3075,54 @@ export default function AdminPage() {
                     {wmEditingId && (() => {
                       const editing = galleryMedia.find((p) => p.id === wmEditingId);
                       const closeWm = requestCloseEditor;
+                      const hasLegacyAdjust = editing?.edit && ((editing.edit.filter && editing.edit.filter !== "original") || editing.edit.brightness !== undefined && editing.edit.brightness !== 1 || editing.edit.contrast !== undefined && editing.edit.contrast !== 1 || editing.edit.saturation !== undefined && editing.edit.saturation !== 1 || editing.edit.rotate);
                       return (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-3 sm:p-6" onClick={closeWm} role="dialog" aria-modal="true" aria-label="Photo editor">
-                          <div className="relative flex h-[min(94dvh,100%)] max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[24px] bg-ivory shadow-float md:h-[92dvh]" onClick={(e) => e.stopPropagation()}>
-                            <button type="button" onClick={closeWm} aria-label="Close photo editor" className="absolute right-4 top-4 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-white text-2xl leading-none text-ink shadow-float">×</button>
-                            <div className="grid min-h-0 flex-1 grid-rows-[minmax(170px,30dvh)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] md:grid-rows-1">
-                              {/* LEFT/TOP: preview — always visible, never scrolls away */}
-                              <div className="relative flex min-h-0 items-center justify-center overflow-hidden bg-[#F1E9DE] p-4">
+                        <div className="admin-portal fixed inset-0 z-[80] flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-3 sm:p-6" data-admin-theme={adminTheme} onClick={closeWm} role="dialog" aria-modal="true" aria-label="Crop photo">
+                          <div className="relative flex h-[min(94dvh,100%)] max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[24px] bg-[var(--admin-surface)] text-[var(--admin-text)] shadow-float md:h-[92dvh]" onClick={(e) => e.stopPropagation()}>
+                            <button type="button" onClick={closeWm} aria-label="Close crop" className="absolute right-4 top-4 z-30 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--admin-surface)] text-2xl leading-none shadow-float">×</button>
+                            <div className="grid min-h-0 flex-1 grid-rows-[minmax(320px,58dvh)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.5fr)_minmax(280px,0.75fr)] md:grid-rows-1">
+                              <div className="relative flex min-h-0 items-center justify-center overflow-hidden bg-[var(--admin-soft)] p-4">
                                 {previewSrc && previewStatus !== "error" ? (
-                                  <div className="relative flex h-full max-h-full w-full items-center justify-center overflow-hidden"
-                                    style={editParams.aspect !== "free" ? { aspectRatio: editParams.aspect.replace(":", " / "), width: "min(100%, 72vh)", maxHeight: "100%" } : { width: "fit-content", maxWidth: "100%", maxHeight: "100%" }}>
+                                  <div className="relative inline-block max-h-full max-w-full leading-none">
                                     <img key={previewSrc} src={previewSrc} alt={editing?.filename || "Photo preview"}
-                                      onLoad={() => setPreviewStatus("ready")}
-                                      onError={onPreviewError}
-                                      className={`mx-auto block h-auto max-h-full w-auto max-w-full object-contain transition-opacity duration-200 ${previewStatus === "loading" ? "opacity-40" : "opacity-100"}`}
-                                      style={{
-                                        transform: `scale(${editParams.zoom}) translate(${-editParams.pan_x * 12}%, ${-editParams.pan_y * 12}%) rotate(${editParams.rotate}deg)`,
-                                        filter: `${FILTER_CSS[editParams.filter] || ""} brightness(${editParams.brightness}) contrast(${editParams.contrast}) saturate(${editParams.saturation})`,
-                                      }} />
-                                    {!(logoOverride === "none" || (editing?.has_logo && logoOverride !== "force")) && (
-                                    <img src={resolveUrl(logoSettings?.wm_white_url || "") || "/dknott-logo.svg"} alt="" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] transition-all duration-150" style={{ width: `${wmSize}%`, [wmPosition === "right" ? "right" : "left"]: "3%", filter: logoSettings?.wm_white_url ? "drop-shadow(0 1px 6px rgba(0,0,0,0.65))" : "invert(1) drop-shadow(0 1px 6px rgba(0,0,0,0.65))" }} />)}
+                                      onLoad={() => setPreviewStatus("ready")} onError={onPreviewError} draggable={false}
+                                      className={`block h-auto max-h-[calc(58dvh-2rem)] w-auto max-w-full select-none object-contain transition-opacity duration-200 md:max-h-[calc(92dvh-2rem)] ${previewStatus === "loading" ? "opacity-40" : "opacity-100"}`} />
+                                    <FreeCropOverlay crop={editParams.crop}
+                                      onChange={(crop) => setEditParams((e) => ({ ...e, crop, aspect: "free", zoom: 1, pan_x: 0, pan_y: 0 }))} />
                                   </div>
                                 ) : null}
                                 {previewStatus === "loading" && (
-                                  <p className="absolute inset-x-0 bottom-4 text-center text-[13px] font-semibold text-wine" role="status">
-                                    <span className="inline-block animate-pulse rounded-full bg-white/90 px-4 py-1.5 shadow-soft">Loading photo preview…</span>
+                                  <p className="absolute inset-x-0 bottom-4 text-center text-[13px] font-semibold" role="status">
+                                    <span className="inline-block animate-pulse rounded-full bg-[var(--admin-surface)] px-4 py-1.5 shadow-soft">Loading photo…</span>
                                   </p>
                                 )}
                                 {previewStatus === "error" && (
                                   <div className="px-6 text-center">
-                                    <p className="font-serif text-[22px] text-ink">Preview could not load</p>
-                                    <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-warmgrey">
-                                      {editing?.processing_error || "The photo link may have expired. Retry fetches a fresh link — your edit settings are kept."}
-                                    </p>
-                                    {editing && editing.status !== "ready" && (
-                                      <button type="button" disabled={reprocessingId === editing.id} onClick={() => handleReprocess(editing)}
-                                        className="mt-4 mr-2 inline-flex min-h-[44px] items-center justify-center rounded-full bg-wine px-6 text-sm font-semibold text-ivory disabled:opacity-50">
-                                        {reprocessingId === editing.id ? "Retrying…" : "Retry processing"}
-                                      </button>
-                                    )}
-                                    <button type="button" onClick={retryPreview}
-                                      className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-full bg-wine px-6 text-sm font-semibold text-ivory">
-                                      Retry preview
-                                    </button>
+                                    <p className="font-serif text-[22px]">Preview could not load</p>
+                                    <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[var(--admin-muted)]">{editing?.processing_error || "The photo link may have expired. Retry fetches a fresh link — your crop is kept."}</p>
+                                    <button type="button" onClick={retryPreview} className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--admin-primary-bg)] px-6 text-sm font-semibold text-[var(--admin-on-primary)]">Retry preview</button>
                                   </div>
                                 )}
                               </div>
-                              {/* RIGHT/BOTTOM: controls scroll, action bar is a fixed footer */}
                               <div className="flex min-h-0 flex-col">
-                                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 pb-6 sm:p-8">
-                                  <p className="eyebrow">Photo editor</p>
-                                <h2 className="mt-2 break-all font-serif text-[26px] leading-tight">{editing?.filename || "Photo"}</h2>
-                                <p className="mt-2 text-sm leading-relaxed text-warmgrey">Crop, filter and logo — everything previews live. Original stays untouched.</p>
-                                <div className="mt-6 flex items-end justify-between">
-                                  <span className="text-sm font-semibold">Logo size</span>
-                                  <span className="font-serif text-[44px] leading-none text-wine">{wmSize}%</span>
-                                </div>
-                                <input type="range" min={5} max={25} step={1} value={wmSize} onChange={(e) => setWmSize(Number(e.target.value))} className="mt-3 w-full" style={{ accentColor: TEAL }} aria-label="Logo size percent" />
-                                <div className="relative mt-1 flex justify-between text-xs text-warmgrey"><span>5% — subtle</span><span className="absolute left-[20%] top-4 -translate-x-1/2 whitespace-nowrap font-bold text-wine">▲ 9% standard</span><span>25% — bold</span></div>
-                                <p className="mt-9 text-sm font-semibold">Logo placement</p>
-                                <div className="mt-2 grid grid-cols-2 gap-2">
-                                  {[["left", "Bottom Left"], ["right", "Bottom Right"]].map(([value, label]) => (
-                                    <button key={value} type="button" onClick={() => setWmPosition(value)} className="min-h-[48px] rounded-full px-4 py-2 text-sm font-semibold" style={wmPosition === value ? { backgroundColor: TEAL, color: "var(--admin-on-primary)" } : { backgroundColor: "var(--admin-soft)", color: PAPER, boxShadow: "inset 0 0 0 1px var(--admin-line)" }}>{label}</button>
-                                  ))}
-                                </div>
-                                <div className="mt-8 border-t border-hairline pt-5">
-                                  <p className="text-sm font-semibold">Filter</p>
-                                  <div className="mt-2 flex flex-wrap gap-1.5">
-                                    {FILTERS.map(([value, text]) => (
-                                      <button key={value} type="button"
-                                        onClick={() => setEditParams((e) => ({ ...e, filter: value }))}
-                                        aria-pressed={editParams.filter === value}
-                                        className="min-h-[44px] rounded-full px-3.5 text-[13px] font-semibold"
-                                        style={editParams.filter === value ? { backgroundColor: TEAL, color: "var(--admin-on-primary)" } : { backgroundColor: "var(--admin-soft)", color: PAPER }}>
-                                        {text}
-                                      </button>
-                                    ))}
+                                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 sm:p-8">
+                                  <p className="eyebrow">Crop</p>
+                                  <h2 className="mt-2 break-all font-serif text-[26px] leading-tight">{editing?.filename || "Photo"}</h2>
+                                  <p className="mt-3 text-sm leading-relaxed text-[var(--admin-muted)]">Drag the corners or edges, or drag inside the box to move it — like your phone gallery. No ratio buttons.</p>
+                                  <div className="mt-5 rounded-[16px] bg-[var(--admin-soft)] px-4 py-3 text-[13px] leading-relaxed">
+                                    <strong>Logo:</strong> {editing ? logoState(editing).label : ""}. Change it in Album Settings → Logo &amp; crop.
                                   </div>
-                                  <p className="mt-6 flex items-center gap-2 text-sm font-bold"><span className="flex h-8 w-8 items-center justify-center rounded-full bg-wine-soft text-wine"><IconShield size={16} /></span>Logo printing</p>
-                                  <p className="mt-1 text-[12.5px] text-warmgrey">Auto skips printing when the photo already has the DKNOTT logo.</p>
-                                  {editing?.has_logo && (
-                                    <p className="mt-1 text-[13px] font-medium" style={{ color: "#1F9D63" }}>
-                                      Logo already present in this photo — printing is skipped automatically.
-                                    </p>
-                                  )}
-                                  <div className="mt-2 grid grid-cols-3 gap-2">
-                                    {[["", "Auto"], ["force", "Force logo"], ["none", "No logo"]].map(([value, text]) => (
-                                      <button key={text} type="button" onClick={() => setLogoOverride(value)}
-                                        aria-pressed={logoOverride === value}
-                                        className="min-h-[44px] rounded-full px-3 text-[13px] font-semibold"
-                                        style={logoOverride === value ? { backgroundColor: TEAL, color: "var(--admin-on-primary)" } : { backgroundColor: "var(--admin-soft)", color: PAPER }}>
-                                        {text}
-                                      </button>
-                                    ))}
-                                  </div>
+                                  {hasLegacyAdjust && <p className="mt-4 text-[13px] leading-relaxed text-[var(--admin-muted)]">Existing saved adjustments on this photo stay unchanged.</p>}
+                                  {previewNote && <p className="mt-4 rounded-[14px] bg-[var(--admin-soft)] px-4 py-3 text-[12.5px] font-medium leading-relaxed">{previewNote}</p>}
+                                  <p className="mt-4 text-xs leading-relaxed text-[var(--admin-muted)]">Applying re-renders the delivered photo from the original. The original file stays untouched.</p>
                                 </div>
-                                <div className="mt-4 rounded-[20px] border border-hairline bg-white p-4">
-                                  <p className="flex items-center gap-2 text-sm font-bold"><span className="flex h-8 w-8 items-center justify-center rounded-full bg-wine-soft text-wine"><IconSliders size={16} /></span>Crop &amp; adjust</p>
-                                  <div className="mt-2 flex flex-wrap gap-1.5">
-                                    {["free", "1:1", "4:3", "3:2", "16:9"].map((a) => (
-                                      <button key={a} type="button"
-                                        onClick={() => setEditParams((e) => ({ ...e, aspect: a }))}
-                                        className="min-h-[44px] rounded-full px-3.5 text-[13px] font-semibold"
-                                        style={editParams.aspect === a ? { backgroundColor: TEAL, color: "var(--admin-on-primary)" } : { backgroundColor: "var(--admin-soft)", color: PAPER }}>
-                                        {a === "free" ? "Free" : a}
-                                      </button>
-                                    ))}
-                                    <button type="button" className="min-h-[44px] rounded-full px-3.5 text-[13px] font-semibold"
-                                      style={{ backgroundColor: "#F3E4E7", color: PAPER }}
-                                      onClick={() => setEditParams((e) => ({ ...e, rotate: (e.rotate + 90) % 360 }))}>
-                                      Rotate 90° ({editParams.rotate}°)
-                                    </button>
-                                  </div>
-                                  {[["zoom", "Zoom", 1, 3, 0.05], ["pan_x", "Pan left / right", -1, 1, 0.05],
-                                    ["pan_y", "Pan up / down", -1, 1, 0.05], ["brightness", "Brightness", 0.5, 1.5, 0.01],
-                                    ["contrast", "Contrast", 0.5, 1.5, 0.01], ["saturation", "Saturation", 0, 2, 0.01]
-                                  ].map(([key, text, min, max, step]) => (
-                                    <label key={key} className="mt-3 block">
-                                      <span className="flex justify-between text-[13px] font-medium">
-                                        <span>{text}</span><span>{Number(editParams[key]).toFixed(2)}</span>
-                                      </span>
-                                      <input type="range" min={min} max={max} step={step} value={editParams[key]}
-                                        aria-label={text} className="w-full" style={{ accentColor: TEAL }}
-                                        onChange={(e) => setEditParams((p) => ({ ...p, [key]: Number(e.target.value) }))} />
-                                    </label>
-                                  ))}
-                                  <button type="button" className={`${btnOutlineCls} mt-3 px-4 py-2`}
-                                    onClick={() => { setEditParams(DEFAULT_EDIT); setLogoOverride(""); }}>Reset edit + logo choice</button>
-                                </div>
-                                  {previewNote && <p className="mt-5 rounded-[14px] bg-wine-soft px-4 py-3 text-[12.5px] font-medium leading-relaxed text-wine">{previewNote}</p>}
-                                  <p className="mt-4 text-xs leading-relaxed text-warmgrey">Everything previews live and updates as you change it. Applying re-renders the delivered photo; the original file stays untouched.</p>
-                                </div>
-                                <div className="relative z-10 shrink-0 border-t border-hairline bg-[rgba(250,247,242,0.97)] px-6 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-8">
-                                  {wmNote && <p className="mb-3 text-[13px] font-semibold" style={{ color: "#1F9D63" }} role="status">{wmNote}</p>}
+                                <div className="relative z-10 shrink-0 border-t border-[var(--admin-line)] bg-[var(--admin-surface)] px-6 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-8">
+                                  {wmNote && <p className="mb-3 text-[13px] font-semibold text-[#1F9D63]" role="status">{wmNote}</p>}
                                   <div className="flex flex-col gap-2.5">
-                                    <button onClick={() => handleApplyWatermark("one")} disabled={wmSaving} className={`${btnTealCls} w-full px-4 py-3`} style={{ backgroundColor: TEAL, color: "var(--admin-on-primary)" }}>{wmSaving ? "Saving…" : "Apply to this photo"}</button>
-                                    <button onClick={confirmApplyLogoToAll} disabled={wmSaving} className={`${btnOutlineCls} w-full px-4 py-3`} style={{ color: PAPER }}>Apply logo size/position to all photos…</button>
+                                    <button type="button" onClick={handleApplyCrop} disabled={wmSaving} className="min-h-[48px] w-full rounded-full bg-[var(--admin-primary-bg)] px-4 py-3 text-sm font-bold text-[var(--admin-on-primary)] disabled:opacity-50">{wmSaving ? "Saving…" : "Apply crop"}</button>
                                     <div className="grid grid-cols-2 gap-2.5">
-                                      <button onClick={handleResetWatermark} disabled={wmSaving} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Reset edit + logo</button>
-                                      <button onClick={closeWm} className={`${btnOutlineCls} px-4 py-2.5`} style={{ color: PAPER }}>Close</button>
+                                      <button type="button" onClick={handleResetCrop} disabled={wmSaving} className="min-h-[44px] rounded-full border border-[var(--admin-line)] px-4 py-2.5 text-sm font-bold disabled:opacity-50">Reset crop</button>
+                                      <button type="button" onClick={closeWm} className="min-h-[44px] rounded-full border border-[var(--admin-line)] px-4 py-2.5 text-sm font-bold">Close</button>
                                     </div>
                                   </div>
                                 </div>
@@ -3253,6 +3132,12 @@ export default function AdminPage() {
                         </div>
                       );
                     })()}
+                    {albumLogoOpen && activeFolderFilter !== "All" && (
+                      <AlbumLogoPanel album={activeFolderFilter} media={albumItems(activeFolderFilter)}
+                        busyId={logoToggleBusyId} onClose={() => setAlbumLogoOpen(false)}
+                        onToggleLogo={handleToggleLogo}
+                        onCrop={(m) => { setAlbumLogoOpen(false); openWatermarkEditor(m); }} />
+                    )}
                     {folderDelete && (
                       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,18,20,0.72)] p-4"
                         role="dialog" aria-modal="true" aria-label={`Delete folder ${folderDelete.name}`}
@@ -3385,6 +3270,13 @@ export default function AdminPage() {
                                 </button>
                               </span>
                               )}
+                              {canEditGallery && (
+                              <button type="button" role="menuitem"
+                                onClick={() => { setAlbumMenuOpen(false); setAlbumLogoOpen(true); }}
+                                className="flex min-h-[44px] w-full items-center px-4 text-left text-sm font-semibold transition hover:bg-wine-soft">
+                                Logo &amp; crop
+                              </button>
+                              )}
                               {(activeFolderFilter === "General" ? [
                                 ["Share Album", () => { setAlbumMenuOpen(false); setAlbumShare(activeFolderFilter); }],
                                 ["Download Album", () => handleDownloadAlbum(activeFolderFilter)],
@@ -3487,8 +3379,8 @@ export default function AdminPage() {
                           {rearrangeIds.map((id,index)=>{ const m=visibleGalleryMedia.find((x)=>x.id===id); if(!m)return null; const move=(to)=>setRearrangeIds((prev)=>{const next=[...prev]; const [x]=next.splice(index,1); next.splice(Math.max(0,Math.min(next.length,to)),0,x); return next;}); return (
                             <div key={id} draggable onDragStart={()=>{dragMediaIdRef.current=id;}} onDragOver={(e)=>e.preventDefault()} onDrop={(e)=>{e.preventDefault(); const from=rearrangeIds.indexOf(dragMediaIdRef.current); if(from>=0&&from!==index){const next=[...rearrangeIds]; const [x]=next.splice(from,1); next.splice(index,0,x); setRearrangeIds(next);}}}
                               className="overflow-hidden rounded-[8px] bg-[var(--admin-surface)] ring-1 ring-[var(--admin-line)]">
-                              {m.media_type==="video" ? <video src={videoThumbSrc(m)} poster={videoPoster(m)} muted playsInline preload="metadata" className="aspect-[3/4] w-full object-cover"/> :
-                                (m.display_url||m.url) ? <img src={m.display_url||m.url} alt="" loading="lazy" decoding="async" className="aspect-[3/4] w-full object-cover"/> :
+                              {m.media_type==="video" ? <video src={videoThumbSrc(m)} poster={videoPoster(m)} muted playsInline preload="metadata" className="aspect-[3/4] w-full bg-[var(--admin-hover)] object-contain"/> :
+                                (m.display_url||m.url) ? <img src={m.display_url||m.url} alt="" loading="lazy" decoding="async" className="aspect-[3/4] w-full bg-[var(--admin-hover)] object-contain"/> :
                                 <div className="flex aspect-[3/4] items-center justify-center p-2 text-center text-[11px] text-[var(--ws-muted)]">{m.status}</div>}
                               <div className="flex items-center gap-1 p-1">
                                 <span title={m.filename} className="min-w-0 flex-1 break-all text-[11px] font-semibold leading-tight text-[var(--admin-text)]">{m.filename}</span>
@@ -3716,7 +3608,7 @@ export default function AdminPage() {
                                 onLoad={(e) => learnMediaRatio(m, e)}
                                 style={brokenPreviewIds.has(m.id) ? undefined : { aspectRatio: `1 / ${mediaHeightRatio(m, mediaRatios)}` }}
                                 onError={() => handlePreviewError(m)}
-                                className={`block w-full cursor-pointer bg-[var(--admin-hover)] object-cover object-[center_18%] outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
+                                className={`block w-full cursor-pointer bg-[var(--admin-hover)] object-contain outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
                                 loading="lazy"
                                 decoding="async"
                               />
@@ -3943,23 +3835,6 @@ export default function AdminPage() {
                                     <span>
                                       <span className="block text-sm font-bold" style={{ color: PAPER }}>Set as cover</span>
                                       <span className="block text-xs" style={{ color: MUTED }}>Shows in the WhatsApp link preview</span>
-                                    </span>
-                                  </button>
-                                )}
-                              {canEditGallery && menuItem.media_type !== "video" &&
-                                menuItem.status !== "processing" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      openWatermarkEditor(menuItem);
-                                      setMenuItem(null);
-                                    }}
-                                    className="flex w-full items-center gap-3 rounded-[16px] px-3 py-3.5 text-left transition hover:bg-[rgba(82,19,36,0.06)]"
-                                  >
-                                    <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-base" style={{ backgroundColor: "rgba(82,19,36,0.08)", color: TEAL }}>⤢</span>
-                                    <span>
-                                      <span className="block text-sm font-bold" style={{ color: PAPER }}>Logo size &amp; position</span>
-                                      <span className="block text-xs" style={{ color: MUTED }}>Dknott watermark on this photo</span>
                                     </span>
                                   </button>
                                 )}

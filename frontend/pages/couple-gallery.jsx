@@ -1543,7 +1543,7 @@ function Masonry({ items, theme, onOpen, animateKey = "" }) {
                   height={item.height || undefined}
                   onLoad={(e) => learnRatio(item, e)}
                   style={{ aspectRatio: `1 / ${mediaHeightRatio(item, ratios)}` }}
-                  className="block w-full bg-[#FAF7F2] object-cover transition duration-500 group-hover:scale-[1.02]"
+                  className="block w-full bg-[#FAF7F2] object-contain transition duration-500 group-hover:scale-[1.02]"
                   loading="lazy" decoding="async"
                 />
               )}
