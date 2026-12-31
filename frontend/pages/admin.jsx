@@ -2207,10 +2207,15 @@ export default function AdminPage() {
 
         <div className={`admin-layout mx-auto grid w-full max-w-[1920px] grid-cols-[minmax(0,1fr)] gap-3 px-3 pb-12 pt-[76px] sm:px-5 sm:pt-[76px] lg:gap-3 ${sidebarOpen ? "lg:grid-cols-[184px_minmax(0,1fr)]" : "lg:grid-cols-[52px_minmax(0,1fr)]"}`}>
           {!sidebarOpen && (
-            <button type="button" onClick={() => toggleSidebar(true)} aria-label="Open sidebar" aria-expanded="false" title="Open sidebar"
-              className="admin-sidebar-open sticky top-[76px] z-20 flex h-11 w-11 items-center justify-center justify-self-start rounded-[11px] border border-[var(--admin-line)] bg-[var(--admin-surface)] text-[var(--admin-text)] shadow-soft transition hover:bg-[var(--admin-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]">
-              <IconMenu size={20} />
-            </button>
+            <>
+            <div aria-hidden="true" className="h-11 lg:hidden" />
+            <div className="fixed inset-x-0 top-[64px] z-30 w-full self-start bg-[var(--admin-bg)] px-3 py-2 sm:px-5 lg:sticky lg:inset-auto lg:top-[76px] lg:w-auto lg:justify-self-start lg:bg-transparent lg:p-0">
+              <button type="button" onClick={() => toggleSidebar(true)} aria-label="Open sidebar" aria-expanded="false" title="Open sidebar"
+                className="admin-sidebar-open flex h-11 w-11 items-center justify-center rounded-[11px] border border-[var(--admin-line)] bg-[var(--admin-surface)] text-[var(--admin-text)] shadow-soft transition hover:bg-[var(--admin-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]">
+                <IconMenu size={20} />
+              </button>
+            </div>
+            </>
           )}
           {/* ------- grouped sidebar (wraps to two rows on mobile) ------- */}
           {sidebarOpen && (
