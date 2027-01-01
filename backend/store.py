@@ -759,8 +759,16 @@ class MemoryStore:
     # media
     def put_media(self, m): return self._put("media", m)
     def get_media(self, mid): return self._get("media", mid)
-    def list_media_by_gallery(self, gallery_id):
+    def list_media_by_gallery(self, gallery_id, fields=None):
         rows = self._find("media", "gallery_id", gallery_id)
+        if fields:
+            # Light rows (defaults elsewhere), mirroring the Dynamo
+            # ProjectionExpression path: callers selecting a small
+            # batch must not pay a full-gallery read.
+            keep = set(fields) | {"id", "gallery_id", "created_at",
+                                  "sort_order"}
+            rows = [GalleryMedia(**{k: getattr(r, k) for k in keep
+                                    if hasattr(r, k)}) for r in rows]
         return _sort_gallery_media(rows)
     def delete_media(self, mid): self._delete("media", mid)
 
@@ -942,16 +950,26 @@ class DynamoStore:
             lambda: self._table(kind).get_item(Key={"id": rid}))
         return _from_item(kind, resp.get("Item"))
 
-    def _query(self, kind, index, attr, value):
+    def _query(self, kind, index, attr, value, fields=None):
         from boto3.dynamodb.conditions import Key
 
         # Follow LastEvaluatedKey: a single Query page is ~1 MB, so
         # galleries/events with >~1-2k media would silently truncate
         # (quota, deletion and expiry all broke at that scale).
+        # fields= projects only those attributes: selecting a small
+        # reprocess batch from a 600-photo gallery must not read
+        # every full media row (GSI throttle -> endpoint 503).
+        projection = None
+        if fields:
+            names = {f"#f{i}": f for i, f in enumerate(sorted(set(fields)))}
+            projection = (", ".join(names), names)
         items, start_key = [], None
         while True:
             kwargs = {"IndexName": index,
                       "KeyConditionExpression": Key(attr).eq(value)}
+            if projection:
+                kwargs["ProjectionExpression"] = projection[0]
+                kwargs["ExpressionAttributeNames"] = projection[1]
             if start_key:
                 kwargs["ExclusiveStartKey"] = start_key
             resp = self._retry_throttled(
@@ -1112,8 +1130,12 @@ class DynamoStore:
     # media
     def put_media(self, m): return self._put("media", m)
     def get_media(self, mid): return self._get("media", mid)
-    def list_media_by_gallery(self, gallery_id):
-        rows = self._query("media", "gallery-index", "gallery_id", gallery_id)
+    def list_media_by_gallery(self, gallery_id, fields=None):
+        if fields:
+            fields = set(fields) | {"id", "gallery_id", "created_at",
+                                    "sort_order"}
+        rows = self._query("media", "gallery-index", "gallery_id",
+                           gallery_id, fields=fields)
         return _sort_gallery_media(rows)
     def delete_media(self, mid): self._delete("media", mid)
 
