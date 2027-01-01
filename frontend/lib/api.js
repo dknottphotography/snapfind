@@ -538,41 +538,85 @@ export const unlockGallery = (slug, passcode) =>
 
 // Media lists are paginated server-side (200/page, cursor): one
 // full-list response exceeded Lambda's 6 MB payload limit on big
-// galleries -> HTTP 500, albums showing 0 (28 Dec 2026). These
-// helpers auto-load every page and return the same merged shape
-// callers already use, plus separate total `counts`. UI render
-// caps (Show more, 60 tiles) keep the DOM light.
+// galleries -> HTTP 500, albums showing 0 (28 Dec 2026).
+//
+// Progressive loading (1 Jan 2027, 1,749-photo gallery showed only
+// skeleton tiles): callers pass onPage and render page one as soon
+// as it lands; remaining pages append in the background instead of
+// blocking the whole grid on 9 sequential requests. Each page
+// retries 429/502/503/network with backoff (photos-busy throttle),
+// and a page that still fails throws with `partialMedia` attached
+// so already-loaded tiles stay on screen behind a Retry banner
+// instead of blanking. UI render caps (Show more) keep DOM light.
 const MEDIA_PAGE_LIMIT = 200;
 const MEDIA_MAX_PAGES = 100; // 20,000 photos safety bound
 
-async function fetchAllMediaPages(fetchPage) {
+const mediaSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function fetchMediaPageWithRetry(fetchPage, cursor) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fetchPage(cursor);
+    } catch (err) {
+      const retryable =
+        [429, 502, 503].includes(err?.status) ||
+        err?.code === "photos_busy" ||
+        err?.code === "network_error" || err?.code === "timeout" ||
+        err instanceof TypeError; // network drop / gateway reset
+      if (!retryable || attempt >= 3) throw err;
+      await mediaSleep(1500 * (attempt + 1) * (attempt + 1));
+    }
+  }
+}
+
+async function fetchAllMediaPages(fetchPage, onPage) {
   let cursor = null;
   let first = null;
   const media = [];
   const seen = new Set();
-  for (let page = 0; page < MEDIA_MAX_PAGES; page++) {
-    const data = await fetchPage(cursor);
-    if (!first) first = data;
-    for (const item of data?.media || []) {
-      if (item?.id && seen.has(item.id)) continue; // upload shift
-      if (item?.id) seen.add(item.id);
-      media.push(item);
+  try {
+    for (let page = 0; page < MEDIA_MAX_PAGES; page++) {
+      const data = await fetchMediaPageWithRetry(fetchPage, cursor);
+      if (!first) first = data;
+      for (const item of data?.media || []) {
+        if (item?.id && seen.has(item.id)) continue; // upload shift
+        if (item?.id) seen.add(item.id);
+        media.push(item);
+      }
+      cursor = data?.pagination?.next_cursor || null;
+      if (onPage) {
+        onPage({
+          ...(first || {}),
+          media: [...media],
+          pageMedia: data?.media || [],
+          pagination: data?.pagination || null,
+          counts: data?.counts || first?.counts || null,
+          complete: !cursor,
+        });
+      }
+      if (!cursor) break;
     }
-    cursor = data?.pagination?.next_cursor || null;
-    if (!cursor) break;
+  } catch (err) {
+    // Keep whatever loaded: caller renders partial tiles + Retry.
+    err.partialMedia = media;
+    err.partialData = first;
+    throw err;
   }
   return { ...(first || {}), media };
 }
 
-const pageQuery = (cursor) =>
+const pageQuery = (cursor, folder) =>
   `?limit=${MEDIA_PAGE_LIMIT}` +
-  (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "");
+  (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "") +
+  (folder && folder !== "All"
+    ? `&folder=${encodeURIComponent(folder)}`
+    : "");
 
 // Media list — needs the gallery token (NOT the user login token).
-async function getGalleryMediaPage(slug, token, cursor) {
+async function getGalleryMediaPage(slug, token, cursor, folder) {
   assertNotDemo();
   const res = await fetch(
-    `${API_URL}/api/gallery/${encodeURIComponent(slug)}/media${pageQuery(cursor)}`,
+    `${API_URL}/api/gallery/${encodeURIComponent(slug)}/media${pageQuery(cursor, folder)}`,
     { headers: { Authorization: `Bearer ${token}` } }
   );
   const text = await res.text();
@@ -588,13 +632,16 @@ async function getGalleryMediaPage(slug, token, cursor) {
       (data && (data.message || data.error)) || `Request failed (${res.status})`
     );
     err.status = res.status;
+    err.code = data?.code || null;
     throw err;
   }
   return data;
 }
 
-export const getGalleryMedia = (slug, token) =>
-  fetchAllMediaPages((cursor) => getGalleryMediaPage(slug, token, cursor));
+export const getGalleryMedia = (slug, token, options = {}) =>
+  fetchAllMediaPages(
+    (cursor) => getGalleryMediaPage(slug, token, cursor, options.folder),
+    options.onPage);
 
 // ---------- admin: couple's galleries ----------
 
@@ -764,9 +811,20 @@ export const setGalleryWatermark = (galleryId, size, position) =>
     body: { size, position },
   });
 
-export const listGalleryMedia = (galleryId) =>
-  fetchAllMediaPages((cursor) =>
-    api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/media${pageQuery(cursor)}`));
+export const listGalleryMedia = (galleryId, options = {}) =>
+  fetchAllMediaPages(
+    (cursor) => api(
+      `/api/admin/galleries/${encodeURIComponent(galleryId)}/media${pageQuery(cursor, options.folder)}`),
+    options.onPage);
+
+// One bounded page only (processing poll): merging page one +
+// gallery-wide counts keeps tiles live without re-fetching every
+// page of a 1,749-photo gallery every 2.5 seconds.
+export const listGalleryMediaPage = (galleryId) =>
+  fetchMediaPageWithRetry(
+    () => api(
+      `/api/admin/galleries/${encodeURIComponent(galleryId)}/media${pageQuery(null)}`),
+    null);
 
 export const dismissGalleryReupload = (galleryId, entries) =>
   api(`/api/admin/galleries/${encodeURIComponent(galleryId)}/reupload-dismiss`, {

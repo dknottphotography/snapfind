@@ -32,6 +32,7 @@ import {
   setGalleryCover,
   renameGallery,
   listGalleryMedia,
+  listGalleryMediaPage,
   dismissGalleryReupload,
   getGalleryDuplicates,
   dismissGalleryDuplicateGroup,
@@ -283,6 +284,14 @@ export default function AdminPage() {
   const [dismissedReuploadKeys, setDismissedReuploadKeys] = useState(() => new Set());
   const [reuploadDismissBusy, setReuploadDismissBusy] = useState(false);
   const [galleryLoading, setGalleryLoading] = useState(false);
+  // Progressive large-gallery load: page one renders immediately,
+  // remaining pages append; a failed page keeps loaded tiles
+  // behind a Retry banner instead of skeleton-forever.
+  const [mediaLoadError, setMediaLoadError] = useState("");
+  const [mediaLoadProgress, setMediaLoadProgress] = useState(null);
+  const mediaFullyLoadedRef = useRef(false);
+  const folderPriorityRef = useRef("");
+  const pollTickRef = useRef(0);
   const [galleryUploading, setGalleryUploading] = useState(false);
   const [galleryProgress, setGalleryProgress] = useState(null);
   const [galleryNote, setGalleryNote] = useState("");
@@ -567,6 +576,36 @@ export default function AdminPage() {
       setSelectedGalleryId(demoDetailIntent ? "demo-gallery" : null);
       if (router.query.settings === "1") setSettingsOpen(true);
       setGalleryMedia(demoMedia);
+      if (router.query.large === "1") {
+        // 1,749-photo gallery (live scale case): album counts and
+        // ready/processing split match the reported screenshot.
+        const albums = [["ENGAGEMENT",316],["ALANKRITA RESORT",107],["HALDI",379],["MEHENDI",89],["SANGEET",262],["WEDDING",590],["GENERAL",6]];
+        const largeMedia = [];
+        let n = 0;
+        for (const [folder, count] of albums) {
+          for (let i = 0; i < count; i += 1) {
+            n += 1;
+            const base = demoMedia[n % demoMedia.length];
+            largeMedia.push({ ...base, id: `demo-large-${n}`,
+              filename: `DKN_${1000 + n}.jpg`, folder,
+              status: n > 1721 ? "processing" : "ready",
+              media_type: "photo", processing_error: null });
+          }
+        }
+        setGalleries((prev) => prev.map((g) => g.id === "demo-gallery" ? {
+          ...g, name: "PAVAN I MEGHANA", media_count: 1749,
+          images_count: 1749, videos_count: 0, albums_count: 7,
+          folders: albums.map(([f]) => f),
+          counts: { total: 1749, photos: 1749, videos: 0, ready: 1721,
+            processing: 28, failed: 0, deliverable: 1721,
+            non_deliverable: 28,
+            folders: Object.fromEntries(albums),
+            folders_deliverable: Object.fromEntries(albums) },
+        } : g));
+        setSelectedGalleryId("demo-gallery");
+        setGalleryMedia(largeMedia);
+        setTimeout(() => document.getElementById("gallery-photos")?.scrollIntoView(), 700);
+      }
       setAuthChecked(true);
       if (router.query.albumlogo === "1") setTimeout(() => { setGalleryFolderFilter("Wedding"); setAlbumLogoOpen(true); }, 500);
       if (router.query.wm === "1") {
@@ -858,85 +897,208 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
-  // preserveUrls (poll only): unchanged ready items keep their
-  // existing presigned URLs so tiles do not reload every poll.
+  // preserveUrls (poll/full-sync only): unchanged ready items keep
+  // their existing presigned URLs so tiles do not reload.
   // Non-poll refreshes (10-min expiry, preview-error) replace URLs.
+  //
+  // Progressive load: page one renders as soon as it lands and the
+  // remaining pages append in the background. A 1,749-photo gallery
+  // previously blocked on 9 sequential page requests before ANY
+  // tile showed (skeleton-forever, nothing opening, 1 Jan 2027).
+  const applyGalleryMediaData = (galleryId, data, preserveUrls) => {
+    mediaFetchedAtRef.current = Date.now();
+    if (Array.isArray(data.reupload_files) || data.gallery?.reupload_files) {
+      setReuploadFiles(data.reupload_files || data.gallery?.reupload_files || []);
+    }
+    if (clearBrokenOnRefreshRef.current) { clearBrokenOnRefreshRef.current = false; setBrokenPreviewIds(new Set()); }
+    setGalleryMedia((prev) => {
+      let server = data.media || [];
+      if (preserveUrls) {
+        const prevById = new Map(
+          prev.filter((m) => !m.local_preview).map((m) => [m.id, m]));
+        server = server.map((m) => {
+          const old = prevById.get(m.id);
+          if (!old || old.status !== "ready" || m.status !== "ready") return m;
+          if (old.filename === m.filename && old.folder === m.folder &&
+              old.width === m.width &&
+              old.height === m.height && old.size_bytes === m.size_bytes) return old;
+          const merged = { ...m };
+          for (const k of ["thumb_url", "display_url", "url",
+                           "download_url", "clean_url", "preview_url"]) {
+            if (old[k]) merged[k] = old[k];
+          }
+          return merged;
+        });
+      }
+      server = server.filter(
+        (m) => !deletedMediaIdsRef.current.has(m.id));
+      const locals = prev.filter((m) => m.local_preview &&
+        !deletedMediaIdsRef.current.has(m.id));
+      const next = locals.length ? [...locals, ...server] : server;
+      if (next.length === prev.length && next.every((m, i) => m === prev[i])) return prev;
+      return next;
+    });
+    setGalleries((prev) =>
+      prev.map((g) =>
+        g.id === galleryId
+          ? applyGalleryCounts({
+              ...g,
+              has_passcode: data.has_passcode ?? g.has_passcode,
+              gallery_url: data.gallery_url ?? g.gallery_url,
+              cover_media_id: data.cover_media_id ?? g.cover_media_id,
+            }, data)
+          : g
+      )
+    );
+  };
+
   const refreshGallery = async (galleryId, silent = false, preserveUrls = false) => {
     if (demoAdmin || router.query.demo === "1") return;
     const req = ++galleryRequestRef.current;
-    if (!silent) setGalleryLoading(true);
+    if (!silent) {
+      setGalleryLoading(true);
+      setMediaLoadError("");
+      setMediaLoadProgress(null);
+    }
+    mediaFullyLoadedRef.current = false;
     try {
-      const data = await listGalleryMedia(galleryId);
-      if (req !== galleryRequestRef.current) return; // a newer gallery won
-      mediaFetchedAtRef.current = Date.now();
-      setReuploadFiles(data.reupload_files || data.gallery?.reupload_files || []);
-      if (clearBrokenOnRefreshRef.current) { clearBrokenOnRefreshRef.current = false; setBrokenPreviewIds(new Set()); }
-      setGalleryMedia((prev) => {
-        let server = data.media || [];
-        if (preserveUrls) {
-          const prevById = new Map(
-            prev.filter((m) => !m.local_preview).map((m) => [m.id, m]));
-          server = server.map((m) => {
-            const old = prevById.get(m.id);
-            // New item or status changed: take the server copy as-is.
-            if (!old || old.status !== "ready" || m.status !== "ready") return m;
-            // Unchanged ready item: keep the exact same object so
-            // memoised tiles/grid skip re-rendering on every poll.
-            if (old.filename === m.filename && old.folder === m.folder &&
-                old.width === m.width &&
-                old.height === m.height && old.size_bytes === m.size_bytes) return old;
-            const merged = { ...m };
-            for (const k of ["thumb_url", "display_url", "url",
-                             "download_url", "clean_url", "preview_url"]) {
-              if (old[k]) merged[k] = old[k]; // else keep server's (was missing)
-            }
-            return merged;
+      const data = await listGalleryMedia(galleryId, {
+        onPage: (pageData) => {
+          if (req !== galleryRequestRef.current) return;
+          applyGalleryMediaData(galleryId, pageData, preserveUrls);
+          // First page on screen: skeleton ends here, remaining
+          // pages keep appending behind the progress note.
+          setGalleryLoading(false);
+          setMediaLoadProgress({
+            loaded: pageData.media.length,
+            total: pageData.pagination?.total ?? pageData.media.length,
+            complete: !!pageData.complete,
           });
-        }
-        server = server.filter(
-          (m) => !deletedMediaIdsRef.current.has(m.id));
-        const locals = prev.filter((m) => m.local_preview &&
-          !deletedMediaIdsRef.current.has(m.id));
-        const next = locals.length ? [...locals, ...server] : server;
-        // Nothing actually changed: keep prev array identity so the
-        // whole studio does not re-render on a no-op poll.
-        if (next.length === prev.length && next.every((m, i) => m === prev[i])) return prev;
-        return next;
+          if (pageData.complete) mediaFullyLoadedRef.current = true;
+        },
       });
-      setGalleries((prev) =>
-        prev.map((g) =>
-          g.id === galleryId
-            ? applyGalleryCounts({
-                ...g,
-                has_passcode: data.has_passcode ?? g.has_passcode,
-                gallery_url: data.gallery_url ?? g.gallery_url,
-                cover_media_id: data.cover_media_id ?? g.cover_media_id,
-              }, data)
-            : g
-        )
-      );
+      if (req !== galleryRequestRef.current) return;
+      mediaFullyLoadedRef.current = true;
+      setMediaLoadProgress(null);
+      setMediaLoadError("");
+      // Final accumulated shape (onPage already applied it; this
+      // covers the zero-page/empty-gallery path).
+      if (!(data.media || []).length) {
+        applyGalleryMediaData(galleryId, data, preserveUrls);
+      }
     } catch (err) {
-      if (req === galleryRequestRef.current) setError(err.message);
+      if (req !== galleryRequestRef.current) return;
+      // Partial load: keep loaded tiles, show Retry banner. Only a
+      // load with nothing on screen also toasts via setError.
+      if (err.partialMedia?.length && err.partialData) {
+        applyGalleryMediaData(
+          galleryId,
+          { ...err.partialData, media: err.partialMedia },
+          preserveUrls);
+      }
+      setMediaLoadProgress(null);
+      if (!silent) {
+        setMediaLoadError(
+          `Photos stopped loading (${err.message}). ` +
+          "Loaded photos stay usable — tap Retry to continue.");
+        if (!err.partialMedia?.length) setError(err.message);
+      }
     } finally {
-      if (!silent && req === galleryRequestRef.current) setGalleryLoading(false);
+      if (req === galleryRequestRef.current) setGalleryLoading(false);
     }
   };
 
+  // Album priority fetch: opening an album before the background
+  // pages finish fetches THAT album server-side first, so its
+  // tiles open immediately instead of waiting for All pages.
+  useEffect(() => {
+    const folder = activeFolderFilter;
+    if (!selectedGalleryId || demoAdmin || folder === "All") return;
+    if (mediaFullyLoadedRef.current) return;
+    const key = `${selectedGalleryId}|${folder}`;
+    if (folderPriorityRef.current === key) return;
+    folderPriorityRef.current = key;
+    const galleryId = selectedGalleryId;
+    listGalleryMedia(galleryId, {
+      folder,
+      onPage: (pageData) => {
+        if (galleryId !== selectedGalleryId) return;
+        const incoming = (pageData.pageMedia || []).filter(
+          (m) => !deletedMediaIdsRef.current.has(m.id));
+        if (!incoming.length) return;
+        setGalleryMedia((prev) => {
+          const known = new Set(prev.map((m) => m.id));
+          const fresh = incoming.filter((m) => !known.has(m.id));
+          return fresh.length ? [...prev, ...fresh] : prev;
+        });
+      },
+    }).catch((err) => {
+      if (galleryId === selectedGalleryId && !mediaFullyLoadedRef.current) {
+        setMediaLoadError(
+          `Album photos stopped loading (${err.message}). Tap Retry.`);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGalleryId, activeFolderFilter, demoAdmin]);
+
   // Poll while derivatives processing so tiles flip to ready live.
-  // Paused during upload: local tiles are "processing" and polling
-  // the full media list every 2.5s re-rendered the whole studio
-  // mid-upload (lag/stuck UI, 28 Dec 2026). Upload completion and
-  // the post-upload poll flip tiles to ready instead.
+  // Page-one merge + gallery-wide counts only (full sync every
+  // ~30 s and once processing reaches zero): re-fetching all pages
+  // of a big gallery every 2.5 s saturated the backend and the
+  // list itself started failing. Paused during upload.
   const hasProcessingMedia = galleryMedia.some(
     (m) => !m.local_preview && (m.status === "processing" || m.status === "uploaded"));
   useEffect(() => {
     if (!selectedGalleryId || galleryUploading) return;
     if (!hasProcessingMedia) return;
-    const t = setInterval(() => {
-      if (pollInFlightRef.current) return; // previous poll still running
+    const galleryId = selectedGalleryId;
+    const t = setInterval(async () => {
+      if (pollInFlightRef.current) return;
       pollInFlightRef.current = true;
-      refreshGallery(selectedGalleryId, true, true)
-        .finally(() => { pollInFlightRef.current = false; });
+      pollTickRef.current += 1;
+      try {
+        if (pollTickRef.current % 12 === 0) {
+          await refreshGallery(galleryId, true, true);
+          return;
+        }
+        const data = await listGalleryMediaPage(galleryId);
+        if (galleryId !== selectedGalleryId) return;
+        mediaFetchedAtRef.current = Date.now();
+        if (Array.isArray(data.reupload_files)) {
+          setReuploadFiles(data.reupload_files);
+        }
+        setGalleryMedia((prev) => {
+          const byId = new Map(prev.map((m) => [m.id, m]));
+          let changed = false;
+          const fresh = [];
+          for (const m of data.media || []) {
+            if (deletedMediaIdsRef.current.has(m.id)) continue;
+            const old = byId.get(m.id);
+            if (!old) { fresh.push(m); changed = true; continue; }
+            if (old.status === "ready" && m.status === "ready" &&
+                old.filename === m.filename && old.folder === m.folder) {
+              continue; // unchanged ready tile: keep object + URLs
+            }
+            byId.set(m.id, m);
+            changed = true;
+          }
+          if (!changed) return prev;
+          const merged = prev.map((m) => byId.get(m.id) || m);
+          return fresh.length ? [...fresh, ...merged] : merged;
+        });
+        setGalleries((prev) => prev.map((g) =>
+          g.id === galleryId ? applyGalleryCounts(g, data) : g));
+        if ((data.counts?.processing ?? 1) === 0) {
+          // Everything finished: one full sync flips tiles that
+          // were processing beyond page one.
+          await refreshGallery(galleryId, true, true);
+        }
+      } catch {
+        // Transient poll failure: next tick retries; loaded tiles
+        // stay. No toast spam every 2.5 seconds.
+      } finally {
+        pollInFlightRef.current = false;
+      }
     }, 2500);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -987,6 +1149,10 @@ export default function AdminPage() {
     if (prev && prev !== selectedGalleryId) {
       galleryRequestRef.current += 1; // invalidate in-flight media loads
       setGalleryMedia([]); setReuploadFiles([]);
+      setMediaLoadError(""); setMediaLoadProgress(null);
+      mediaFullyLoadedRef.current = false;
+      folderPriorityRef.current = "";
+      pollTickRef.current = 0;
       if (!demoAdmin) setGalleryLoading(true);
     }
     setBulkFolder("");
@@ -3461,7 +3627,7 @@ export default function AdminPage() {
                             </div>);})}
                         </div>
                       </section>
-                    ) : detailTab === "insights" ? null : galleryLoading ? (
+                    ) : detailTab === "insights" ? null : galleryLoading && galleryMedia.length === 0 ? (
                       <div aria-label="Loading photos" className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-7">{[1.25,.75,1.4,1,.8,1.3,.9,1.2,.7,1.35,1,.85,1.25,.75].map((r,i)=><div key={i} className="reference-skeleton rounded-[8px]" style={{aspectRatio:`1 / ${r}`}}/>)}</div>
                     ) : (
                       <>
@@ -3543,6 +3709,21 @@ export default function AdminPage() {
                               <IconX size={18} />
                             </button>
                           )}
+                        </div>
+                      )}
+                      {mediaLoadProgress && !mediaLoadProgress.complete && (
+                        <p role="status" className="mt-4 text-[12.5px] font-semibold text-[var(--ws-muted)]">
+                          Loading photos… {mediaLoadProgress.loaded} of {mediaLoadProgress.total} — loaded photos are ready to open.
+                        </p>
+                      )}
+                      {mediaLoadError && (
+                        <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#E5B4B4] bg-[#FDF0F0] px-4 py-3 text-sm text-[#7A1F1F]">
+                          <span className="min-w-[min(100%,260px)] flex-1">{mediaLoadError}</span>
+                          <button type="button"
+                            onClick={() => refreshGallery(selectedGalleryId)}
+                            className="inline-flex min-h-[44px] items-center rounded-full bg-wine px-4 text-[12px] font-bold text-white">
+                            Retry loading photos
+                          </button>
                         </div>
                       )}
                       <MasonryGrid
@@ -3756,7 +3937,7 @@ export default function AdminPage() {
                       )}
                       </>
                     )}
-                    {detailTab !== "insights" && !galleryLoading && visibleGalleryMedia.length === 0 && (
+                    {detailTab !== "insights" && !galleryLoading && !mediaLoadError && !(mediaLoadProgress && !mediaLoadProgress.complete) && visibleGalleryMedia.length === 0 && (
                       <div className="py-6 text-center">
                         <p className="text-sm text-[var(--ws-muted)]">
                           {mediaSearch.trim()

@@ -681,6 +681,20 @@ class MemoryStore:
     def _get(self, kind, rid):
         return self._data[kind].get(rid)
 
+    def _get_many(self, kind, ids):
+        """Batch fetch by id, preserving caller order; missing ids
+        are skipped (a row deleted mid-list must not blank a page)."""
+        out, seen = [], set()
+        for rid in ids or []:
+            rid = str(rid)
+            if rid in seen:
+                continue
+            seen.add(rid)
+            record = self._data[kind].get(rid)
+            if record is not None:
+                out.append(record)
+        return out
+
     def _delete(self, kind, rid):
         self._data[kind].pop(rid, None)
 
@@ -759,6 +773,7 @@ class MemoryStore:
     # media
     def put_media(self, m): return self._put("media", m)
     def get_media(self, mid): return self._get("media", mid)
+    def get_media_many(self, ids): return self._get_many("media", ids)
     def list_media_by_gallery(self, gallery_id, fields=None):
         rows = self._find("media", "gallery_id", gallery_id)
         if fields:
@@ -950,6 +965,46 @@ class DynamoStore:
             lambda: self._table(kind).get_item(Key={"id": rid}))
         return _from_item(kind, resp.get("Item"))
 
+    def _get_many(self, kind, ids):
+        """BatchGetItem (100 keys/request), preserving caller order.
+
+        Media list pages select ids from a light projection scan of
+        the whole gallery, then fetch full rows ONLY for the page
+        being returned — signing/payload work stays page-bounded
+        even at 5,000 photos. UnprocessedKeys (throttle) retry with
+        backoff; ids still missing after retries are skipped so one
+        vanished row never blanks the whole page."""
+        wanted, seen = [], set()
+        for rid in ids or []:
+            rid = str(rid)
+            if rid and rid not in seen:
+                seen.add(rid)
+                wanted.append(rid)
+        if not wanted:
+            return []
+        table_name = self.table_names[kind]
+        client = self._table(kind).meta.client
+        found = {}
+        for i in range(0, len(wanted), 100):
+            pending = [{"id": rid} for rid in wanted[i:i + 100]]
+            delay = 0.25
+            for _attempt in range(6):
+                resp = self._retry_throttled(
+                    lambda pending=pending: client.batch_get_item(
+                        RequestItems={table_name: {"Keys": pending}}))
+                for item in (resp.get("Responses") or {}).get(
+                        table_name) or []:
+                    record = _from_item(kind, item)
+                    if record is not None:
+                        found[record.id] = record
+                pending = ((resp.get("UnprocessedKeys") or {})
+                           .get(table_name) or {}).get("Keys") or []
+                if not pending:
+                    break
+                time.sleep(delay)
+                delay *= 2
+        return [found[rid] for rid in wanted if rid in found]
+
     def _query(self, kind, index, attr, value, fields=None):
         from boto3.dynamodb.conditions import Key
 
@@ -1130,6 +1185,7 @@ class DynamoStore:
     # media
     def put_media(self, m): return self._put("media", m)
     def get_media(self, mid): return self._get("media", mid)
+    def get_media_many(self, ids): return self._get_many("media", ids)
     def list_media_by_gallery(self, gallery_id, fields=None):
         if fields:
             fields = set(fields) | {"id", "gallery_id", "created_at",

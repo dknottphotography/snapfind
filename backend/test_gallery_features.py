@@ -768,13 +768,14 @@ class GalleryFeaturesTest(unittest.TestCase):
             calls = []
             real_list = self.store.list_media_by_gallery
             self.store.list_media_by_gallery = (
-                lambda gid: calls.append(gid) or real_list(gid))
+                lambda gid, fields=None: calls.append(gid)
+                or real_list(gid, fields=fields))
             r = self.client.get(
                 f"/api/admin/galleries/{self.g['id']}/media", headers=self.h)
             self.assertEqual(r.status_code, 200)
             self.assertEqual(len(calls), 1)
             # Throttled/failed media fetch -> clean 503, not 500.
-            def boom(_gid):
+            def boom(_gid, fields=None):
                 raise Exception("ProvisionedThroughputExceededException")
             self.store.list_media_by_gallery = boom
             r = self.client.get(
@@ -811,7 +812,8 @@ class GalleryFeaturesTest(unittest.TestCase):
         calls = []
         real = self.store.list_media_by_gallery
         self.store.list_media_by_gallery = (
-            lambda gid: calls.append(gid) or real(gid))
+            lambda gid, fields=None: calls.append(gid)
+            or real(gid, fields=fields))
         r = self.client.get("/api/admin/galleries", headers=self.h)
         self.assertEqual(r.status_code, 200, r.get_json())
         listed = r.get_json()["galleries"]
@@ -821,7 +823,7 @@ class GalleryFeaturesTest(unittest.TestCase):
         self.assertIn("Haldi", listed[0]["folders"])
         self.assertTrue(listed[0]["cover_url"])
         # Throttled media fetch: list still 200, gallery still there.
-        def boom(gid):
+        def boom(gid, fields=None):
             raise RuntimeError("ProvisionedThroughputExceededException")
         self.store.list_media_by_gallery = boom
         r = self.client.get("/api/admin/galleries", headers=self.h)
