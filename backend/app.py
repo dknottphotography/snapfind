@@ -4549,9 +4549,20 @@ def _repair_stale_logo_media(page, gallery):
     desired_watermark; processing rows are never re-queued."""
     if not os.environ.get("DERIVATIVE_FUNCTION_NAME"):
         return []
+    # In-flight cap: admin polls this list every 2.5s while photos
+    # process. Queueing another 25 repairs on top of 25 already
+    # processing saturated DynamoDB/Lambda concurrency and the
+    # sibling reprocess-failed call started returning 503 (live
+    # 1 Jan 2027). Top up only to LOGO_REPAIR_BATCH in flight;
+    # polling queues the next batch as workers finish.
+    in_flight = sum(1 for m in page
+                    if m.status in ("processing", "uploaded"))
+    room = LOGO_REPAIR_BATCH - in_flight
+    if room <= 0:
+        return []
     stale = [m for m in page
              if gallery_s3.logo_repair_needed(m)
-             and not _is_quarantined(m)][:LOGO_REPAIR_BATCH]
+             and not _is_quarantined(m)][:room]
     if not stale:
         return []
     try:
@@ -4793,7 +4804,11 @@ def _queue_reprocess(items, gallery):
         if not exists:
             err = ("Original file is missing from storage — "
                    "re-upload this file.")
-            _mark_failed_media(gallery, item, err)
+            try:
+                _mark_failed_media(gallery, item, err)
+            except Exception as exc:
+                log_exception("reprocess_mark_failed_failed", exc,
+                              media_id=item.id)
             failures.append({"id": item.id, "filename": item.filename,
                              "error": err})
             continue
@@ -4806,8 +4821,20 @@ def _queue_reprocess(items, gallery):
             if not getattr(item, "s3_thumb_key", None):
                 item.s3_thumb_key = gallery_s3.thumb_key_for_preview(
                     item.s3_preview_key)
-            _save_fields("media", item, "s3_preview_key", "s3_full_key",
-                         "s3_thumb_key")
+            try:
+                _save_fields("media", item, "s3_preview_key",
+                             "s3_full_key", "s3_thumb_key")
+            except Exception as exc:
+                # Throttled store: this photo fails retryably, the
+                # rest of the batch still queues (never a whole-
+                # request 500/503 for one row's write).
+                log_exception("reprocess_keys_save_failed", exc,
+                              media_id=item.id)
+                failures.append({
+                    "id": item.id, "filename": item.filename,
+                    "error": "Photos are busy — please retry in a "
+                             "few seconds."})
+                continue
         queued.append(item)
     if not queued:
         return [], failures, False
@@ -4821,13 +4848,42 @@ def _queue_reprocess(items, gallery):
                                  "error": error})
         return done, failures, False
     now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    ready_to_invoke = []
     for item in queued:
         item.status = "processing"
         item.processing_error = None
         item.processing_error_code = None
         item.reprocess_queued_at = now
-        _save_fields("media", item, "status", "processing_error",
-                     "processing_error_code", "reprocess_queued_at")
+        try:
+            saved = _save_fields("media", item, "status",
+                                 "processing_error",
+                                 "processing_error_code",
+                                 "reprocess_queued_at")
+        except Exception as exc:
+            # Store throttled mid-batch: do not invoke a worker for
+            # a row we could not mark processing (its completion
+            # write could race a later retry); fail it retryably
+            # and keep queueing the rest.
+            log_exception("reprocess_queue_save_failed", exc,
+                          media_id=item.id)
+            item.status = "failed"
+            item.reprocess_queued_at = None
+            failures.append({
+                "id": item.id, "filename": item.filename,
+                "error": "Photos are busy — please retry in a "
+                         "few seconds."})
+            continue
+        if saved is False:
+            # Row vanished / delete tombstone won the race: never
+            # resurrect it by invoking the worker.
+            failures.append({
+                "id": item.id, "filename": item.filename,
+                "error": "This photo is no longer available."})
+            continue
+        ready_to_invoke.append(item)
+    queued = ready_to_invoke
+    if not queued:
+        return [], failures, False
     try:
         invoke_failures = _invoke_derivative([m.id for m in queued])
     except Exception as exc:
@@ -4847,8 +4903,16 @@ def _queue_reprocess(items, gallery):
                 "Could not queue preview processing — please retry.")
             item.processing_error_code = "transient"
             item.reprocess_queued_at = None
-            _save_fields("media", item, "status", "processing_error",
-                         "processing_error_code", "reprocess_queued_at")
+            try:
+                _save_fields("media", item, "status", "processing_error",
+                             "processing_error_code",
+                             "reprocess_queued_at")
+            except Exception as exc:
+                # Row stays 'processing' with its queue stamp; the
+                # stale-processing path re-queues it later. The
+                # failure is still reported for this call.
+                log_exception("reprocess_fail_mark_failed", exc,
+                              media_id=item.id)
             failures.append({"id": item.id, "filename": item.filename,
                              "error": item.processing_error})
         if len(invoke_failures) >= len(queued):
@@ -4950,11 +5014,32 @@ def reprocess_failed_gallery_media(gallery_id):
     except (TypeError, ValueError):
         limit = 25
     exclude = {str(x) for x in (body.get("exclude_ids") or [])[:2000]}
-    try:
-        all_media = _gallery_media(gallery)
-    except Exception as exc:
-        log_exception("reprocess_media_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
-        return jsonify({"error": "Photos are busy — please retry in a few seconds."}), 503
+    # Light projection only: this endpoint selects a <=50 batch, so
+    # reading every full media row of a large gallery on every
+    # auto-retry call throttled the gallery GSI (live 503, 1 Jan
+    # 2027, right after the logo-repair batches + 2.5s polling
+    # started writing). Batch rows are re-fetched in full below.
+    light_fields = ("filename", "folder", "media_type", "status",
+                    "processing_attempts", "processing_error",
+                    "processing_error_code", "quarantined",
+                    "reprocess_queued_at")
+    all_media = None
+    for attempt in range(3):
+        try:
+            all_media = store().list_media_by_gallery(
+                gallery.id, fields=light_fields)
+            break
+        except Exception as exc:
+            if attempt == 2:
+                log_exception("reprocess_media_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
+                resp = jsonify({
+                    "error": "Photos are busy — please retry in a "
+                             "few seconds.",
+                    "code": "photos_busy", "retry_after": 5})
+                resp.status_code = 503
+                resp.headers["Retry-After"] = "5"
+                return resp
+            time.sleep(0.4 * (attempt + 1))
     all_media, removed = _partition_permanent_failed(gallery, all_media)
     # P-01: fresh 'uploaded' photos are already with the
     # S3-triggered worker; only stale ones are re-queued.
@@ -4968,16 +5053,54 @@ def reprocess_failed_gallery_media(gallery_id):
               and (folder in (None, "", "All")
                    or (m.folder or "General") == folder)]
     todo = [m for m in failed if m.id not in exclude]
-    batch = todo[:limit]
-    done, failures, queued = _queue_reprocess(batch, gallery)
-    updated = [gallery_media_payload(m, admin=True) for m in batch]
-    remaining = len(todo) - len(batch)
+    # Full rows for the batch only (queue + payload need keys/logo
+    # state); a row that vanished or flipped to deleting since the
+    # light scan is dropped, never resurrected. Manual Logo OFF
+    # (logo_override=none / wm_apply=False) rides along untouched —
+    # reprocess regenerates exactly the photographer's choice.
+    batch = []
+    fetch_failed = 0
+    for light in todo[:limit]:
+        try:
+            full = store().get_media(light.id)
+        except Exception as exc:
+            log_exception("reprocess_batch_fetch_failed", exc,
+                          media_id=light.id)
+            full = None
+            fetch_failed += 1
+        if full is not None and full.status != "deleting":
+            batch.append(full)
+    if todo and not batch and fetch_failed:
+        resp = jsonify({
+            "error": "Photos are busy — please retry in a few "
+                     "seconds.",
+            "code": "photos_busy", "retry_after": 5})
+        resp.status_code = 503
+        resp.headers["Retry-After"] = "5"
+        return resp
+    try:
+        done, failures, queued = _queue_reprocess(batch, gallery)
+        updated = [gallery_media_payload(m, admin=True) for m in batch]
+        reupload = _failed_reupload_entries(gallery, all_media)
+    except Exception as exc:
+        # Truly unavailable (store/storage down mid-batch): one
+        # clear retryable 503 the UI backs off on, never a bare
+        # 500 the auto-retry loop reads as a hard stop.
+        log_exception("reprocess_failed_unavailable", exc,
+                      request_id=_request_id(), gallery_id=gallery.id)
+        resp = jsonify({
+            "error": "Photos are busy — please retry in a few "
+                     "seconds.",
+            "code": "photos_busy", "retry_after": 5})
+        resp.status_code = 503
+        resp.headers["Retry-After"] = "5"
+        return resp
+    remaining = len(todo) - len(todo[:limit])
     return jsonify({"ok": True, "queued": queued, "media": updated,
                     "failures": failures,
                     "processed": len(batch), "remaining": remaining,
                     "removed_filenames":[],
-                    "reupload_files":_failed_reupload_entries(
-                        gallery, all_media),
+                    "reupload_files": reupload,
                     "failed_total": len(failed)}), (202 if queued else 200)
 
 

@@ -1680,7 +1680,22 @@ export default function AdminPage() {
     let done = 0, fixed = 0, queued = 0, stillFailed = 0;
     try {
       for (;;) {
-        const data = await reprocessFailedGalleryMedia(selectedGalleryId, folder, exclude);
+        // 503/502/429 = photos busy (store throttled while repair
+        // batches process), not a hard failure: back off and retry
+        // the same batch a few times with a visible status instead
+        // of stopping auto-retry on a console-only error.
+        let data;
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            data = await reprocessFailedGalleryMedia(selectedGalleryId, folder, exclude);
+            break;
+          } catch (err) {
+            if (![429, 502, 503].includes(err.status) || attempt >= 3) throw err;
+            setError("Photos are busy — retrying automatically…");
+            await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+          }
+        }
+        setError("");
         const updated = data.media || [];
         if (data.reupload_files) setReuploadFiles(data.reupload_files);
         if (!updated.length) break;
