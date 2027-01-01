@@ -912,8 +912,10 @@ def _gallery_media(gallery):
 MEDIA_LIST_LIGHT_FIELDS = (
     "filename", "media_type", "status", "folder", "sort_order",
     "quarantined", "processing_error", "processing_error_code",
-    "processing_attempts", "s3_preview_key",
+    "processing_attempts", "s3_preview_key", "s3_thumb_key",
+    "s3_full_key", "width", "height", "size_bytes", "poster_status",
     "wm_apply", "wm_printed", "wm_state_version", "logo_override",
+    "wm_size", "wm_position", "wm_opacity", "derivative_version",
 )
 
 
@@ -929,8 +931,17 @@ def _full_media_page(light_page):
     instead of a blank-URL placeholder."""
     if not light_page:
         return []
-    full = {m.id: m for m in store().get_media_many(
-        [m.id for m in light_page])}
+    try:
+        full = {m.id: m for m in store().get_media_many(
+            [m.id for m in light_page])}
+    except Exception as exc:
+        # A page-fetch failure (e.g. BatchGetItem AccessDenied when
+        # IAM lagged PR #156) must never zero the gallery: light
+        # rows carry preview/thumb/full keys + dimensions, so tiles
+        # still render and open. Full rows return next load.
+        log_exception("media_page_fetch_degraded", exc,
+                      count=len(light_page))
+        return list(light_page)
     out = []
     for light in light_page:
         row = full.get(light.id)
@@ -2101,7 +2112,7 @@ def gallery_media(slug):
                       request_id=_request_id(), gallery_id=gallery.id)
         resp = jsonify({
             "error": "Photos are busy loading — retrying automatically…",
-            "code": "photos_busy"})
+            "code": "photos_busy", "retry_after": 5})
         resp.status_code = 503
         resp.headers["Retry-After"] = "5"
         return resp
@@ -4694,7 +4705,7 @@ def list_gallery_media(gallery_id):
         log_exception("media_list_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
         resp = jsonify({
             "error": "Photos are busy loading — retrying automatically…",
-            "code": "photos_busy"})
+            "code": "photos_busy", "retry_after": 5})
         resp.status_code = 503
         resp.headers["Retry-After"] = "5"
         return resp
@@ -4709,7 +4720,7 @@ def list_gallery_media(gallery_id):
         log_exception("media_page_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
         resp = jsonify({
             "error": "Photos are busy loading — retrying automatically…",
-            "code": "photos_busy"})
+            "code": "photos_busy", "retry_after": 5})
         resp.status_code = 503
         resp.headers["Retry-After"] = "5"
         return resp

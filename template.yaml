@@ -296,9 +296,9 @@ Resources:
           GALLERY_TOKEN_TTL_HOURS: "6"
           EVENT_TOKEN_TTL_HOURS: "6"
       # Least privilege, matched to actual backend calls (app.py /
-      # store.py / gallery_s3.py / events_service.py): no Batch*,
-      # ConditionCheckItem, DescribeTable, ListFaces or
-      # DescribeCollection (none are called); S3 limited to the three
+      # store.py / gallery_s3.py / events_service.py): BatchGetItem is
+      # the media-page fetch (PR #156); no ConditionCheckItem,
+      # DescribeTable, ListFaces or DescribeCollection; S3 limited to the three
       # prefixes the app writes (originals/, previews/,
       # snapfind/events/).
       Policies:
@@ -323,6 +323,7 @@ Resources:
               Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:BatchGetItem
                 - dynamodb:PutItem
                 - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
