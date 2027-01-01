@@ -998,10 +998,12 @@ export default function AdminPage() {
       }
       setMediaLoadProgress(null);
       if (!silent) {
+        // One surface only: this banner. setError here also fired
+        // the sticky error banner + toast with the same text
+        // (duplicate toasts, live 1 Jan 2027 screenshot).
         setMediaLoadError(
           `Photos stopped loading (${err.message}). ` +
           "Loaded photos stay usable — tap Retry to continue.");
-        if (!err.partialMedia?.length) setError(err.message);
       }
     } finally {
       if (req === galleryRequestRef.current) setGalleryLoading(false);
@@ -1015,6 +1017,7 @@ export default function AdminPage() {
     const folder = activeFolderFilter;
     if (!selectedGalleryId || demoAdmin || folder === "All") return;
     if (mediaFullyLoadedRef.current) return;
+    if (mediaLoadError) return; // main load failed: Retry first, no parallel storm
     const key = `${selectedGalleryId}|${folder}`;
     if (folderPriorityRef.current === key) return;
     folderPriorityRef.current = key;
@@ -1039,7 +1042,7 @@ export default function AdminPage() {
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedGalleryId, activeFolderFilter, demoAdmin]);
+  }, [selectedGalleryId, activeFolderFilter, demoAdmin, mediaLoadError]);
 
   // Poll while derivatives processing so tiles flip to ready live.
   // Page-one merge + gallery-wide counts only (full sync every

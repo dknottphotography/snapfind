@@ -362,7 +362,10 @@ async function api(path, { method = "GET", body, formData, product, headers: ext
   // API Gateway returns {"message":"Internal Server Error"} when
   // the Lambda times out/crashes; one GET retry rides out a cold
   // start / transient timeout instead of showing 0 photos.
-  if (!res.ok && res.status >= 500 && method === "GET") {
+  // Media pages retry in fetchMediaPageWithRetry (bounded, Retry-After);
+  // a second retry layer here multiplied the storm.
+  if (!res.ok && res.status >= 500 && method === "GET" &&
+      !path.includes("/media")) {
     await new Promise((r) => setTimeout(r, 900));
     try { res = await doFetch(); } catch { /* keep first response */ }
   }
@@ -563,8 +566,11 @@ async function fetchMediaPageWithRetry(fetchPage, cursor) {
         err?.code === "photos_busy" ||
         err?.code === "network_error" || err?.code === "timeout" ||
         err instanceof TypeError; // network drop / gateway reset
-      if (!retryable || attempt >= 3) throw err;
-      await mediaSleep(1500 * (attempt + 1) * (attempt + 1));
+      if (!retryable || attempt >= 2) throw err;
+      const retryAfterMs = Math.min(
+        10000, Math.max(0, Number(err?.retryAfter || 0) * 1000));
+      await mediaSleep(Math.max(
+        retryAfterMs, 1500 * (attempt + 1) * (attempt + 1)));
     }
   }
 }
@@ -633,6 +639,8 @@ async function getGalleryMediaPage(slug, token, cursor, folder) {
     );
     err.status = res.status;
     err.code = data?.code || null;
+    err.retryAfter = data?.retry_after ??
+      res.headers.get("Retry-After") ?? null;
     throw err;
   }
   return data;

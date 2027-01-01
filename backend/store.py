@@ -898,6 +898,14 @@ def _is_throttle(exc) -> bool:
         exc.__class__.__name__ in _THROTTLE_CODES
 
 
+def _is_access_denied(exc) -> bool:
+    code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+    return code in ("AccessDeniedException", "AccessDenied",
+                    "UnauthorizedOperation") or \
+        exc.__class__.__name__ in ("AccessDeniedException",
+                                   "AccessDenied")
+
+
 class DynamoStore:
     kind = "dynamodb"
 
@@ -985,24 +993,43 @@ class DynamoStore:
         table_name = self.table_names[kind]
         client = self._table(kind).meta.client
         found = {}
-        for i in range(0, len(wanted), 100):
-            pending = [{"id": rid} for rid in wanted[i:i + 100]]
-            delay = 0.25
-            for _attempt in range(6):
-                resp = self._retry_throttled(
-                    lambda pending=pending: client.batch_get_item(
-                        RequestItems={table_name: {"Keys": pending}}))
-                for item in (resp.get("Responses") or {}).get(
-                        table_name) or []:
-                    record = _from_item(kind, item)
+        try:
+            for i in range(0, len(wanted), 100):
+                pending = [{"id": rid} for rid in wanted[i:i + 100]]
+                delay = 0.25
+                for _attempt in range(6):
+                    resp = self._retry_throttled(
+                        lambda pending=pending: client.batch_get_item(
+                            RequestItems={table_name: {"Keys": pending}}))
+                    for item in (resp.get("Responses") or {}).get(
+                            table_name) or []:
+                        record = _from_item(kind, item)
+                        if record is not None:
+                            found[record.id] = record
+                    pending = ((resp.get("UnprocessedKeys") or {})
+                               .get(table_name) or {}).get("Keys") or []
+                    if not pending:
+                        break
+                    time.sleep(delay)
+                    delay *= 2
+        except Exception as exc:
+            if not _is_access_denied(exc):
+                raise
+            # Root cause 1 Jan 2027: PR #156 introduced BatchGetItem
+            # but ApiFunction IAM had no dynamodb:BatchGetItem, so
+            # EVERY non-empty media page AccessDenied -> caught as
+            # photos_busy 503 -> zero photos. Template now grants
+            # it; this fallback (GetItem was always granted) keeps
+            # the first page loading even if IAM lags the code.
+            # Bounded parallel GetItem, caller order preserved.
+            from concurrent.futures import ThreadPoolExecutor
+            missing = [rid for rid in wanted if rid not in found]
+            with ThreadPoolExecutor(
+                    max_workers=min(16, len(missing) or 1)) as pool:
+                for record in pool.map(
+                        lambda rid: self._get(kind, rid), missing):
                     if record is not None:
                         found[record.id] = record
-                pending = ((resp.get("UnprocessedKeys") or {})
-                           .get(table_name) or {}).get("Keys") or []
-                if not pending:
-                    break
-                time.sleep(delay)
-                delay *= 2
         return [found[rid] for rid in wanted if rid in found]
 
     def _query(self, kind, index, attr, value, fields=None):
