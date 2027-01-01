@@ -322,7 +322,8 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         _probe = None
     if _probe is not None:
         media.perceptual_hash = gallery_s3.perceptual_hash_image(_probe)
-    variant = gallery_s3.corner_variant(data, img=_probe)
+    variant = gallery_s3.corner_variant(
+        data, getattr(media, "wm_position", None) or "left", img=_probe)
     # Custom-logo lookup must never fail the photo (see
     # derivative_handler): denied/unavailable -> built-in logo.
     # Both variants are fetched for light/dark watermark choice.
@@ -352,13 +353,17 @@ def process_event_media(store, event, media, force_reindex: bool = False):
     (preview_bytes, full_bytes,
      preview_img, full_img) = gallery_s3.make_photo_derivatives(
         data, variant, getattr(media, "wm_size", None),
+        getattr(media, "wm_position", None) or "left",
         skip_watermark=skip_watermark,
         logo_bytes=logo, decoded_img=_probe,
         opacity=getattr(media, "wm_opacity", None), return_images=True)
+    _old_keys = gallery_s3.stamp_derivative_state(
+        media, not skip_watermark)
     gallery_s3._put_bytes(client, media.s3_preview_key, preview_bytes,
                           "image/jpeg", tier="preview")
     gallery_s3._put_bytes(client, media.s3_full_key, full_bytes,
                           "image/jpeg", tier="full")
+    gallery_s3.delete_keys_best_effort(_old_keys)
     media.wm_variant = variant
     media.status = "ready"
 
@@ -413,6 +418,12 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         "index_error": media.index_error, "face_count": media.face_count,
         "face_ids": media.face_ids, "wm_variant": media.wm_variant,
         "has_logo": media.has_logo, "logo_score": media.logo_score,
+        "wm_printed": bool(getattr(media, "wm_printed", False)),
+        "wm_state_version": int(getattr(media, "wm_state_version", 0) or 0),
+        "derivative_version": int(
+            getattr(media, "derivative_version", 0) or 0),
+        "s3_preview_key": media.s3_preview_key,
+        "s3_full_key": media.s3_full_key,
         "logo_position": getattr(media, "logo_position", "") or "",
         "logo_needs_review": bool(getattr(media, "logo_needs_review", False)),
         "content_sha256": getattr(media, "content_sha256", "") or "",

@@ -81,6 +81,73 @@ def normalize_logo_state(has_logo=False, logo_score=0,
     }
 
 
+LOGO_STATE_VERSION = 1
+
+
+def desired_watermark(media) -> bool:
+    """Photographer choice only: manual force/none wins, else the
+    upload Apply ON/OFF choice (legacy default ON)."""
+    override = getattr(media, "logo_override", "") or ""
+    if override == "force":
+        return True
+    if override == "none":
+        return False
+    return getattr(media, "wm_apply", True) is not False
+
+
+def logo_repair_needed(media) -> bool:
+    """True when Logo ON/OFF state cannot be trusted for the
+    delivered derivative: legacy row (no printed-state metadata,
+    derivative may have been detection-skipped) or desired choice
+    differs from what generation last printed. No detection."""
+    if (getattr(media, "media_type", "photo") or "photo") != "photo":
+        return False
+    if (getattr(media, "status", "ready") or "ready") != "ready":
+        return False
+    if int(getattr(media, "wm_state_version", 0) or 0) < LOGO_STATE_VERSION:
+        return True
+    return bool(getattr(media, "wm_printed", False)) != desired_watermark(media)
+
+
+def _versioned_key(key, version):
+    if not key:
+        return key
+    base = re.sub(r"-v\d+(\.[^./]+)$", r"\1", key)
+    stem, dot, ext = base.rpartition(".")
+    return f"{stem}-v{int(version)}{dot}{ext}" if dot else f"{base}-v{int(version)}"
+
+
+def stamp_derivative_state(media, printed):
+    """Record printed truth + bump derivative version, rotating
+    preview/full/thumb keys so browsers/CDN can never serve the
+    stale derivative under the old URL. Returns old keys to delete
+    after the new objects are safely put."""
+    version = int(getattr(media, "derivative_version", 0) or 0) + 1
+    old = [getattr(media, "s3_preview_key", None),
+           getattr(media, "s3_full_key", None),
+           getattr(media, "s3_thumb_key", None)]
+    media.derivative_version = version
+    media.wm_printed = bool(printed)
+    media.wm_state_version = LOGO_STATE_VERSION
+    if media.s3_preview_key:
+        media.s3_preview_key = _versioned_key(media.s3_preview_key, version)
+    if media.s3_full_key:
+        media.s3_full_key = _versioned_key(media.s3_full_key, version)
+    if getattr(media, "s3_thumb_key", None):
+        media.s3_thumb_key = _versioned_key(media.s3_thumb_key, version)
+    return [k for k in old if k and k not in (
+        media.s3_preview_key, media.s3_full_key,
+        getattr(media, "s3_thumb_key", None))]
+
+
+def delete_keys_best_effort(keys):
+    for key in keys or []:
+        try:
+            get_client().delete_object(Bucket=bucket_name(), Key=key)
+        except Exception:
+            pass
+
+
 # Upload caps: photos are decoded in Lambda memory, so they get a far
 # tighter cap than videos (streamed / poster-only). Env-tunable.
 MAX_PHOTO_MB = int(os.environ.get("MAX_PHOTO_MB", "100"))
@@ -1413,9 +1480,9 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
     sub = _safe_segment(folder_sub)
     middle = f"galleries/{slug}/" + (f"{sub}/" if sub else "")
     original_key = f"originals/{middle}{uid}-{safe_name}"
-    preview_key = f"previews/{middle}{uid}-{stem}-preview.jpg"
-    full_key = f"previews/{middle}{uid}-{stem}-full.jpg"
-    thumb_key = f"previews/{middle}{uid}-{stem}-thumb.jpg"
+    preview_key = f"previews/{middle}{uid}-{stem}-preview-v1.jpg"
+    full_key = f"previews/{middle}{uid}-{stem}-full-v1.jpg"
+    thumb_key = f"previews/{middle}{uid}-{stem}-thumb-v1.jpg"
     poster_key = f"previews/{middle}{uid}-{stem}-poster.jpg"
 
     stream = file_storage.stream
@@ -1430,7 +1497,7 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
             if not magic_matches(data, safe_name):
                 raise GalleryStorageError(
                     f"{safe_name}: file content does not match its type.")
-            variant = wm_variant if wm_variant in LOGO_FILES else corner_variant(data)
+            variant = wm_variant if wm_variant in LOGO_FILES else corner_variant(data, wm_position)
             # Simple photographer-choice logic only: Apply ON adds
             # the watermark, Apply OFF adds none. No existing-logo
             # scan/detection/skip.
@@ -1465,6 +1532,9 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
                 "logo_score": 0.0,
                 "logo_position": "",
                 "logo_needs_review": logo_needs_review,
+                "wm_printed": not skip_watermark,
+                "wm_state_version": LOGO_STATE_VERSION,
+                "derivative_version": 1,
                 "width": pw,
                 "height": ph,
             }
@@ -2202,11 +2272,7 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
         # (force) adds, Logo OFF (none) removes/skips, otherwise
         # upload Apply ON adds and Apply OFF adds none. No
         # existing-logo scan/detection/skip/verification.
-        override = getattr(media, "logo_override", "") or ""
-        apply_watermark = getattr(media, "wm_apply", True)
-        skip_watermark = (override == "none"
-                          or (apply_watermark is False
-                              and override != "force"))
+        skip_watermark = not desired_watermark(media)
         media.has_logo = False
         media.logo_score = 0.0
         media.logo_position = ""
@@ -2222,6 +2288,9 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
             data, variant, media.wm_size, position, edit=edit,
             skip_watermark=skip_watermark, logo_bytes=custom,
             decoded_img=decoded, opacity=opacity, return_images=True)
+        # Stamp truth + rotate keys BEFORE putting: new URLs are
+        # cache-busted by construction, old objects deleted after.
+        _old_keys = stamp_derivative_state(media, not skip_watermark)
         _put_bytes(client, media.s3_preview_key, preview_bytes,
                    "image/jpeg", tier="preview")
         _put_bytes(client, media.s3_full_key, full_bytes,
@@ -2234,6 +2303,7 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
             getattr(media, "s3_thumb_key", None)
             or thumb_key_for_preview(media.s3_preview_key),
             preview_bytes)
+        delete_keys_best_effort(_old_keys)
         media.width, media.height = _jpeg_size(preview_bytes)
         return variant
 

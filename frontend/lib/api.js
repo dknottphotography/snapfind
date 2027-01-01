@@ -745,10 +745,12 @@ export const renameGallery = (galleryId, name) =>
     body: { name },
   });
 
-export const setMediaWatermark = (mediaId, size, position) =>
+export const setMediaWatermark = (mediaId, settings) =>
   api(`/api/admin/gallery-media/${encodeURIComponent(mediaId)}/watermark`, {
     method: "PUT",
-    body: { size, position },
+    // {size, position, opacity, logo_override} — ve.ai per-photo
+    // controls; omitted fields keep the photo's stored values.
+    body: settings || {},
   });
 
 export const setMediaEdit = (mediaId, edit, size, position, logoOverride) =>
