@@ -900,6 +900,63 @@ def _gallery_media(gallery):
     return store().list_media_by_gallery(gallery.id)
 
 
+# Light projection for list/count/cover/repair scans: every field
+# counts, folder chips, re-upload notice, cover choice and the
+# logo-repair decision need — and nothing else. A 1,749-photo
+# gallery (live 1 Jan 2027) returned blank skeleton tiles because
+# EVERY page request re-read all 1,749 full rows, recomputed the
+# gallery payload, and the frontend sequentially fetched 9 such
+# pages before rendering anything (then re-fetched all 9 on every
+# 2.5 s processing poll). Full rows are now batch-fetched only for
+# the <=200 rows in the returned page; presigning stays page-only.
+MEDIA_LIST_LIGHT_FIELDS = (
+    "filename", "media_type", "status", "folder", "sort_order",
+    "quarantined", "processing_error", "processing_error_code",
+    "processing_attempts", "s3_preview_key",
+    "wm_apply", "wm_printed", "wm_state_version", "logo_override",
+)
+
+
+def _gallery_media_light(gallery):
+    return store().list_media_by_gallery(
+        gallery.id, fields=MEDIA_LIST_LIGHT_FIELDS)
+
+
+def _full_media_page(light_page):
+    """Full rows for one light page, in page order. A row that
+    vanished between scan and batch fetch falls back to its light
+    row (preview key present, so the tile still shows the photo)
+    instead of a blank-URL placeholder."""
+    if not light_page:
+        return []
+    full = {m.id: m for m in store().get_media_many(
+        [m.id for m in light_page])}
+    out = []
+    for light in light_page:
+        row = full.get(light.id)
+        if row is None:
+            log_exception(
+                "media_page_row_missing",
+                RuntimeError("batch fetch missed scanned row"),
+                media_id=light.id)
+            row = light
+        out.append(row)
+    return out
+
+
+def _folder_filter(items, folder_arg):
+    """Server-side album filter: ?folder=Wedding returns only that
+    album's page (counts stay gallery-wide). Absent/All = no filter.
+    Matching is on the effective folder, case-insensitive, so
+    General/Wedding Videos behave exactly like the admin chips."""
+    wanted = str(folder_arg or "").strip()
+    if not wanted or wanted.lower() == "all":
+        return items
+    return [m for m in items
+            if (_effective_folder(m.folder, m.media_type)
+                or "General").lower() == wanted.lower()]
+
+
 def _is_quarantined(item) -> bool:
     """Magic-byte/size rejects stay quarantined in place.
 
@@ -925,7 +982,7 @@ def _is_deliverable_media(item) -> bool:
 
 def _gallery_deliverable_count(gallery, media=None) -> int:
     """Guest/client count: processing/failed/quarantined excluded."""
-    rows = _gallery_media(gallery) if media is None else media
+    rows = _gallery_media_light(gallery) if media is None else media
     return len([m for m in rows
                 if m.status != "deleting" and _is_deliverable_media(m)
                 and not _is_locked_folder(
@@ -939,7 +996,7 @@ def _gallery_media_count(gallery, media=None) -> int:
     Guests must use _gallery_deliverable_count instead. Keeping the
     admin total here makes list/detail/album/All counts agree even
     while photos are processing or failed."""
-    rows = _gallery_media(gallery) if media is None else media
+    rows = _gallery_media_light(gallery) if media is None else media
     return len([m for m in rows if m.status != "deleting"])
 
 
@@ -1251,7 +1308,7 @@ def gallery_folders(gallery, media=None):
     for name in gallery_stored_folders(gallery):
         if name.lower() not in seen:
             seen.add(name.lower()); out.append(name)
-    for m in (_gallery_media(gallery) if media is None else media):
+    for m in (_gallery_media_light(gallery) if media is None else media):
         name = _effective_folder(m.folder, m.media_type) or "General"
         if name.lower() not in seen:
             seen.add(name.lower()); out.append(name)
@@ -1454,7 +1511,11 @@ def gallery_payload(gallery, access="owner", media=None) -> dict:
     # of taking down the list.
     try:
         if media is None:
-            media = _gallery_media(gallery)
+            # Light projection: counts/folders/cover/re-upload need
+            # no full rows. The galleries list calls this per
+            # gallery, so full rows here multiplied a 1,749-photo
+            # gallery's read cost across every admin load.
+            media = _gallery_media_light(gallery)
     except Exception as exc:
         log_exception("gallery_media_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
         media = []
@@ -2022,14 +2083,35 @@ def gallery_media(slug):
         return limited
     role = get_gallery_role()
     locked_folders = _locked_folder_names(gallery)
-    items = [m for m in _gallery_media(gallery)
-             if not _is_quarantined(m) and (
-                 m.status == "ready"
-                 or (m.media_type == "video" and m.status == "uploaded"))
-             and not _is_locked_folder(
-                 gallery,
-                 _effective_folder(m.folder, m.media_type) or "General")]
-    page, pagination = _paginate(items)
+    try:
+        # Light scan; guests stay ready-only, full rows + signing
+        # only for the returned page (same scale fix as admin).
+        items = [m for m in _gallery_media_light(gallery)
+                 if not _is_quarantined(m) and (
+                     m.status == "ready"
+                     or (m.media_type == "video" and m.status == "uploaded"))
+                 and not _is_locked_folder(
+                     gallery,
+                     _effective_folder(m.folder, m.media_type) or "General")]
+        filtered = _folder_filter(items, request.args.get("folder"))
+        light_page, pagination = _paginate(filtered)
+        page = _full_media_page(light_page)
+    except Exception as exc:
+        log_exception("guest_media_list_failed", exc,
+                      request_id=_request_id(), gallery_id=gallery.id)
+        resp = jsonify({
+            "error": "Photos are busy loading — retrying automatically…",
+            "code": "photos_busy"})
+        resp.status_code = 503
+        resp.headers["Retry-After"] = "5"
+        return resp
+    if request.args.get("cursor"):
+        return jsonify({
+            "media": [gallery_media_payload(p, gallery=gallery, role=role)
+                      for p in page],
+            "pagination": pagination,
+            "counts": _media_counts(items),
+        })
     return jsonify({
         "media": [gallery_media_payload(p, gallery=gallery, role=role)
                   for p in page],
@@ -4540,38 +4622,58 @@ def _safe_media_payloads(items, access):
 LOGO_REPAIR_BATCH = 25
 
 
-def _repair_stale_logo_media(page, gallery):
+def _repair_stale_logo_media(light_items, gallery, page_by_id=None):
     """One-time lazy repair: ready photos whose Logo ON/OFF state
     is not truthful for the delivered derivative (legacy detection-
     skipped prints, desired != printed) are re-queued once, bounded
-    per admin page load. Async in production; never blocks the list
-    when no derivative worker is configured. Manual OFF wins via
-    desired_watermark; processing rows are never re-queued."""
+    gallery-wide. Async in production; never blocks the list when
+    no derivative worker is configured. Manual OFF wins via
+    desired_watermark; processing rows are never re-queued.
+
+    Candidates come from the light scan of the WHOLE gallery (not
+    just the returned page), full rows are batch-fetched only for
+    the bounded batch, and the in-flight cap counts the whole
+    gallery: the old per-page cap queued up to 25 repairs on EACH
+    of a big gallery's 9 page requests (~225 workers at once),
+    saturating DynamoDB/Lambda while the admin list itself was
+    trying to load (1,749-photo gallery, live 1 Jan 2027)."""
     if not os.environ.get("DERIVATIVE_FUNCTION_NAME"):
         return []
-    # In-flight cap: admin polls this list every 2.5s while photos
-    # process. Queueing another 25 repairs on top of 25 already
-    # processing saturated DynamoDB/Lambda concurrency and the
-    # sibling reprocess-failed call started returning 503 (live
-    # 1 Jan 2027). Top up only to LOGO_REPAIR_BATCH in flight;
-    # polling queues the next batch as workers finish.
-    in_flight = sum(1 for m in page
+    in_flight = sum(1 for m in light_items
                     if m.status in ("processing", "uploaded"))
     room = LOGO_REPAIR_BATCH - in_flight
     if room <= 0:
         return []
-    stale = [m for m in page
-             if gallery_s3.logo_repair_needed(m)
-             and not _is_quarantined(m)][:room]
-    if not stale:
+    stale_light = [m for m in light_items
+                   if gallery_s3.logo_repair_needed(m)
+                   and not _is_quarantined(m)][:room]
+    if not stale_light:
         return []
     try:
-        _queue_reprocess(stale, gallery)
+        stale = _full_media_page(stale_light)
+        # Re-check on full rows: a row repaired/toggled between the
+        # light scan and now must not be queued twice.
+        stale = [m for m in stale
+                 if gallery_s3.logo_repair_needed(m)
+                 and not _is_quarantined(m)]
+        if not stale:
+            return []
+        result = _queue_reprocess(stale, gallery)
+        queued = result[0] if isinstance(result, tuple) else stale
     except Exception as exc:
         log_exception("logo_repair_queue_failed", exc,
                       gallery_id=gallery.id)
         return []
-    return stale
+    # Reflect the queued status into the page being returned so
+    # tiles show "updating photo…" immediately, not stale Logo ON.
+    if page_by_id:
+        for item in queued:
+            page_row = page_by_id.get(item.id)
+            if page_row is not None and page_row is not item:
+                page_row.status = item.status
+                page_row.reprocess_queued_at = \
+                    getattr(item, "reprocess_queued_at", None)
+    return queued
 
 
 @app.get("/api/admin/galleries/<gallery_id>/media")
@@ -4581,25 +4683,54 @@ def list_gallery_media(gallery_id):
     if gallery is None:
         return jsonify({"error": "Not your gallery."}), 403
     try:
-        items = _gallery_media(gallery)
+        # Light projection scan for counts/folders/repair/page
+        # selection; full rows only for the returned page below.
+        items = _gallery_media_light(gallery)
     except Exception as exc:
-        # Throttled/failed media query (2-RCU GSI, Retry-all writes):
-        # clean retryable 503, never a generic 500. Store already
-        # retries throttling with backoff before reaching here.
+        # Throttled/failed media query: clean retryable 503 with a
+        # machine code + Retry-After so the frontend backs off and
+        # retries the page instead of leaving skeleton tiles.
+        # Store already retries throttling before reaching here.
         log_exception("media_list_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
-        return jsonify({"error": "Photos are busy loading — please retry in a few seconds."}), 503
+        resp = jsonify({
+            "error": "Photos are busy loading — retrying automatically…",
+            "code": "photos_busy"})
+        resp.status_code = 503
+        resp.headers["Retry-After"] = "5"
+        return resp
     access = _gallery_access(gallery)
     items = [m for m in items if m.status != "deleting"]
     items,removed=_partition_permanent_failed(gallery,items) if access in ("owner","edit") else (items,[])
-    page, pagination = _paginate(items)
-    if access in ("owner", "edit"):
-        _repair_stale_logo_media(page, gallery)
-    return jsonify({
-        "removed_filenames":[e["filename"] for e in removed],
-        "reupload_files":_failed_reupload_entries(gallery, items) if access in ("owner","edit") else [],
+    filtered = _folder_filter(items, request.args.get("folder"))
+    light_page, pagination = _paginate(filtered)
+    try:
+        page = _full_media_page(light_page)
+    except Exception as exc:
+        log_exception("media_page_fetch_failed", exc, request_id=_request_id(), gallery_id=gallery.id)
+        resp = jsonify({
+            "error": "Photos are busy loading — retrying automatically…",
+            "code": "photos_busy"})
+        resp.status_code = 503
+        resp.headers["Retry-After"] = "5"
+        return resp
+    # Repair queues only on the first page of a load/poll: cursor
+    # pages of the same load must not each top up the batch.
+    if access in ("owner", "edit") and not request.args.get("cursor"):
+        _repair_stale_logo_media(
+            items, gallery, page_by_id={m.id: m for m in page})
+    body = {
         "media": _safe_media_payloads(page, access),
         "pagination": pagination,
         "counts": _media_counts(items),
+    }
+    if request.args.get("cursor"):
+        # Slim cursor pages: the client already has gallery meta,
+        # PIN displays and the re-upload notice from page one.
+        # Recomputing/serializing them 9x per load was pure waste.
+        return jsonify(body)
+    body.update({
+        "removed_filenames":[e["filename"] for e in removed],
+        "reupload_files":_failed_reupload_entries(gallery, items) if access in ("owner","edit") else [],
         "gallery_url": _gallery_url(gallery),
         "has_passcode": gallery.has_passcode,
         "pin_display": (_owner_pin_display(gallery, "pin_display", "galleries")
@@ -4610,6 +4741,7 @@ def list_gallery_media(gallery_id):
         "cover_media_id": gallery.cover_media_id,
         "cover_crop": _gallery_cover_crop(gallery),
     })
+    return jsonify(body)
 
 
 @app.post("/api/admin/galleries/<gallery_id>/reupload-dismiss")
@@ -6771,7 +6903,7 @@ def _gallery_cover_media(gallery, media=None):
                 and (cover.status or "ready") == "ready"
                 and cover.s3_preview_key):
             return cover
-    items = _gallery_media(gallery) if media is None else media
+    items = _gallery_media_light(gallery) if media is None else media
     photos = [m for m in items if m.media_type == "photo"
               and not _is_quarantined(m)
               and (m.status or "ready") == "ready" and m.s3_preview_key]

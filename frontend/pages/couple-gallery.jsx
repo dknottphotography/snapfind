@@ -261,8 +261,12 @@ export default function CoupleGallery() {
   const fetchMedia = async (token, silent) => {
     setMediaLoading(true);
     if (!silent) setError("");
-    try {
-      const data = await getGalleryMedia(slug, token);
+    // Progressive: first page unlocks + opens the first album
+    // (album choice uses gallery-wide counts, not loaded tiles);
+    // remaining pages append in the background. A big gallery no
+    // longer blocks on every page before anything opens.
+    let initialised = false;
+    const applyData = (data) => {
       setMedia(data.media || []);
       setGalleryMeta(data);
       const t = resolveGalleryTheme(data.theme);
@@ -270,9 +274,13 @@ export default function CoupleGallery() {
       try { setVisitorDone(localStorage.getItem(`moments:visitor:${slug}`) === "1"); } catch {}
       setUnlocked(true);
       setUnlockError("");
+      setMediaLoading(false);
+      if (initialised) return;
+      initialised = true;
       const wantedAlbum = typeof router.query.album === "string" ? router.query.album : "";
       const albumNames = [...new Set([
         ...(data.folders || []),
+        ...Object.keys(data.counts?.folders || {}),
         ...(data.media || []).map((m) => (m.folder || "").trim() || "General"),
       ])];
       const match = wantedAlbum && albumNames.find(
@@ -284,15 +292,17 @@ export default function CoupleGallery() {
       } else {
         // No combined view: open the first album that has photos,
         // in tab order (named albums first, General last).
-        const counts = new Map();
-        for (const m of data.media || []) {
-          const f = (m.folder || "").trim() || "General";
-          counts.set(f, (counts.get(f) || 0) + 1);
+        const counts = new Map(
+          Object.entries(data.counts?.folders || {}));
+        if (!counts.size) {
+          for (const m of data.media || []) {
+            const f = (m.folder || "").trim() || "General";
+            counts.set(f, (counts.get(f) || 0) + 1);
+          }
         }
         const ordered = [...new Set([
           ...(data.folders || []).map((n) => (n || "").trim()).filter(Boolean),
-          ...[...(data.media || [])].reverse()
-            .map((m) => (m.folder || "").trim() || "General"),
+          ...counts.keys(),
         ])].filter((n) => n !== "General");
         if (counts.get("General")) ordered.push("General");
         const first = ordered.find((n) => counts.get(n) > 0);
@@ -301,7 +311,19 @@ export default function CoupleGallery() {
           setOpenFolder(data.locked_folders[0]); setView("locked-folder");
         } else { setOpenFolder(null); setView("albums"); }
       }
+    };
+    try {
+      const data = await getGalleryMedia(slug, token, {
+        onPage: applyData,
+      });
+      applyData(data);
     } catch (err) {
+      // Partial pages already on screen stay usable; only a load
+      // with nothing loaded falls back to the locked hero.
+      if (err.partialMedia?.length) {
+        if (!silent) setError(err.message);
+        return;
+      }
       clearGalleryToken(slug);
       setUnlocked(false);
       setView("hero");
