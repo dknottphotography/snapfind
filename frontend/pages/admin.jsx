@@ -53,6 +53,7 @@ import {
   bulkGalleryMedia,
   reorderGalleryMedia,
   setMediaEdit,
+  setMediaWatermark,
   deleteGalleryFolder,
   createGalleryFolder,
   renameGalleryFolder,
@@ -545,7 +546,7 @@ export default function AdminPage() {
         display_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,${["h_900","h_520","h_700","h_460"][i % 4]},c_fill,g_auto,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
         clean_url: `https://res.cloudinary.com/ddcwf9ji/image/upload/w_1200,q_auto,f_auto/${["v1788939947/DSC_5088.jpg","v1788939889/DKN_6119.jpg","v1788939963/DKN_2843.jpg","v1788940079/DKN_6907.jpg"][i % 4]}`,
-        logo_override: i % 11 === 3 ? "none" : "", wm_size: 9, wm_position: "left",
+        logo_override: i % 11 === 3 ? "none" : "", wm_apply: i % 11 !== 3, wm_size: i % 3 === 0 ? 12 : 9, wm_position: i % 2 ? "right" : "left", wm_opacity: 0.85,
         edit: i === 2 ? { crop: { x: 0.12, y: 0.08, w: 0.76, h: 0.84 } } : {},
       }));
       const demoCover = (id) => `https://res.cloudinary.com/ddcwf9ji/image/upload/w_700,h_460,c_fill,g_auto,q_auto,f_auto/${id}`;
@@ -1762,6 +1763,32 @@ export default function AdminPage() {
       if (data.media) setGalleryMedia((prev) => prev.map((p) => p.id === m.id ? data.media : p));
       showAdminToast(on ? `Logo added for ${m.filename} — photo reprocessed.`
         : `Logo OFF for ${m.filename} — photo reprocessed.`);
+    } catch (err) { setError(err.message); }
+    finally { setLogoToggleBusyId(null); }
+  };
+
+  // Album Settings ve.ai controls for ONE photo: position, opacity,
+  // size. Apply reprocesses that photo with the logo ON exactly as
+  // chosen; the choice persists on the photo (manual wins).
+  const handleApplyLogoSettings = async (m, settings) => {
+    if (!m || logoToggleBusyId || !canEditGallery) return;
+    if (demoAdmin) {
+      setGalleryMedia((prev) => prev.map((p) => p.id === m.id
+        ? { ...p, logo_override: "force", wm_apply: true,
+            wm_position: settings.position, wm_size: settings.size,
+            wm_opacity: settings.opacity / 100 }
+        : p));
+      showAdminToast(`Logo settings applied for ${m.filename}.`);
+      return;
+    }
+    setLogoToggleBusyId(m.id); setError("");
+    try {
+      const data = await setMediaWatermark(m.id, {
+        size: settings.size, position: settings.position,
+        opacity: settings.opacity, logo_override: "force",
+      });
+      if (data.media) setGalleryMedia((prev) => prev.map((p) => p.id === m.id ? data.media : p));
+      showAdminToast(`Logo settings applied for ${m.filename} — photo reprocessed.`);
     } catch (err) { setError(err.message); }
     finally { setLogoToggleBusyId(null); }
   };
@@ -3152,6 +3179,7 @@ export default function AdminPage() {
                           initial={lastWatermarkChoice || {
                             apply: true, opacity: 85,
                             size: logoSettings?.wm_default_size || 9,
+                            position: logoSettings?.wm_default_position || "left",
                           }}
                           logoWhiteUrl={logoSettings?.wm_white_url || ""}
                           logoBlackUrl={logoSettings?.wm_black_url || ""}
@@ -3163,6 +3191,7 @@ export default function AdminPage() {
                       <AlbumLogoPanel album={activeFolderFilter} media={albumItems(activeFolderFilter)}
                         busyId={logoToggleBusyId} onClose={() => setAlbumLogoOpen(false)}
                         onToggleLogo={handleToggleLogo}
+                        onApplyLogoSettings={handleApplyLogoSettings}
                         onCrop={(m) => { setAlbumLogoOpen(false); openWatermarkEditor(m); }} />
                     )}
                     {folderDelete && (

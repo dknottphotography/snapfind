@@ -183,6 +183,13 @@ def _process_gallery_media(store, item, force=False):
             "reprocess_queued_at": None,
             "processing_attempts": 0,
             "has_logo": bool(getattr(item, "has_logo", False)),
+            "wm_printed": bool(getattr(item, "wm_printed", False)),
+            "wm_state_version": int(
+                getattr(item, "wm_state_version", 0) or 0),
+            "derivative_version": int(
+                getattr(item, "derivative_version", 0) or 0),
+            "s3_preview_key": item.s3_preview_key,
+            "s3_full_key": item.s3_full_key,
             "logo_score": float(getattr(item, "logo_score", 0) or 0),
             "logo_position": getattr(item, "logo_position", "") or "",
             "logo_needs_review": bool(

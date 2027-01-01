@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export const FULL_CROP = { x: 0, y: 0, w: 1, h: 1 };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -21,7 +21,11 @@ export function logoState(media) {
   let label = "Logo ON · added at upload";
   if (override === "force") label = "Logo added by you";
   else if (override === "none" || uploadOff) label = "Logo OFF";
-  return { on, label, override, uploadOff };
+  // Legacy/stale derivative: state is being repaired automatically
+  // (bounded reprocess), never claim a logo that is not showing.
+  const repairing = media?.logo_repair_needed === true;
+  if (repairing) label = on ? "Logo ON · updating photo…" : "Logo OFF · updating photo…";
+  return { on, label, override, uploadOff, repairing };
 }
 
 /** Phone-gallery style free crop: drag corners, edges, or the box. */
@@ -88,7 +92,77 @@ export function FreeCropOverlay({ crop, onChange }) {
   );
 }
 
-export function AlbumLogoPanel({ album, media, busyId, onClose, onToggleLogo, onCrop }) {
+
+/** Per-photo ve.ai controls: Position Left/Right, Opacity, Size.
+ *  Local until Apply, which reprocesses only this photo. */
+function LogoSettingsControls({ media, busy, onApply }) {
+  const saved = {
+    position: media.wm_position === "right" ? "right" : "left",
+    opacity: Math.min(100, Math.max(10,
+      Math.round((Number(media.wm_opacity) || 0.85) * 100))),
+    size: Math.min(25, Math.max(5, Number(media.wm_size) || 9)),
+  };
+  const [position, setPosition] = useState(saved.position);
+  const [opacity, setOpacity] = useState(saved.opacity);
+  const [size, setSize] = useState(saved.size);
+  // Server row changed (toggle/apply/repair refresh): resync.
+  useEffect(() => {
+    setPosition(saved.position); setOpacity(saved.opacity); setSize(saved.size);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [media.wm_position, media.wm_opacity, media.wm_size]);
+  const dirty = position !== saved.position || opacity !== saved.opacity
+    || size !== saved.size;
+  const disabled = busy || media.status === "processing";
+  const posBtn = (value, label) => (
+    <button key={value} type="button" disabled={disabled}
+      aria-pressed={position === value}
+      aria-label={`Logo position ${label.toLowerCase()} for ${media.filename}`}
+      onClick={() => setPosition(value)}
+      className={`min-h-[44px] min-w-0 whitespace-nowrap rounded-full border px-2 text-[13px] font-bold disabled:opacity-40 ${position === value ? "border-transparent bg-[var(--admin-primary-bg)] text-[var(--admin-on-primary)] shadow-sm" : "border-[var(--admin-line)] bg-[var(--admin-bg)] text-[var(--admin-text)]"}`}>
+      {label}
+    </button>
+  );
+  return (
+    <div className="mt-2.5 rounded-[14px] border border-[var(--admin-line)] bg-[var(--admin-bg)] p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[13px] font-bold">Position</span>
+        <span className="text-[12px] text-[var(--admin-muted)]">
+          {position === "right" ? "Bottom right" : "Bottom left"}
+        </span>
+      </div>
+      <div className="mt-1.5 grid grid-cols-2 gap-2" role="group"
+        aria-label={`Logo position for ${media.filename}`}>
+        {posBtn("left", "Left")}{posBtn("right", "Right")}
+      </div>
+      <label className="mt-2 block">
+        <span className="flex items-center justify-between text-[13px] font-bold">
+          Opacity <span>{opacity}%</span>
+        </span>
+        <input type="range" min="10" max="100" step="1" value={opacity}
+          disabled={disabled} aria-label={`Logo opacity for ${media.filename}`}
+          onChange={(e) => setOpacity(Number(e.target.value))}
+          className="h-11 w-full accent-[#a12b4c] disabled:opacity-40" />
+      </label>
+      <label className="block">
+        <span className="flex items-center justify-between text-[13px] font-bold">
+          Size <span>{size}% of photo width</span>
+        </span>
+        <input type="range" min="5" max="25" step="0.5" value={size}
+          disabled={disabled} aria-label={`Logo size for ${media.filename}`}
+          onChange={(e) => setSize(Number(e.target.value))}
+          className="h-11 w-full accent-[#a12b4c] disabled:opacity-40" />
+      </label>
+      <button type="button" disabled={disabled || !dirty}
+        onClick={() => onApply(media, { position, opacity, size })}
+        aria-label={`Apply logo settings for ${media.filename}`}
+        className="min-h-[44px] w-full rounded-full bg-[var(--admin-primary-bg)] px-4 text-sm font-bold text-[var(--admin-on-primary)] disabled:opacity-40">
+        {busy ? "Working…" : dirty ? "Apply logo settings" : "Logo settings applied"}
+      </button>
+    </div>
+  );
+}
+
+export function AlbumLogoPanel({ album, media, busyId, onClose, onToggleLogo, onApplyLogoSettings, onCrop }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const photos = useMemo(() => (media || []).filter((m) => m.media_type !== "video"), [media]);
@@ -111,7 +185,7 @@ export function AlbumLogoPanel({ album, media, busyId, onClose, onToggleLogo, on
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--admin-accent)]">Album Settings</p>
             <h2 className="mt-1 break-words font-serif text-[26px] leading-tight">Logo &amp; crop</h2>
             <p className="mt-1 text-[13px] leading-relaxed text-[var(--admin-muted)]">
-              {album} · Logo ON prints the watermark on this photo. Logo OFF removes the added watermark.
+              {album} · Logo ON prints the watermark on this photo. Logo OFF removes it. Position, opacity and size apply per photo.
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close logo and crop"
@@ -153,6 +227,10 @@ export function AlbumLogoPanel({ album, media, busyId, onClose, onToggleLogo, on
                       Logo OFF
                     </button>
                   </div>
+                  {onApplyLogoSettings && (
+                    <LogoSettingsControls media={m} busy={busy}
+                      onApply={onApplyLogoSettings} />
+                  )}
                   <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
                     <button type="button" disabled={busy || m.status === "processing"} onClick={() => onCrop(m)}
                       className="min-h-[44px] shrink-0 rounded-full border border-[var(--admin-line)] px-3.5 text-sm font-bold disabled:opacity-40">

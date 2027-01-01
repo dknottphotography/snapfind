@@ -234,8 +234,8 @@ class ApiFlowTest(unittest.TestCase):
                                headers=self.h)
         payload = {m["id"]: m for m in resp.get_json()["media"]}
         p = payload[photo_up["media_id"]]
-        self.assertIn("-preview.jpg", p["display_url"])
-        self.assertIn("-full.jpg", p["url"])
+        self.assertIn("-preview-v1.jpg", p["display_url"])
+        self.assertIn("-full-v1.jpg", p["url"])
         self.assertNotIn("originals/", p["url"] + p["download_url"])
 
     def test_derivative_survives_logo_lookup_access_denied(self):
@@ -283,7 +283,7 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 201, resp.get_json())
         m = resp.get_json()["media"][0]
         self.assertEqual(m["status"], "ready")
-        self.assertIn("-preview.jpg", m["display_url"])
+        self.assertIn("-preview-v1.jpg", m["display_url"])
 
     def test_cover_watermark_delete(self):
         g = self._gallery()
@@ -295,7 +295,7 @@ class ApiFlowTest(unittest.TestCase):
         resp = self.client.put(f"/api/admin/galleries/{g['id']}/cover",
                                json={"media_id": m["id"]}, headers=self.h)
         self.assertEqual(resp.get_json()["cover_media_id"], m["id"])
-        self.assertIn("-preview.jpg", resp.get_json()["cover_url"])
+        self.assertIn("-preview-v1.jpg", resp.get_json()["cover_url"])
         # OG endpoint
         resp = self.client.get(f"/api/og/gallery?gallery={g['slug']}")
         self.assertEqual(resp.status_code, 200)

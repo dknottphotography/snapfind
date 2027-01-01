@@ -352,6 +352,28 @@ class EventsApiTest(unittest.TestCase):
                                headers=guest_h)
         self.assertEqual(resp.status_code, 403)
 
+    def test_presign_stores_watermark_position_opacity_size(self):
+        ev = self._event()
+        resp = self.client.post(
+            f"/api/admin/events/{ev['id']}/media/presign",
+            json={"watermark": {"apply": True, "opacity": 40,
+                                "size": 15, "position": "right"},
+                  "files": [{"filename": "a.jpg",
+                             "content_type": "image/jpeg",
+                             "size": 12345}]},
+            headers=self.h)
+        self.assertEqual(resp.status_code, 201, resp.get_json())
+        rows = self.store.list_event_media_by_event(ev["id"]) \
+            if hasattr(self.store, "list_event_media_by_event") else None
+        if rows is None:
+            up = resp.get_json()["uploads"][0]
+            rows = [self.store.get_event_media(up["media_id"])]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].wm_position, "right")
+        self.assertEqual(rows[0].wm_opacity, 0.40)
+        self.assertEqual(rows[0].wm_size, 15.0)
+        self.assertTrue(rows[0].wm_apply)
+
     def test_presign_complete_indexing_and_derivative_idempotent(self):
         ev = self._event()
         resp = self.client.post(
@@ -491,8 +513,8 @@ class EventsApiTest(unittest.TestCase):
         match = data["matches"][0]
         self.assertEqual(match["media_id"], up["media_id"])
         self.assertNotIn("similarity", match)  # not exposed to guests
-        self.assertIn("-preview.jpg", match["preview_url"])
-        self.assertIn("-full.jpg", match["full_url"])
+        self.assertIn("-preview-v1.jpg", match["preview_url"])
+        self.assertIn("-full-v1.jpg", match["full_url"])
         self.assertNotIn("originals/", match["preview_url"]
                          + match["full_url"] + match["download_url"])
         self.assertEqual(data["searches_remaining"], 1)

@@ -437,6 +437,14 @@ class GalleryMedia:
     # logo_override force/none.
     wm_apply: bool = True
     wm_opacity: float = None
+    # Truthful delivered-logo state: wm_printed records what the
+    # current preview/full/thumb actually contain, written only by
+    # derivative generation. wm_state_version=0 = legacy row whose
+    # derivative may predate simple ON/OFF logic (e.g. old detection
+    # skipped printing while UI defaults Logo ON) -> lazy repair.
+    wm_printed: bool = False
+    wm_state_version: int = 0
+    derivative_version: int = 0
     folder: str = ""
     sort_order: int = 0  # 0 = unordered (newest first); >=1 rearranged
     edit_json: str = "{}"  # crop/adjust params, original untouched
@@ -570,8 +578,12 @@ class EventMedia:
     logo_score: float = 0.0
     # ve.ai-style upload panel choice (see GalleryMedia).
     wm_size: float = None
+    wm_position: str = "left"  # left | right (bottom corner)
     wm_apply: bool = True
     wm_opacity: float = None
+    wm_printed: bool = False
+    wm_state_version: int = 0
+    derivative_version: int = 0
     logo_position: str = ""
     logo_needs_review: bool = False
     id: str = field(default_factory=_new_id)

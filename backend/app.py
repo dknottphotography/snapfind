@@ -1678,6 +1678,12 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
         payload["logo_override"] = getattr(item, "logo_override", "") or ""
         payload["logo_position"] = ""
         payload["wm_apply"] = getattr(item, "wm_apply", True) is not False
+        payload["wm_printed"] = bool(getattr(item, "wm_printed", False))
+        payload["wm_state_version"] = int(
+            getattr(item, "wm_state_version", 0) or 0)
+        payload["derivative_version"] = int(
+            getattr(item, "derivative_version", 0) or 0)
+        payload["logo_repair_needed"] = gallery_s3.logo_repair_needed(item)
         _op = getattr(item, "wm_opacity", None)
         payload["wm_opacity"] = float(_op) if _op is not None else None
         try:
@@ -4111,7 +4117,8 @@ def presign_gallery_media(gallery_id):
     owner_for_wm = _gallery_owner(gallery)
     try:
         wm_choice = _parse_upload_watermark(
-            data, float(getattr(owner_for_wm, "wm_default_size", 9) or 9))
+            data, float(getattr(owner_for_wm, "wm_default_size", 9) or 9),
+            getattr(owner_for_wm, "wm_default_position", "left") or "left")
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     if _remember_gallery_folder(gallery, folder_name):
@@ -4163,7 +4170,7 @@ def presign_gallery_media(gallery_id):
             perceptual_hash=perceptual_hash,
             duplicate_confirmed=False,
             wm_size=wm_choice["size"],
-            wm_position=getattr(owner, "wm_default_position", "left") or "left",
+            wm_position=wm_choice["position"],
             wm_apply=wm_choice["apply"],
             wm_opacity=wm_choice["opacity"],
         )
@@ -4329,7 +4336,9 @@ def complete_gallery_media(gallery_id):
                     "processing_error_code", "quarantined",
                     "wm_variant", "poster_status", "has_logo",
                     "logo_position", "logo_needs_review",
-                    "logo_score", "width", "height",
+                    "logo_score", "wm_printed", "wm_state_version",
+                    "derivative_version", "s3_preview_key",
+                    "s3_full_key", "width", "height",
                     "processing_attempts", "s3_thumb_key",
                     "content_sha256", "perceptual_hash"):
                 fresh = store().get_media(media_id)
@@ -4391,11 +4400,17 @@ def upload_gallery_media(gallery_id):
                 "size": request.form.get("watermark_size")
                 or float(getattr(_gallery_owner(gallery),
                                  "wm_default_size", 9) or 9),
+                "position": request.form.get("watermark_position")
+                or getattr(_gallery_owner(gallery),
+                           "wm_default_position", "left") or "left",
             }} if "watermark_apply" in request.form
             or "watermark_opacity" in request.form
-            or "watermark_size" in request.form else {},
+            or "watermark_size" in request.form
+            or "watermark_position" in request.form else {},
             float(getattr(_gallery_owner(gallery),
-                          "wm_default_size", 9) or 9))
+                          "wm_default_size", 9) or 9),
+            getattr(_gallery_owner(gallery),
+                    "wm_default_position", "left") or "left")
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     if _remember_gallery_folder(gallery, folder_name):
@@ -4422,7 +4437,7 @@ def upload_gallery_media(gallery_id):
             content_sha256 = gallery_s3.sha256_bytes(raw)
             if media_type == "photo":
                 perceptual_hash = gallery_s3.perceptual_hash_bytes(raw)
-                wm_variant = gallery_s3.corner_variant(raw)
+                wm_variant = gallery_s3.corner_variant(raw, wm_choice["position"])
         except Exception:
             pass
         item_folder = _effective_folder(folder_name, media_type)
@@ -4434,7 +4449,7 @@ def upload_gallery_media(gallery_id):
             media_type=media_type, status="processing",
             folder=item_folder,
             wm_size=wm_choice["size"],
-            wm_position=getattr(owner, "wm_default_position", "left") or "left",
+            wm_position=wm_choice["position"],
             wm_apply=wm_choice["apply"], wm_opacity=wm_choice["opacity"])
         keys = gallery_s3.build_keys(
             item.id, filename, media_type, gallery.slug,
@@ -4450,7 +4465,7 @@ def upload_gallery_media(gallery_id):
                 folder_sub=_folder_sub(item_folder),
                 filename=filename, wm_variant=wm_variant,
                 wm_size=wm_choice["size"],
-                wm_position=getattr(owner, "wm_default_position", "left") or "left",
+                wm_position=wm_choice["position"],
                 logo_bytes=owner_logos.get(wm_variant),
                 media_id=item.id,
                 wm_apply=wm_choice["apply"],
@@ -4478,6 +4493,9 @@ def upload_gallery_media(gallery_id):
         item.logo_score = float(up.get("logo_score") or 0)
         item.logo_position = up.get("logo_position") or ""
         item.logo_needs_review = bool(up.get("logo_needs_review"))
+        item.wm_printed = bool(up.get("wm_printed"))
+        item.wm_state_version = int(up.get("wm_state_version") or 0)
+        item.derivative_version = int(up.get("derivative_version") or 0)
         item.poster_status = up.get("poster_status", "")
         item.width = int(up.get("width") or 0)
         item.height = int(up.get("height") or 0)
@@ -4488,7 +4506,8 @@ def upload_gallery_media(gallery_id):
                 "s3_preview_key", "s3_full_key", "s3_thumb_key",
                 "wm_variant", "poster_status", "width", "height",
                 "has_logo", "logo_score", "logo_position",
-                 "logo_needs_review",
+                 "logo_needs_review", "wm_printed", "wm_state_version",
+                 "derivative_version",
                 "content_sha256", "perceptual_hash"):
             saved.append(item)
     return jsonify({
@@ -4518,6 +4537,32 @@ def _safe_media_payloads(items, access):
     return out
 
 
+LOGO_REPAIR_BATCH = 25
+
+
+def _repair_stale_logo_media(page, gallery):
+    """One-time lazy repair: ready photos whose Logo ON/OFF state
+    is not truthful for the delivered derivative (legacy detection-
+    skipped prints, desired != printed) are re-queued once, bounded
+    per admin page load. Async in production; never blocks the list
+    when no derivative worker is configured. Manual OFF wins via
+    desired_watermark; processing rows are never re-queued."""
+    if not os.environ.get("DERIVATIVE_FUNCTION_NAME"):
+        return []
+    stale = [m for m in page
+             if gallery_s3.logo_repair_needed(m)
+             and not _is_quarantined(m)][:LOGO_REPAIR_BATCH]
+    if not stale:
+        return []
+    try:
+        _queue_reprocess(stale, gallery)
+    except Exception as exc:
+        log_exception("logo_repair_queue_failed", exc,
+                      gallery_id=gallery.id)
+        return []
+    return stale
+
+
 @app.get("/api/admin/galleries/<gallery_id>/media")
 @admin_required("moments")
 def list_gallery_media(gallery_id):
@@ -4536,6 +4581,8 @@ def list_gallery_media(gallery_id):
     items = [m for m in items if m.status != "deleting"]
     items,removed=_partition_permanent_failed(gallery,items) if access in ("owner","edit") else (items,[])
     page, pagination = _paginate(items)
+    if access in ("owner", "edit"):
+        _repair_stale_logo_media(page, gallery)
     return jsonify({
         "removed_filenames":[e["filename"] for e in removed],
         "reupload_files":_failed_reupload_entries(gallery, items) if access in ("owner","edit") else [],
@@ -4669,6 +4716,8 @@ def _reprocess_one_sync(item, gallery):
                  "processing_error_code", "quarantined",
                  "wm_variant", "poster_status", "has_logo",
                     "logo_position", "logo_needs_review", "logo_score",
+                 "wm_printed", "wm_state_version", "derivative_version",
+                 "s3_preview_key", "s3_full_key",
                  "width", "height", "processing_attempts",
                  "s3_thumb_key")
     return True, None
@@ -4952,16 +5001,20 @@ def delete_gallery_media(media_id):
         **_gallery_count_fields(gallery, remaining)})
 
 
-def _parse_upload_watermark(data, default_size=9):
-    """ve.ai-style upload panel choice {watermark:{apply,opacity,size}}.
+def _parse_upload_watermark(data, default_size=9, default_position="left"):
+    """ve.ai-style upload panel choice
+    {watermark:{apply,opacity,size,position}}.
 
     opacity is a percent 10-100 (stored as a fraction), size is
-    percent of photo width 5-25. Absent = apply ON at defaults, so
+    percent of photo width 5-25, position is the bottom corner
+    (left|right). Absent = apply ON at Logo Settings defaults, so
     older clients keep today's behaviour. Raises ValueError."""
+    fallback_pos = default_position if default_position in ("left", "right") else "left"
     raw = data.get("watermark") if isinstance(data, dict) else None
     if raw is None:
         return {"apply": True, "size": float(default_size or 9),
-                "opacity": gallery_s3.WATERMARK_OPACITY}
+                "opacity": gallery_s3.WATERMARK_OPACITY,
+                "position": fallback_pos}
     if not isinstance(raw, dict):
         raise ValueError("watermark must be an object.")
     apply = raw.get("apply", True)
@@ -4980,7 +5033,11 @@ def _parse_upload_watermark(data, default_size=9):
             f"and {gallery_s3.WATERMARK_SIZE_MAX}.")
     if not 10 <= opacity_pct <= 100:
         raise ValueError("Logo opacity must be between 10 and 100.")
-    return {"apply": apply, "size": size, "opacity": opacity_pct / 100.0}
+    if "position" in raw and not isinstance(raw.get("position"), str):
+        raise ValueError("Logo position must be left or right.")
+    position = _parse_wm_position(raw, fallback_pos)
+    return {"apply": apply, "size": size, "opacity": opacity_pct / 100.0,
+            "position": position}
 
 
 def _parse_wm_position(data, current="left"):
@@ -5065,7 +5122,7 @@ def set_media_watermark(media_id):
                                  "try again in a moment."}), 409
     data = _json_body()
     try:
-        size = _parse_wm_size(data)
+        size = _parse_wm_size(data) if "size" in data else item.wm_size
         position = _parse_wm_position(data, getattr(item, "wm_position", "left"))
         override = _parse_logo_override(data, getattr(item, "logo_override", ""))
         opacity = _parse_wm_opacity(data, getattr(item, "wm_opacity", None))
@@ -5094,7 +5151,9 @@ def set_media_watermark(media_id):
                  "wm_variant", "wm_size", "wm_position", "logo_override",
                  "wm_apply", "wm_opacity",
                  "edit_json", "has_logo", "logo_score", "logo_position",
-                 "logo_needs_review", "width", "height",
+                 "logo_needs_review", "wm_printed", "wm_state_version",
+                 "derivative_version", "s3_preview_key", "s3_full_key",
+                 "width", "height",
                  "s3_thumb_key")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
@@ -5156,7 +5215,9 @@ def set_media_edit(media_id):
                  "wm_variant", "wm_size", "wm_position", "logo_override",
                  "wm_apply", "wm_opacity",
                  "edit_json", "has_logo", "logo_score", "logo_position",
-                 "logo_needs_review", "width", "height",
+                 "logo_needs_review", "wm_printed", "wm_state_version",
+                 "derivative_version", "s3_preview_key", "s3_full_key",
+                 "width", "height",
                  "s3_thumb_key")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
@@ -5194,7 +5255,9 @@ def set_gallery_watermark(gallery_id):
         item.status = "ready"
         _save_fields("media", item, "status", "wm_variant", "wm_size",
                      "wm_position", "has_logo", "logo_score", "logo_position",
-                 "logo_needs_review", "width", "height",
+                 "logo_needs_review", "wm_printed", "wm_state_version",
+                 "derivative_version", "s3_preview_key", "s3_full_key",
+                 "width", "height",
                      "s3_thumb_key")
         updated += 1
     payload = {
@@ -5781,7 +5844,8 @@ def presign_event_media(event_id):
             content_sha256=content_sha256,
             perceptual_hash=perceptual_hash,
             duplicate_confirmed=False,
-            wm_size=wm_choice["size"], wm_apply=wm_choice["apply"],
+            wm_size=wm_choice["size"], wm_position=wm_choice["position"],
+            wm_apply=wm_choice["apply"],
             wm_opacity=wm_choice["opacity"])
         keys = events_service.build_event_keys(item.id, filename, event.slug)
         item.s3_key = keys["s3_key"]

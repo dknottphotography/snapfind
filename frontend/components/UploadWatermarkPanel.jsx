@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 // ve.ai-style pre-upload watermark panel: Apply watermark ON/OFF,
-// Opacity slider, Size slider, live preview on the first selected
-// photo. The chosen settings apply to the whole selected batch and
-// are stored per photo on the server. Existing-logo scan still runs
-// server-side: a logo already in the photo is preserved and adding
-// is skipped; Apply OFF never adds a logo.
-export const DEFAULT_WATERMARK_CHOICE = { apply: true, opacity: 85, size: 9 };
+// Position Left/Right, Opacity slider, Size slider, live preview on
+// the first selected photo. The chosen settings apply to the whole
+// selected batch and are stored per photo on the server. Simple
+// photographer choice only: Apply ON prints the logo exactly as
+// previewed, Apply OFF adds none. No existing-logo detection.
+export const DEFAULT_WATERMARK_CHOICE = {
+  apply: true, opacity: 85, size: 9, position: "left",
+};
 
 export default function UploadWatermarkPanel({
   files,
@@ -22,6 +24,8 @@ export default function UploadWatermarkPanel({
     Math.min(100, Math.max(10, Number(initial?.opacity) || 85)));
   const [size, setSize] = useState(
     Math.min(25, Math.max(5, Number(initial?.size) || 9)));
+  const [position, setPosition] = useState(
+    initial?.position === "right" ? "right" : "left");
   const [variant, setVariant] = useState("white");
   const imgRef = useRef(null);
 
@@ -40,9 +44,9 @@ export default function UploadWatermarkPanel({
     stripUrls.forEach((u) => URL.revokeObjectURL(u));
   }, [previewUrl, stripUrls]);
 
-  // Pick light/dark logo from the photo's bottom-left brightness,
+  // Pick light/dark logo from the chosen bottom corner's brightness,
   // mirroring the server rule (dark photo -> light logo).
-  const sampleBrightness = () => {
+  const sampleBrightness = (pos = position) => {
     const img = imgRef.current;
     if (!img || !img.naturalWidth) return;
     try {
@@ -51,7 +55,8 @@ export default function UploadWatermarkPanel({
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       const sw = img.naturalWidth * 0.3;
       const sh = img.naturalHeight * 0.3;
-      ctx.drawImage(img, 0, img.naturalHeight - sh, sw, sh, 0, 0, 48, 48);
+      const sx = pos === "right" ? img.naturalWidth - sw : 0;
+      ctx.drawImage(img, sx, img.naturalHeight - sh, sw, sh, 0, 0, 48, 48);
       const data = ctx.getImageData(0, 0, 48, 48).data;
       let sum = 0;
       for (let i = 0; i < data.length; i += 16) {
@@ -93,7 +98,7 @@ export default function UploadWatermarkPanel({
           style={{ background: "var(--admin-soft,rgba(250,247,242,.09))" }}>
           {previewUrl ? (
             <img ref={imgRef} src={previewUrl} alt="First selected photo preview"
-              onLoad={sampleBrightness}
+              onLoad={() => sampleBrightness()}
               className="block max-h-[46dvh] w-full object-contain" />
           ) : (
             <div className="flex h-40 items-center justify-center text-sm"
@@ -106,7 +111,8 @@ export default function UploadWatermarkPanel({
               <img src={logoUrl} alt="" aria-hidden="true"
                 className="pointer-events-none absolute"
                 style={{
-                  left: "1.5%", bottom: "3%",
+                  [position === "right" ? "right" : "left"]: "1.5%",
+                  bottom: "3%",
                   width: `${size}%`, opacity: opacity / 100,
                   filter: !customLogoUrl && variant === "black" ? "brightness(0)" : undefined,
                 }} />
@@ -114,7 +120,8 @@ export default function UploadWatermarkPanel({
               <span aria-hidden="true"
                 className="pointer-events-none absolute font-bold tracking-wide"
                 style={{
-                  left: "1.5%", bottom: "3%", opacity: opacity / 100,
+                  [position === "right" ? "right" : "left"]: "1.5%",
+                  bottom: "3%", opacity: opacity / 100,
                   fontSize: `clamp(10px, ${size * 0.55}vw, 30px)`,
                   color: variant === "black" ? "#171214" : "#faf7f2",
                   textShadow: variant === "black"
@@ -144,7 +151,7 @@ export default function UploadWatermarkPanel({
             <p className="text-[15px] font-semibold">Apply watermark</p>
             <p className="text-[12.5px]" style={{ color: "var(--admin-muted,rgba(250,247,242,.68))" }}>
               {apply
-                ? "Logo printed on photos that don't already have one."
+                ? "Logo printed on every photo in this batch, as previewed."
                 : "No logo will be added to this batch."}
             </p>
           </div>
@@ -162,7 +169,25 @@ export default function UploadWatermarkPanel({
         </div>
 
         <div className={apply ? "" : "pointer-events-none opacity-40"}>
-          <label className="mt-4 block">
+          <div className="mt-4">
+            <span className="text-[14px] font-semibold">Position</span>
+            <div className="mt-1.5 grid grid-cols-2 gap-2" role="group"
+              aria-label="Watermark position">
+              {[["left", "Bottom left"], ["right", "Bottom right"]].map(([value, label]) => (
+                <button key={value} type="button" disabled={!apply}
+                  aria-pressed={position === value}
+                  aria-label={`Logo position ${label.toLowerCase()}`}
+                  onClick={() => { setPosition(value); sampleBrightness(value); }}
+                  className="min-h-[44px] rounded-full border px-3 text-[14px] font-bold disabled:opacity-40"
+                  style={position === value
+                    ? { background: "var(--admin-primary-bg,#faf7f2)", color: "var(--admin-on-primary,#171214)", borderColor: "transparent" }
+                    : { borderColor: "var(--admin-line,rgba(250,247,242,.17))" }}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="mt-3 block">
             <span className="flex items-center justify-between text-[14px] font-semibold">
               Opacity <span>{opacity}%</span>
             </span>
@@ -184,9 +209,10 @@ export default function UploadWatermarkPanel({
 
         <p className="mt-2 text-[12.5px] leading-relaxed"
           style={{ color: "var(--admin-muted,rgba(250,247,242,.68))" }}>
-          Apply ON adds the watermark to every selected photo.
-          Apply OFF adds none. You can use Logo ON or Logo OFF
-          per photo later in Album Settings.
+          Apply ON adds the watermark to every selected photo at this
+          position, opacity and size. Apply OFF adds none. You can
+          change Logo ON/OFF, position, opacity and size per photo
+          later in Album Settings.
         </p>
 
         <div className="mt-5 flex gap-2.5">
@@ -196,7 +222,7 @@ export default function UploadWatermarkPanel({
             Cancel
           </button>
           <button type="button"
-            onClick={() => onConfirm({ apply, opacity, size })}
+            onClick={() => onConfirm({ apply, opacity, size, position })}
             className="min-h-[48px] flex-[2] rounded-full px-4 text-[15px] font-bold"
             style={{ background: "var(--admin-primary-bg,#faf7f2)", color: "var(--admin-on-primary,#171214)" }}>
             Start upload
