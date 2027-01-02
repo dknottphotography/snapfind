@@ -163,6 +163,10 @@ class IamChecklistTest(unittest.TestCase):
                       "DerivativeFunction":
                       _granted_actions(cls.derivative)}
         cls.code = _code_actions()
+        with open(os.path.join(
+                ROOT, ".github", "workflows",
+                "deploy-backend.yml")) as fh:
+            cls.workflow = fh.read()
 
     def test_scan_finds_known_actions(self):
         # Guard against the scanner silently finding nothing.
@@ -267,6 +271,13 @@ class IamChecklistTest(unittest.TestCase):
             workflow = fh.read()
         self.assertIn('"originals/"', workflow)
 
+    def test_pr_b_workflow_full_tests_and_events_notification(self):
+        # PR-B: CI runs all backend tests (H-05) and workflow
+        # explicitly manages/preserves the snapfind/events/
+        # notification alongside originals/ (H-02).
+        self.assertIn('unittest discover', self.workflow)
+        self.assertIn('"snapfind/events/"', self.workflow)
+
 
 class Phase1KnownGapsTest(unittest.TestCase):
     """Explicit expected failures: closing a gap must update this
@@ -303,14 +314,6 @@ class Phase1KnownGapsTest(unittest.TestCase):
         for sid in ("DynamoMedia", "DynamoEventMedia"):
             self.assertIn("dynamodb:Scan",
                           _sid_block(self.derivative, sid))
-
-    @unittest.expectedFailure
-    def test_pr_b_workflow_full_tests_and_events_notification(self):
-        # PR-B (owner commit): CI runs all backend tests (H-05)
-        # and workflow explicitly manages/preserves the
-        # snapfind/events/ notification alongside originals/ (H-02).
-        self.assertIn('unittest discover', self.workflow)
-        self.assertIn('"snapfind/events/"', self.workflow)
 
 
 if __name__ == "__main__":
