@@ -151,13 +151,13 @@ jobs:
           sam deploy --parameter-overrides \
             "AdminEmail=$ADMIN_EMAIL" \
             "AdminName=Admin" \
-            "AdminPassword=" \
+            "AdminPassword=\"\"" \
             "JwtSecret=$JWT_SECRET" \
             "FrontendUrl=https://dknott.dknottphotography.in" \
             "BucketName=$BUCKET_NAME" \
             "GalleryTokenTtlHours=6" \
             "EnableOpsResources=${ENABLE_OPS_RESOURCES:-false}" \
-            "AlertEmail=${ALERT_EMAIL:-}"
+            "AlertEmail=\"${ALERT_EMAIL:-}\""
 
       - name: Stack outputs
         id: outputs
