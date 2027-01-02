@@ -11,11 +11,12 @@ Shared modules (store.py, gallery_s3.py, events_service.py) are
 imported by both functions, but not every code path runs in both.
 Paths that provably run in only one function are listed in
 KNOWN_SINGLE_FUNCTION_PATHS with the reason; anything else missing
-from a function's policy fails the suite. Future Phase 1 gaps
-(SQS queue, sweeper Scan, workflow hygiene) are expectedFailure
+from a function's policy fails the suite. Remaining Phase 1 gaps
+(sweeper Scan PR-D) are expectedFailure
 tests below: they are explicit, named, and will turn into
 unexpected successes (suite failure) when the gap is closed, so
-the allowlist cannot silently rot.
+the allowlist cannot silently rot. PR-C (SQS queue) closed its
+gap and is a permanent guard in IamChecklistTest.
 """
 import ast
 import os
@@ -236,17 +237,21 @@ class IamChecklistTest(unittest.TestCase):
         self.assertEqual(set(modes), {"PAY_PER_REQUEST"})
 
     def test_ops_resources_gated_and_default_off(self):
-        # Current truth (Phase 1 PR-C revisits): DLQ/alarms/log
-        # group exist only under OpsEnabled, default false, and
-        # DerivativeFunction has no DeadLetterQueue property.
+        # PR-C truth: DerivativeQueue + DerivativeDLQ are
+        # unconditional; alarms/log group stay under OpsEnabled,
+        # default false. No DeadLetterQueue property yet (async
+        # DLQ wiring is a separate decision).
         self.assertRegex(self.template,
                          r"EnableOpsResources:\n(?:.*\n)*?\s+"
                          r"Default: \"false\"")
         self.assertIn('OpsEnabled: !Equals [!Ref EnableOpsResources, '
                       '"true"]', self.template)
-        dlq = self.template.split("\n  DerivativeDLQ:\n", 1)[1]
-        self.assertIn("Condition: OpsEnabled", dlq.split("\n  ", 1)[0]
-                      if "\n  " in dlq else dlq[:200])
+        for resource in ("DerivativeQueue", "DerivativeDLQ"):
+            block = self.template.split(
+                "\n  %s:\n" % resource, 1)[1]
+            head = block.split("\n  ", 1)[0]
+            self.assertNotIn("Condition:", head, resource)
+            self.assertIn("Type: AWS::SQS::Queue", head, resource)
         self.assertNotIn("DeadLetterQueue:", self.derivative)
 
     def test_notification_outputs_present(self):
@@ -260,9 +265,59 @@ class IamChecklistTest(unittest.TestCase):
         # is the PR-B gap pinned below.
         self.assertIn('"Value":"originals/"', outputs)
         self.assertIn('"Value":"snapfind/events/"', outputs)
-        # DLQ output is ops-gated today (PR-C makes queue/DLQ
-        # unconditional and adds queue outputs).
-        self.assertIn("DerivativeDLQArn", outputs)
+        # PR-C: queue/DLQ outputs unconditional.
+        for name in ("DerivativeQueueArn", "DerivativeQueueUrl",
+                     "DerivativeDLQArn"):
+            self.assertIn("\n  %s:\n" % name, outputs, name)
+
+    def test_pr_c_sqs_queue_contract(self):
+        # PR-C permanent guard: queue + DLQ, no cutover.
+        t = self.template
+        for text in ("DerivativeQueue", "DerivativeQueuePolicy",
+                     "ReportBatchItemFailures", "MaximumConcurrency",
+                     "aws:SourceArn", "aws:SourceAccount",
+                     "sqs:SendMessage", "SqsManagedSseEnabled: true"):
+            self.assertIn(text, t, text)
+        # Parameterized cap, default 25 (quota 400; not 5/400).
+        self.assertRegex(
+            t, r"DerivativeMaxConcurrency:\n(?:.*\n)*?\s+"
+               r"Default: 25\n")
+        self.assertIn(
+            "MaximumConcurrency: !Ref DerivativeMaxConcurrency",
+            self.derivative)
+        self.assertIn("BatchSize: 1", self.derivative)
+        self.assertNotRegex(t, r"(?m)^\s+ReservedConcurrentExecutions:")
+        # Visibility >= function Timeout 900; redrive budget 3.
+        self.assertIn("VisibilityTimeout: 1200", t)
+        self.assertIn("maxReceiveCount: 3", t)
+        self.assertIn("deadLetterTargetArn: "
+                      "!GetAtt DerivativeDLQ.Arn", t)
+        # No hardcoded queue/topic names outside moments-backend-*.
+        self.assertNotRegex(t, r"(?m)^\s+QueueName:")
+        self.assertNotRegex(t, r"(?m)^\s+TopicName:")
+        # No cutover in PR-C: template notification command still
+        # points both prefixes at Lambda, no QueueConfigurations.
+        self.assertNotIn("QueueConfigurations", t)
+        # Scoped execution-role grants.
+        consume = _sid_block(self.derivative,
+                             "SqsDerivativeQueueConsume")
+        for action in ("sqs:ReceiveMessage", "sqs:DeleteMessage",
+                       "sqs:GetQueueAttributes"):
+            self.assertIn(action, consume)
+        self.assertIn("DerivativeQueue.Arn", consume)
+        send = _sid_block(self.derivative, "SqsSendDerivativeQueues")
+        self.assertIn("sqs:SendMessage", send)
+        self.assertIn("DerivativeQueue.Arn", send)
+        self.assertIn("DerivativeDLQ.Arn", send)
+        api_send = _sid_block(self.api, "SqsEnqueueDerivative")
+        self.assertIn("sqs:SendMessage", api_send)
+        self.assertIn("DerivativeQueue.Arn", api_send)
+        # Queue policy scoped to bucket + account, S3 principal.
+        policy = t.split("\n  DerivativeQueuePolicy:\n", 1)[1]
+        policy = policy.split("\n  DerivativeDLQ:\n", 1)[0]
+        self.assertIn("s3.amazonaws.com", policy)
+        self.assertIn("aws:SourceArn", policy)
+        self.assertIn("aws:SourceAccount", policy)
 
     def test_workflow_manages_originals_notification(self):
         workflow_path = os.path.join(
@@ -323,17 +378,6 @@ class Phase1KnownGapsTest(unittest.TestCase):
                 ROOT, ".github", "workflows",
                 "deploy-backend.yml")) as fh:
             cls.workflow = fh.read()
-
-    @unittest.expectedFailure
-    def test_pr_c_sqs_queue_grants(self):
-        # PR-C: one SQS queue + DLQ, ReportBatchItemFailures,
-        # MaximumConcurrency, S3 queue policy SourceArn/SourceAccount,
-        # sqs:SendMessage for Api (reprocess/repair enqueue, PR-D)
-        # and Derivative (sweeper requeue, PR-D).
-        for text in ("DerivativeQueue", "ReportBatchItemFailures",
-                     "MaximumConcurrency", "aws:SourceArn",
-                     "aws:SourceAccount", "sqs:SendMessage"):
-            self.assertIn(text, self.template)
 
     @unittest.expectedFailure
     def test_pr_d_sweeper_scan_grant(self):
