@@ -180,13 +180,16 @@ jobs:
           outputs = {o["OutputKey"]: o["OutputValue"] for o in json.loads(out)}
           api_url = outputs["ApiUrl"].rstrip("/")
           derivative_arn = outputs["DerivativeFunctionArn"]
+          queue_arn = outputs["DerivativeQueueArn"]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"api_url={api_url}\n")
               fh.write(f"derivative_arn={derivative_arn}\n")
+            fh.write(f"queue_arn={queue_arn}\n")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
               fh.write("## Moments backend deployed\n\n")
               fh.write(f"- **ApiUrl:** {api_url}\n")
               fh.write(f"- **DerivativeFunctionArn:** `{derivative_arn}`\n")
+            fh.write(f"- **DerivativeQueueArn:** `{queue_arn}`\n")
               fh.write(f"- **Bucket:** `{os.environ['BUCKET_NAME']}`\n")
           print(f"ApiUrl: {api_url}")
           PY
@@ -253,9 +256,9 @@ jobs:
               print("Bucket CORS updated.")
           PY
 
-      - name: Bucket notification -> derivative Lambda (merge, idempotent)
+      - name: Bucket notification -> derivative queue (merge, idempotent)
         env:
-          DERIVATIVE_ARN: ${{ steps.outputs.outputs.derivative_arn }}
+          QUEUE_ARN: ${{ steps.outputs.outputs.queue_arn }}
         run: |
           python3 - <<'PY'
           import os
@@ -267,7 +270,7 @@ jobs:
           ours = [
               {
                   "Id": "moments-derivatives",
-                  "LambdaFunctionArn": os.environ["DERIVATIVE_ARN"],
+                  "QueueArn": os.environ["QUEUE_ARN"],
                   "Events": ["s3:ObjectCreated:*"],
                   "Filter": {
                       "Key": {
@@ -279,7 +282,7 @@ jobs:
               },
               {
                   "Id": "snapfind-events-derivatives",
-                  "LambdaFunctionArn": os.environ["DERIVATIVE_ARN"],
+                  "QueueArn": os.environ["QUEUE_ARN"],
                   "Events": ["s3:ObjectCreated:*"],
                   "Filter": {
                       "Key": {
@@ -293,6 +296,10 @@ jobs:
           ]
           current = s3.get_bucket_notification_configuration(Bucket=bucket)
           current.pop("ResponseMetadata", None)
+          our_ids = {
+              "moments-derivatives",
+              "snapfind-events-derivatives",
+          }
           lambda_configs = [
               c for c in current.get("LambdaFunctionConfigurations", [])
               if c.get("Id") not in {
@@ -300,16 +307,23 @@ jobs:
                   "snapfind-events-derivatives",
               }
           ]
+          queue_configs = [
+              c for c in current.get("QueueConfigurations", [])
+              if c.get("Id") not in our_ids
+          ]
           if lambda_configs or current.get("TopicConfigurations") \
-                  or current.get("QueueConfigurations") \
+                  or queue_configs \
                   or current.get("EventBridgeConfiguration"):
               print("Existing unrelated notification config found; preserving it.")
-          current["LambdaFunctionConfigurations"] = lambda_configs + ours
+          current["LambdaFunctionConfigurations"] = lambda_configs
+          if not lambda_configs:
+              current.pop("LambdaFunctionConfigurations", None)
+          current["QueueConfigurations"] = queue_configs + ours
           s3.put_bucket_notification_configuration(
               Bucket=bucket, NotificationConfiguration=current
           )
           print("Bucket notifications set: originals/ and "
-                "snapfind/events/ -> derivative Lambda.")
+                "snapfind/events/ -> derivative queue.")
           PY
 
       - name: Bucket lifecycle (merge, idempotent)
