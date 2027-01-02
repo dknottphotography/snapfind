@@ -1,4 +1,5 @@
-"""Derivative Lambda entry point (S3 ObjectCreated + daily schedule).
+"""Derivative Lambda entry point (S3 ObjectCreated, SQS-wrapped
+S3 events since PR-C, + daily schedule).
 
 Deliberately imports NOTHING from the Flask app / config: this
 function has no JWT_SECRET / ADMIN_PASSWORD in its environment (by
@@ -255,8 +256,92 @@ def _process_gallery_media(store, item, force=False):
                          "original kept."}
 
 
+def _process_s3_key(store, key):
+    """One landed original key (direct S3 or SQS-wrapped, same
+    path). Returns a result dict, or None for keys this function
+    ignores. Transient failures re-raise (attempts<3 in the
+    gallery/event workers); permanent failures return
+    status=failed with the original kept (C-01);
+    already-ready/deleting are idempotent successes."""
+    if key.startswith("snapfind/events/"):
+        # Event originals get derivatives + face indexing;
+        # previews/full writes under the same prefix are ignored
+        # inside process_event_object.
+        return events_service.process_event_object(store, key)
+    if not key.startswith("originals/"):
+        return None
+    media_id = gallery_s3.media_id_from_key(key)
+    if not media_id:
+        return {"key": key, "status": "ignored-no-media-id"}
+    item = store.get_media(media_id)
+    if item is None:
+        # Presign creates the row before any PUT URL exists, so
+        # a landed original with no row is a deleted upload.
+        _cleanup_deleted_original(key)
+        return {"key": key, "status": "ignored-no-record"}
+    return _process_gallery_media(store, item)
+
+
+def _process_s3_records(store, records):
+    results = []
+    for record in records or []:
+        try:
+            key = urllib.parse.unquote_plus(
+                record["s3"]["object"]["key"])
+        except Exception:
+            continue
+        result = _process_s3_key(store, key)
+        if result is not None:
+            results.append(result)
+    return results
+
+
+def _is_sqs_event(event):
+    records = (event or {}).get("Records") or []
+    return bool(records) and all(
+        isinstance(r, dict)
+        and (r.get("eventSource") == "aws:sqs" or "body" in r)
+        for r in records)
+
+
+def _handle_sqs_event(store, event):
+    """PR-C SQS consumer (ReportBatchItemFailures).
+
+    Each message body is the JSON S3 event S3 sends to the queue
+    (PR-E cutover; PR-D custom messages come later). Transient
+    worker failure -> only that messageId in batchItemFailures,
+    so SQS redelivers it (maxReceiveCount 3 -> DLQ) without
+    retrying healthy siblings. Permanent failure /
+    already-ready / deleting return normally from the workers
+    and succeed at queue level. A malformed body also fails the
+    message so it lands in the DLQ for inspection instead of
+    being silently dropped; the S3 test event succeeds.
+    """
+    failures = []
+    for record in (event or {}).get("Records", []):
+        message_id = record.get("messageId")
+        try:
+            body = json.loads(record.get("body") or "{}")
+            if isinstance(body, dict) and \
+                    body.get("Event") == "s3:TestEvent":
+                continue
+            _process_s3_records(
+                store, (body or {}).get("Records", []))
+        except Exception as exc:
+            log_exception("derivative_sqs_message_failed", exc,
+                          message_id=message_id)
+            if message_id:
+                failures.append({"itemIdentifier": message_id})
+    return {"batchItemFailures": failures}
+
+
 def derivative_handler(event, context):
     store = get_store()
+    # PR-C: SQS-wrapped S3 events (queue consumer; direct S3
+    # notification stays live until PR-E cutover, dual delivery
+    # is safe via already-ready/deleting idempotency).
+    if _is_sqs_event(event):
+        return _handle_sqs_event(store, event)
     # Daily EventBridge schedule (template.yaml): expire old events.
     if (event or {}).get("source") == "aws.events" or \
             (event or {}).get("detail-type") == "Scheduled Event":
@@ -351,31 +436,7 @@ def derivative_handler(event, context):
                 continue
             results.append(_process_gallery_media(store, item, force=True))
         return {"results": results}
-    results = []
-    for record in (event or {}).get("Records", []):
-        try:
-            key = urllib.parse.unquote_plus(
-                record["s3"]["object"]["key"])
-        except Exception:
-            continue
-        if key.startswith("snapfind/events/"):
-            # Event originals get derivatives + face indexing;
-            # previews/full writes under the same prefix are ignored
-            # inside process_event_object.
-            results.append(events_service.process_event_object(store, key))
-            continue
-        if not key.startswith("originals/"):
-            continue
-        media_id = gallery_s3.media_id_from_key(key)
-        if not media_id:
-            results.append({"key": key, "status": "ignored-no-media-id"})
-            continue
-        item = store.get_media(media_id)
-        if item is None:
-            # Presign creates the row before any PUT URL exists, so
-            # a landed original with no row is a deleted upload.
-            _cleanup_deleted_original(key)
-            results.append({"key": key, "status": "ignored-no-record"})
-            continue
-        results.append(_process_gallery_media(store, item))
-    return {"results": results}
+    # Direct S3 ObjectCreated (pre-PR-E routing, unchanged):
+    # transient failure re-raises for Lambda async retry.
+    return {"results": _process_s3_records(
+        store, (event or {}).get("Records", []))}

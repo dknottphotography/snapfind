@@ -64,11 +64,24 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: >-
-      Create the derivative DLQ, API access log group and CloudWatch
-      alarms. Keep false until the moments-github-deploy IAM policy
-      grants SQS, CloudWatch alarms and logs:CreateLogGroup for this
-      stack; with it true and those grants missing, SAM deploy fails
-      and the whole backend update rolls back (seen 23-24 Dec 2026).
+      Create the API access log group and CloudWatch alarms
+      (DerivativeQueue/DerivativeDLQ are unconditional since PR-C).
+      Keep false until the moments-github-deploy IAM policy grants
+      CloudWatch alarms and logs:CreateLogGroup for this stack;
+      with it true and those grants missing, SAM deploy fails and
+      the whole backend update rolls back (seen 23-24 Dec 2026).
+  DerivativeMaxConcurrency:
+    Type: Number
+    Default: 25
+    MinValue: 1
+    MaxValue: 200
+    Description: >-
+      SQS poller MaximumConcurrency for DerivativeFunction
+      (PR-C). Default 25 while applied account Lambda quota is
+      400: leaves ~375 slots for ApiFunction and bounds
+      Rekognition IndexFaces, DynamoDB and cost during bulk
+      uploads. Raise only with quota/load evidence; never set
+      near the full account quota.
   JwtSecret:
     Type: String
     NoEcho: true
@@ -360,6 +373,13 @@ Resources:
               Effect: Allow
               Action: lambda:InvokeFunction
               Resource: !GetAtt DerivativeFunction.Arn
+            - Sid: SqsEnqueueDerivative
+              # PR-D: reprocess/repair enqueue via DerivativeQueue
+              # instead of direct invoke (MaximumConcurrency only
+              # caps SQS pollers). No code sends yet in PR-C.
+              Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt DerivativeQueue.Arn
             - Sid: RekognitionCreateCollection
               # CreateCollection has no resource-level ARN in IAM, so
               # this one action cannot be scoped below "*".
@@ -494,6 +514,8 @@ Resources:
           MEDIA_TABLE: !Ref MediaTable
           EVENTS_TABLE: !Ref EventsTable
           EVENT_MEDIA_TABLE: !Ref EventMediaTable
+          # PR-D sweeper/requeue target; PR-C code does not send yet.
+          DERIVATIVE_QUEUE_URL: !Ref DerivativeQueue
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
           EVENTS_RETENTION_DAYS_DEFAULT: !Ref EventsRetentionDaysDefault
@@ -657,6 +679,24 @@ Resources:
                     - "previews/*"
                     - "snapfind/events/*"
                     - "exports/*"
+            - Sid: SqsDerivativeQueueConsume
+              # SQS event-source poller (SAM also adds these; kept
+              # explicit so the IAM checklist pins them).
+              Effect: Allow
+              Action:
+                - sqs:ReceiveMessage
+                - sqs:DeleteMessage
+                - sqs:GetQueueAttributes
+              Resource: !GetAtt DerivativeQueue.Arn
+            - Sid: SqsSendDerivativeQueues
+              # SendMessage on the queue = PR-D sweeper requeue;
+              # on the DLQ = async-invoke dead-letter target if
+              # DeadLetterQueue is wired later.
+              Effect: Allow
+              Action: sqs:SendMessage
+              Resource:
+                - !GetAtt DerivativeQueue.Arn
+                - !GetAtt DerivativeDLQ.Arn
       Events:
         # Daily expired-event cleanup (retention default 60 days):
         # derivative_handler dispatches on source=aws.events.
@@ -666,14 +706,73 @@ Resources:
             Schedule: rate(1 day)
             Description: Delete expired SnapFind events (S3+DynamoDB+faces)
             Enabled: true
+        # PR-C: SQS consumer, NO cutover yet. S3 notifications
+        # still invoke this function directly (PR-E switches both
+        # prefixes to the queue). Until then the queue only
+        # receives manual/PR-D messages. BatchSize 1 +
+        # ReportBatchItemFailures: one bad photo never retries
+        # healthy siblings. No ReservedConcurrentExecutions.
+        DerivativeQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt DerivativeQueue.Arn
+            BatchSize: 1
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            ScalingConfig:
+              MaximumConcurrency: !Ref DerivativeMaxConcurrency
+            Enabled: true
 
-  # Dead-letter queue for DerivativeFunction async invocations.
-  # 14-day retention (SQS max) so a failed expiry/indexing event can
-  # be inspected and replayed manually; there is no automatic
-  # redrive consumer. Alarms below watch DLQ depth, Lambda errors
-  # and API 5xx; they notify via SNS only when AlertEmail is set.
+  # PR-C Phase 1 queue (unconditional): S3 -> SQS ->
+  # DerivativeFunction after PR-E cutover; until then S3 still
+  # invokes Lambda directly and this queue is inert except for
+  # manual/PR-D messages. No hardcoded QueueName: CloudFormation
+  # generates <stack>-DerivativeQueue-<suffix>, which matches the
+  # moments-backend-* deploy IAM pattern. VisibilityTimeout
+  # 1200 s >= function Timeout 900 s so a long derivative/ZIP-era
+  # invocation is never redelivered mid-flight. maxReceiveCount 3
+  # aligns with the worker attempts<3 transient retry budget;
+  # exhausted messages land in DerivativeDLQ, originals kept
+  # (C-01), row status=failed for admin Retry.
+  DerivativeQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      VisibilityTimeout: 1200
+      ReceiveMessageWaitTimeSeconds: 20
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DerivativeDLQ.Arn
+        maxReceiveCount: 3
+
+  # Lets S3 send ObjectCreated events to DerivativeQueue at PR-E
+  # cutover. Scoped to this bucket + account only; creating the
+  # policy now changes no notification routing.
+  DerivativeQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref DerivativeQueue
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowS3SendMessage
+            Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt DerivativeQueue.Arn
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub "arn:aws:s3:::${BucketName}"
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  # Dead-letter queue for DerivativeQueue redrive (and future
+  # async-invoke failures). 14-day retention (SQS max) so a
+  # failed event can be inspected/replayed manually; no
+  # automatic redrive consumer. Unconditional since PR-C.
   DerivativeDLQ:
-    Condition: OpsEnabled
     Type: AWS::SQS::Queue
     Properties:
       MessageRetentionPeriod: 1209600
@@ -714,6 +813,27 @@ Resources:
       Period: 300
       EvaluationPeriods: 1
       Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasAlertEmail
+        - [!Ref AlertTopic]
+        - !Ref AWS::NoValue
+
+  DerivativeQueueAgeAlarm:
+    Condition: OpsEnabled
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Derivative queue oldest message age high
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt DerivativeQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 900
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions: !If
@@ -1204,12 +1324,19 @@ Outputs:
   DerivativeFunctionName:
     Description: Derivative (preview builder) Lambda function name.
     Value: !Ref DerivativeFunction
+  DerivativeQueueArn:
+    Description: >-
+      PR-C derivative work queue (S3 cutover is PR-E; until then
+      S3 notifications still invoke DerivativeFunction directly).
+    Value: !GetAtt DerivativeQueue.Arn
+  DerivativeQueueUrl:
+    Description: Derivative queue URL (PR-D enqueue/sweeper).
+    Value: !Ref DerivativeQueue
   DerivativeDLQArn:
-    Condition: OpsEnabled
     Description: >-
       Derivative dead-letter queue. Check depth after deploys /
-      expiry runs; messages here are async invocations that
-      exhausted Lambda retries.
+      bulk uploads; messages here exhausted queue redrive
+      (maxReceiveCount 3) or async Lambda retries.
     Value: !GetAtt DerivativeDLQ.Arn
   FrontendUrl:
     Description: Frontend origin wired into API CORS and FRONTEND_URL.
