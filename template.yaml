@@ -211,7 +211,6 @@ Resources:
         # Single origin, from the FrontendUrl parameter only.
         AllowOrigins:
           - !Ref FrontendUrl
-          - https://dknott.dknottphotography.in
         AllowMethods:
           - GET
           - POST

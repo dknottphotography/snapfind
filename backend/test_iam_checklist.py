@@ -278,6 +278,35 @@ class IamChecklistTest(unittest.TestCase):
         self.assertIn('unittest discover', self.workflow)
         self.assertIn('"snapfind/events/"', self.workflow)
 
+    def test_http_api_cors_origin_is_frontend_url_ref_only(self):
+        # API Gateway rejects duplicate AllowOrigins. The workflow
+        # override and template default resolve FrontendUrl to the
+        # same origin, so AllowOrigins must contain only the Ref,
+        # never that origin again as a literal.
+        match = re.search(
+            r"(?m)^        AllowOrigins:\n"
+            r"((?:^          - .+\n)+)"
+            r"^        AllowMethods:",
+            self.template)
+        self.assertIsNotNone(match, "HttpApi AllowOrigins not found")
+        origins = re.findall(r"^          - (.+)$", match.group(1),
+                             re.M)
+        self.assertEqual(origins, ["!Ref FrontendUrl"])
+
+        default = re.search(
+            r"(?m)^  FrontendUrl:\n(?:^    .*\n)*?"
+            r"^    Default: (\S+)$", self.template)
+        self.assertIsNotNone(default, "FrontendUrl default not found")
+        workflow_value = re.search(
+            r'"FrontendUrl=([^"]+)"', self.workflow)
+        self.assertIsNotNone(workflow_value,
+                             "workflow FrontendUrl override not found")
+        self.assertEqual(workflow_value.group(1), default.group(1))
+        self.assertNotIn(default.group(1), origins)
+        resolved = [default.group(1) if origin == "!Ref FrontendUrl"
+                    else origin for origin in origins]
+        self.assertEqual(len(resolved), len(set(resolved)), resolved)
+
 
 class Phase1KnownGapsTest(unittest.TestCase):
     """Explicit expected failures: closing a gap must update this
