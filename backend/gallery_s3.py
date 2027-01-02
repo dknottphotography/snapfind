@@ -125,7 +125,9 @@ def stamp_derivative_state(media, printed):
     version = int(getattr(media, "derivative_version", 0) or 0) + 1
     old = [getattr(media, "s3_preview_key", None),
            getattr(media, "s3_full_key", None),
-           getattr(media, "s3_thumb_key", None)]
+           getattr(media, "s3_thumb_key", None),
+           getattr(media, "s3_preview_webp_key", None),
+           getattr(media, "s3_thumb_webp_key", None)]
     media.derivative_version = version
     media.wm_printed = bool(printed)
     media.wm_state_version = LOGO_STATE_VERSION
@@ -135,9 +137,17 @@ def stamp_derivative_state(media, printed):
         media.s3_full_key = _versioned_key(media.s3_full_key, version)
     if getattr(media, "s3_thumb_key", None):
         media.s3_thumb_key = _versioned_key(media.s3_thumb_key, version)
+    if getattr(media, "s3_preview_webp_key", None):
+        media.s3_preview_webp_key = _versioned_key(
+            media.s3_preview_webp_key, version)
+    if getattr(media, "s3_thumb_webp_key", None):
+        media.s3_thumb_webp_key = _versioned_key(
+            media.s3_thumb_webp_key, version)
     return [k for k in old if k and k not in (
         media.s3_preview_key, media.s3_full_key,
-        getattr(media, "s3_thumb_key", None))]
+        getattr(media, "s3_thumb_key", None),
+        getattr(media, "s3_preview_webp_key", None),
+        getattr(media, "s3_thumb_webp_key", None))]
 
 
 def delete_keys_best_effort(keys):
@@ -374,6 +384,8 @@ PREVIEW_MAX = (900, 900)
 THUMB_MAX = (400, 400)  # masonry grid tile; preview stays 900px
 THUMB_QUALITY = 80
 JPEG_QUALITY = 88
+WEBP_PREVIEW_QUALITY = 82
+WEBP_THUMB_QUALITY = 80
 WATERMARK_OPACITY = 0.85  # legacy/default when no per-photo opacity
 WATERMARK_OPACITY_MIN = 0.10
 WATERMARK_OPACITY_MAX = 1.0
@@ -549,6 +561,12 @@ def _put_bytes(client, key: str, data: bytes, content_type: str,
     kwargs = {}
     if tier:
         kwargs["Tagging"] = f"moments-tier={tier}"
+    # Versioned derivative keys are immutable by construction (a
+    # regeneration rotates -vN), so browsers/CDN may cache them for
+    # a year. Unversioned legacy/regenerate-in-place keys keep the
+    # short presigned response cache only.
+    if tier in ("preview", "full") and "-v" in key:
+        kwargs["CacheControl"] = "private, max-age=31536000, immutable"
     client.put_object(
         Bucket=bucket_name(), Key=key, Body=data,
         ContentType=content_type, **kwargs,
@@ -1409,6 +1427,69 @@ def _put_thumb_best_effort(client, thumb_key, preview_bytes):
         return None
 
 
+def webp_key_for_jpeg(key):
+    """Deterministic WebP sibling key for a JPEG derivative key."""
+    if not key:
+        return None
+    if key.lower().endswith(".jpg"):
+        return key[:-4] + ".webp"
+    if key.lower().endswith(".jpeg"):
+        return key[:-5] + ".webp"
+    return None
+
+
+def make_webp_derivative(image_bytes: bytes, quality: int,
+                         max_size=None) -> bytes:
+    """WebP display copy from a watermarked JPEG derivative.
+
+    Encoding from the already-watermarked preview guarantees the
+    WebP and JPEG fallbacks show identical logo/edit state.
+    """
+    from PIL import Image
+
+    img = _to_rgb(Image.open(io.BytesIO(image_bytes)))
+    img.info.clear()
+    if max_size:
+        img.thumbnail(max_size, Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="WEBP", quality=quality, method=4)
+    return buf.getvalue()
+
+
+def _put_webp_best_effort(client, key, image_bytes, quality,
+                          max_size=None):
+    """Write one WebP copy; return key or None. Best-effort: WebP
+    is a speed optimisation, never a reason to fail a ready photo
+    whose JPEG derivatives are already safely stored."""
+    if not key:
+        return None
+    try:
+        _put_bytes(
+            client, key,
+            make_webp_derivative(image_bytes, quality, max_size),
+            "image/webp", tier="preview")
+        return key
+    except Exception as exc:
+        log_exception("webp_derivative_failed", exc)
+        return None
+
+
+def put_webp_variants(client, media, preview_bytes) -> None:
+    """Write preview+thumb WebP siblings and stamp their keys.
+
+    Keys derive from the current (versioned) JPEG keys, so a
+    regeneration rotates WebP URLs together with JPEG URLs.
+    """
+    media.s3_preview_webp_key = _put_webp_best_effort(
+        client, webp_key_for_jpeg(getattr(media, "s3_preview_key", None)),
+        preview_bytes, WEBP_PREVIEW_QUALITY)
+    thumb_jpeg_key = getattr(media, "s3_thumb_key", None) or \
+        thumb_key_for_preview(getattr(media, "s3_preview_key", None))
+    media.s3_thumb_webp_key = _put_webp_best_effort(
+        client, webp_key_for_jpeg(thumb_jpeg_key), preview_bytes,
+        WEBP_THUMB_QUALITY, THUMB_MAX)
+
+
 def _jpeg_size(data: bytes):
     try:
         from PIL import Image
@@ -1521,12 +1602,22 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
                 client, thumb_key, preview_bytes)
             if thumb_key:
                 uploaded.append(thumb_key)
+            from types import SimpleNamespace
+            _webp_media = SimpleNamespace(
+                s3_preview_key=preview_key, s3_thumb_key=thumb_key)
+            put_webp_variants(client, _webp_media, preview_bytes)
+            for _k in (_webp_media.s3_preview_webp_key,
+                       _webp_media.s3_thumb_webp_key):
+                if _k:
+                    uploaded.append(_k)
             pw, ph = _jpeg_size(preview_bytes)
             return {
                 "s3_key": original_key,
                 "s3_preview_key": preview_key,
                 "s3_full_key": full_key,
                 "s3_thumb_key": thumb_key,
+                "s3_preview_webp_key": _webp_media.s3_preview_webp_key,
+                "s3_thumb_webp_key": _webp_media.s3_thumb_webp_key,
                 "wm_variant": variant,
                 "has_logo": has_logo,
                 "logo_score": 0.0,
@@ -1583,6 +1674,8 @@ def upload_media(file_storage, media_type: str, gallery_slug: str,
             "s3_preview_key": result_preview_key,
             "s3_full_key": None,
             "s3_thumb_key": None,
+            "s3_preview_webp_key": None,
+            "s3_thumb_webp_key": None,
             "wm_variant": None,
             "poster_status": "ready" if result_preview_key else "none",
         }
@@ -1625,8 +1718,12 @@ def regenerate_derivatives(original_key: str, preview_key: str,
     try:
         _put_bytes(client, preview_key, preview_bytes, "image/jpeg", tier="preview")
         _put_bytes(client, full_key, full_bytes, "image/jpeg", tier="full")
-        _put_thumb_best_effort(
+        _thumb_key = _put_thumb_best_effort(
             client, thumb_key or thumb_key_for_preview(preview_key),
+            preview_bytes)
+        from types import SimpleNamespace
+        put_webp_variants(client, SimpleNamespace(
+            s3_preview_key=preview_key, s3_thumb_key=_thumb_key),
             preview_bytes)
     except Exception as exc:
         raise GalleryStorageError(
@@ -1985,7 +2082,7 @@ def presigned_url(key: str, download_filename: str = None,
     ctype = content_type_for(key)
     if ctype:
         params["ResponseContentType"] = ctype
-    params["ResponseCacheControl"] = "private, max-age=3600"
+    params["ResponseCacheControl"] = "private, max-age=3600, immutable"
     if download_filename:
         safe = _safe_filename(download_filename)
         params["ResponseContentDisposition"] = (
@@ -2018,11 +2115,15 @@ def build_keys(media_id: str, filename: str, media_type: str,
         "s3_preview_key": None,
         "s3_full_key": None,
         "s3_thumb_key": None,
+        "s3_preview_webp_key": None,
+        "s3_thumb_webp_key": None,
     }
     if media_type == "photo":
         keys["s3_preview_key"] = f"previews/{middle}{media_id}-{stem}-preview.jpg"
         keys["s3_full_key"] = f"previews/{middle}{media_id}-{stem}-full.jpg"
         keys["s3_thumb_key"] = f"previews/{middle}{media_id}-{stem}-thumb.jpg"
+        keys["s3_preview_webp_key"] = webp_key_for_jpeg(keys["s3_preview_key"])
+        keys["s3_thumb_webp_key"] = webp_key_for_jpeg(keys["s3_thumb_key"])
     else:
         keys["s3_preview_key"] = f"previews/{middle}{media_id}-{stem}-poster.jpg"
     return keys
@@ -2303,6 +2404,7 @@ def generate_derivatives(media, logo_bytes_by_variant=None) -> str:
             getattr(media, "s3_thumb_key", None)
             or thumb_key_for_preview(media.s3_preview_key),
             preview_bytes)
+        put_webp_variants(client, media, preview_bytes)
         delete_keys_best_effort(_old_keys)
         media.width, media.height = _jpeg_size(preview_bytes)
         return variant

@@ -30,7 +30,9 @@ def _cleanup_deleted_original(key, item=None):
     keys = [key]
     if item is not None:
         keys.extend([item.s3_preview_key, item.s3_full_key,
-                     getattr(item, "s3_thumb_key", None)])
+                     getattr(item, "s3_thumb_key", None),
+                     getattr(item, "s3_preview_webp_key", None),
+                     getattr(item, "s3_thumb_webp_key", None)])
     # Derive preview/full/thumb/poster from original key layout:
     # originals/galleries/<slug>/[sub/]<id>-<filename>
     try:
@@ -38,9 +40,11 @@ def _cleanup_deleted_original(key, item=None):
         directory, _, name = rest.rpartition("/")
         media_id, _, filename = name.partition("-")
         stem = filename.rsplit(".", 1)[0] or "file"
-        for suffix in ("preview", "full", "thumb", "poster"):
+        for suffix in ("preview", "full", "thumb", "poster",
+                       "preview.webp", "thumb.webp"):
+            ext = "" if suffix.endswith(".webp") else ".jpg"
             keys.append(
-                f"previews/{directory}/{media_id}-{stem}-{suffix}.jpg")
+                f"previews/{directory}/{media_id}-{stem}-{suffix}{ext}")
     except Exception:
         pass
     try:
@@ -56,7 +60,9 @@ def _cleanup_deleted_derivatives(item):
         gallery_s3.delete_media([
             item.s3_preview_key, item.s3_full_key,
             getattr(item, "s3_thumb_key", None)
-            or gallery_s3.thumb_key_for_preview(item.s3_preview_key)])
+            or gallery_s3.thumb_key_for_preview(item.s3_preview_key),
+            getattr(item, "s3_preview_webp_key", None),
+            getattr(item, "s3_thumb_webp_key", None)])
     except Exception as exc:
         log_exception("deleted_derivative_cleanup_failed", exc,
                       media_id=item.id)
@@ -199,6 +205,10 @@ def _process_gallery_media(store, item, force=False):
                 getattr(item, "logo_needs_review", False)),
             "poster_status": getattr(item, "poster_status", "") or "",
             "s3_thumb_key": getattr(item, "s3_thumb_key", None),
+            "s3_preview_webp_key": getattr(
+                item, "s3_preview_webp_key", None),
+            "s3_thumb_webp_key": getattr(
+                item, "s3_thumb_webp_key", None),
             "width": int(getattr(item, "width", 0) or 0),
             "height": int(getattr(item, "height", 0) or 0),
             "content_sha256": getattr(item, "content_sha256", "") or "",

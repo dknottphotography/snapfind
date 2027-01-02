@@ -18,6 +18,7 @@ import MasonryGrid, { mediaHeightRatio, useLearnedRatios } from "../components/M
 import { AlbumLogoPanel, FreeCropOverlay, FULL_CROP, logoState, normalizeCrop } from "../components/AlbumLogoCrop";
 import UploadWatermarkPanel from "../components/UploadWatermarkPanel";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
+import ResponsivePhoto from "../components/ResponsivePhoto";
 import { resolveGalleryTheme, GALLERY_THEMES } from "../components/galleryThemes";
 import { IconRefresh, IconTrash, IconCheck, IconSliders, IconPalette, IconShare, IconChevronRight, IconLock, IconPlus, IconUpload, IconEye, IconEyeOff, IconSearch, IconX, IconImage, IconQr, IconUsers, IconWhatsApp, IconMenu } from "../components/icons";
 import {
@@ -3842,11 +3843,14 @@ export default function AdminPage() {
                                 className="block aspect-[4/3] h-auto min-h-[80px] w-full cursor-pointer bg-[var(--admin-hover)] object-cover outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)]"
                               />
                             ) : (
-                              <img
+                              <ResponsivePhoto
+                                item={brokenPreviewIds.has(m.id) && m.clean_url
+                                  ? { thumb_url: m.clean_url }
+                                  : m}
                                 tabIndex={0}
                                 role="button"
-                                aria-label={`${selectMode ? "Select" : "Open"} photo ${m.filename}`}
-                                aria-pressed={selectMode ? selectedMedia.includes(m.id) : undefined}
+                                ariaLabel={`${selectMode ? "Select" : "Open"} photo ${m.filename}`}
+                                ariaPressed={selectMode ? selectedMedia.includes(m.id) : undefined}
                                 onKeyDown={(e) => {
                                   if (e.key !== "Enter" && e.key !== " ") return;
                                   e.preventDefault();
@@ -3856,7 +3860,6 @@ export default function AdminPage() {
                                 onClick={() => selectMode
                                   ? setSelectedMedia((sel) => sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])
                                   : setViewerIndex(mediaIdx)}
-                                src={brokenPreviewIds.has(m.id) && m.clean_url ? m.clean_url : (m.thumb_url || m.display_url || m.url)}
                                 alt={m.filename}
                                 width={m.width || undefined}
                                 height={m.height || undefined}
@@ -3864,8 +3867,6 @@ export default function AdminPage() {
                                 style={brokenPreviewIds.has(m.id) ? undefined : { aspectRatio: `1 / ${mediaHeightRatio(m, mediaRatios)}` }}
                                 onError={() => handlePreviewError(m)}
                                 className={`block w-full cursor-pointer bg-[var(--admin-hover)] object-contain outline-none focus-visible:ring-4 focus-visible:ring-[var(--ws-accent)] ${brokenPreviewIds.has(m.id) ? "aspect-[4/3] min-h-[80px]" : "h-auto min-h-[80px]"}`}
-                                loading="lazy"
-                                decoding="async"
                               />
                             )}
                             {selectMode && (

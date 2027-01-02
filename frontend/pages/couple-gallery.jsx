@@ -11,6 +11,7 @@ import ShareSheet from "../components/ShareSheet";
 import CoverImage from "../components/CoverImage";
 import MasonryGrid, { mediaHeightRatio, useLearnedRatios } from "../components/MasonryGrid";
 import ViewerImage, { preloadViewerNeighbours } from "../components/ViewerImage";
+import ResponsivePhoto from "../components/ResponsivePhoto";
 import BrandingLogo from "../components/BrandingLogo";
 import { IconShare } from "../components/icons";
 import {
@@ -1524,7 +1525,7 @@ function Masonry({ items, theme, onOpen, animateKey = "" }) {
         animateKey={animateKey}
         breakpoints={[[1024, 5], [640, 4], [0, 2]]}
         heights={visible.map((item) => mediaHeightRatio(item, ratios))}>
-        {visible.map((item) => (
+        {visible.map((item, itemIndex) => (
           <div
             key={item.id}
             className="group relative block w-full overflow-hidden rounded-[10px]"
@@ -1558,15 +1559,15 @@ function Masonry({ items, theme, onOpen, animateKey = "" }) {
                   </span>
                 </span>
               ) : (
-                <img
-                  src={item.thumb_url || item.display_url || item.url}
+                <ResponsivePhoto
+                  item={item}
                   alt={item.filename}
                   width={item.width || undefined}
                   height={item.height || undefined}
                   onLoad={(e) => learnRatio(item, e)}
                   style={{ aspectRatio: `1 / ${mediaHeightRatio(item, ratios)}` }}
                   className="block w-full bg-[#FAF7F2] object-contain transition duration-500 group-hover:scale-[1.02]"
-                  loading="lazy" decoding="async"
+                  priority={itemIndex < 8}
                 />
               )}
             </button>

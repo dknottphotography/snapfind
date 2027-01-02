@@ -29,7 +29,7 @@ class FakeS3:
         self.objects = {}  # key -> (bytes, content_type)
         self.tags = {}
 
-    def put_object(self, Bucket, Key, Body, ContentType=None, Tagging=None):
+    def put_object(self, Bucket, Key, Body, ContentType=None, Tagging=None, CacheControl=None):
         data = Body.read() if hasattr(Body, "read") else Body
         self.objects[Key] = (data, ContentType)
         if Tagging:

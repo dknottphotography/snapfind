@@ -131,6 +131,9 @@ def build_event_keys(media_id: str, filename: str, event_slug: str) -> dict:
         "s3_key": f"{base}/originals/{media_id}-{safe_name}",
         "s3_preview_key": f"{base}/previews/{media_id}-{stem}-preview.jpg",
         "s3_full_key": f"{base}/full/{media_id}-{stem}-full.jpg",
+        "s3_thumb_key": f"{base}/previews/{media_id}-{stem}-thumb.jpg",
+        "s3_preview_webp_key": f"{base}/previews/{media_id}-{stem}-preview.webp",
+        "s3_thumb_webp_key": f"{base}/previews/{media_id}-{stem}-thumb.webp",
     }
 
 
@@ -363,6 +366,12 @@ def process_event_media(store, event, media, force_reindex: bool = False):
                           "image/jpeg", tier="preview")
     gallery_s3._put_bytes(client, media.s3_full_key, full_bytes,
                           "image/jpeg", tier="full")
+    media.s3_thumb_key = gallery_s3._put_thumb_best_effort(
+        client,
+        getattr(media, "s3_thumb_key", None)
+        or gallery_s3.thumb_key_for_preview(media.s3_preview_key),
+        preview_bytes)
+    gallery_s3.put_webp_variants(client, media, preview_bytes)
     gallery_s3.delete_keys_best_effort(_old_keys)
     media.wm_variant = variant
     media.status = "ready"
@@ -424,6 +433,11 @@ def process_event_media(store, event, media, force_reindex: bool = False):
             getattr(media, "derivative_version", 0) or 0),
         "s3_preview_key": media.s3_preview_key,
         "s3_full_key": media.s3_full_key,
+        "s3_thumb_key": getattr(media, "s3_thumb_key", None),
+        "s3_preview_webp_key": getattr(
+            media, "s3_preview_webp_key", None),
+        "s3_thumb_webp_key": getattr(
+            media, "s3_thumb_webp_key", None),
         "logo_position": getattr(media, "logo_position", "") or "",
         "logo_needs_review": bool(getattr(media, "logo_needs_review", False)),
         "content_sha256": getattr(media, "content_sha256", "") or "",
@@ -435,7 +449,10 @@ def process_event_media(store, event, media, force_reindex: bool = False):
         if current is None or current.status == "deleting":
             try:
                 gallery_s3.delete_media([
-                    media.s3_preview_key, media.s3_full_key])
+                    media.s3_preview_key, media.s3_full_key,
+                    getattr(media, "s3_thumb_key", None),
+                    getattr(media, "s3_preview_webp_key", None),
+                    getattr(media, "s3_thumb_webp_key", None)])
             except Exception as cleanup_exc:
                 log_exception("deleted_event_derivative_cleanup_failed",
                               cleanup_exc, media_id=media.id)
@@ -480,7 +497,10 @@ def process_event_object(store, key: str) -> dict:
     if media.status == "deleting":
         try:
             gallery_s3.delete_media([
-                media.s3_key, media.s3_preview_key, media.s3_full_key])
+                media.s3_key, media.s3_preview_key, media.s3_full_key,
+            getattr(media, "s3_thumb_key", None),
+            getattr(media, "s3_preview_webp_key", None),
+            getattr(media, "s3_thumb_webp_key", None)])
         except Exception as exc:
             log_exception("deleted_event_original_cleanup_failed", exc,
                           media_id=media.id)
@@ -625,7 +645,10 @@ def delete_event_everything(store, event) -> dict:
                 "collection_error": collection_error, "deleted": False}
     keys = []
     for item in media:
-        keys.extend([item.s3_key, item.s3_preview_key, item.s3_full_key])
+        keys.extend([item.s3_key, item.s3_preview_key, item.s3_full_key,
+                         getattr(item, "s3_thumb_key", None),
+                         getattr(item, "s3_preview_webp_key", None),
+                         getattr(item, "s3_thumb_webp_key", None)])
     orphans, sweep_ok = _delete_prefix_objects(event.slug)
     # Prefix purge covers the known keys; per-key parallel delete
     # only mops up legacy keys outside the event prefix.
