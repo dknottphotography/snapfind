@@ -266,6 +266,10 @@ Resources:
           EVENT_MEDIA_TABLE: !Ref EventMediaTable
           RATE_LIMIT_TABLE: !Ref RateLimitsTable
           DERIVATIVE_FUNCTION_NAME: !Ref DerivativeFunction
+          # PR-D: reprocess/logo-repair enqueue via SQS when set;
+          # direct invoke remains the fallback (ZIP/purge/reindex
+          # always direct).
+          DERIVATIVE_QUEUE_URL: !Ref DerivativeQueue
           # Server-side ZIP objects under exports/ live this long
           # (bucket lifecycle expires them; presigned links are 1 h).
           ZIP_EXPORT_TTL_SECONDS: "86400"
@@ -376,7 +380,7 @@ Resources:
             - Sid: SqsEnqueueDerivative
               # PR-D: reprocess/repair enqueue via DerivativeQueue
               # instead of direct invoke (MaximumConcurrency only
-              # caps SQS pollers). No code sends yet in PR-C.
+              # caps SQS pollers).
               Effect: Allow
               Action: sqs:SendMessage
               Resource: !GetAtt DerivativeQueue.Arn
@@ -514,7 +518,7 @@ Resources:
           MEDIA_TABLE: !Ref MediaTable
           EVENTS_TABLE: !Ref EventsTable
           EVENT_MEDIA_TABLE: !Ref EventMediaTable
-          # PR-D sweeper/requeue target; PR-C code does not send yet.
+          # PR-D sweeper/requeue target.
           DERIVATIVE_QUEUE_URL: !Ref DerivativeQueue
           EVENTS_FACE_THRESHOLD: !Ref EventsFaceThreshold
           EVENTS_SEARCH_CAP_DEFAULT: !Ref EventsSearchCapDefault
@@ -568,6 +572,8 @@ Resources:
               # UpdateItem = field-level status writes (conditional,
               # never resurrects a deleted record). Query on the
               # gallery index = bulk ZIP selection re-derived here.
+              # Scan = PR-D sweeper stale-row scan (Phase 2 GSI
+              # replaces it later).
               Effect: Allow
               Action:
                 - dynamodb:GetItem
@@ -575,6 +581,7 @@ Resources:
                 - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
                 - dynamodb:BatchWriteItem
+                - dynamodb:Scan
               Resource: !GetAtt MediaTable.Arn
             - Sid: DynamoMediaGalleryIndex
               Effect: Allow
@@ -593,6 +600,7 @@ Resources:
                 - dynamodb:BatchWriteItem
               Resource: !GetAtt EventsTable.Arn
             - Sid: DynamoEventMedia
+              # Scan = PR-D sweeper stale-row scan (see DynamoMedia).
               Effect: Allow
               Action:
                 - dynamodb:GetItem
@@ -600,6 +608,7 @@ Resources:
                 - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
                 - dynamodb:Query
+                - dynamodb:Scan
               Resource:
                 - !GetAtt EventMediaTable.Arn
                 - !Sub "${EventMediaTable.Arn}/index/*"
@@ -705,6 +714,17 @@ Resources:
           Properties:
             Schedule: rate(1 day)
             Description: Delete expired SnapFind events (S3+DynamoDB+faces)
+            Enabled: true
+        # PR-D stuck-upload sweeper: requeue stale uploaded/
+        # processing rows (bounded 50/run, 15-min cooldown, only
+        # landed originals, never deletes) through DerivativeQueue.
+        # Input marker dispatches before generic aws.events expiry.
+        DerivativeSweeper:
+          Type: Schedule
+          Properties:
+            Schedule: rate(10 minutes)
+            Description: Requeue stale derivative processing via SQS
+            Input: '{"sweeper": true}'
             Enabled: true
         # PR-C: SQS consumer, NO cutover yet. S3 notifications
         # still invoke this function directly (PR-E switches both

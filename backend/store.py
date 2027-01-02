@@ -572,6 +572,7 @@ class EventMedia:
     content_sha256: str = ""
     perceptual_hash: str = ""
     duplicate_confirmed: bool = False
+    reprocess_queued_at: str = None  # sweeper/requeue claim (ISO UTC)
     size_bytes: int = 0  # declared upload size, for storage quotas
     wm_variant: str = None
     has_logo: bool = False
@@ -786,6 +787,9 @@ class MemoryStore:
                                     if hasattr(r, k)}) for r in rows]
         return _sort_gallery_media(rows)
     def delete_media(self, mid): self._delete("media", mid)
+    def list_all_media(self):
+        return sorted(self._data["media"].values(),
+                      key=lambda r: r.created_at)
 
     # events
     def put_event(self, e): return self._put("events", e)
@@ -816,6 +820,9 @@ class MemoryStore:
         rows = self._find("event_media", "event_id", event_id)
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def delete_event_media(self, mid): self._delete("event_media", mid)
+    def list_all_event_media(self):
+        return sorted(self._data["event_media"].values(),
+                      key=lambda r: r.created_at)
 
     # rate limiting (fixed window; DynamoDB TTL table in production)
     def rate_limit_retry_after(self, key, limit):
@@ -1221,6 +1228,8 @@ class DynamoStore:
                            gallery_id, fields=fields)
         return _sort_gallery_media(rows)
     def delete_media(self, mid): self._delete("media", mid)
+    def list_all_media(self):
+        return sorted(self._scan("media"), key=lambda r: r.created_at)
 
     # events
     def put_event(self, e): return self._put("events", e)
@@ -1267,6 +1276,9 @@ class DynamoStore:
         rows = self._query("event_media", "event-index", "event_id", event_id)
         return sorted(rows, key=lambda r: r.created_at, reverse=True)
     def delete_event_media(self, mid): self._delete("event_media", mid)
+    def list_all_event_media(self):
+        return sorted(self._scan("event_media"),
+                      key=lambda r: r.created_at)
 
     # rate limiting: moments-rate-limits (PK id = HMAC(key) under the
     # server secret, so raw IPs/emails/slugs are never stored and the

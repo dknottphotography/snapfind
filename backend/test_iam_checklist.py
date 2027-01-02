@@ -11,12 +11,9 @@ Shared modules (store.py, gallery_s3.py, events_service.py) are
 imported by both functions, but not every code path runs in both.
 Paths that provably run in only one function are listed in
 KNOWN_SINGLE_FUNCTION_PATHS with the reason; anything else missing
-from a function's policy fails the suite. Remaining Phase 1 gaps
-(sweeper Scan PR-D) are expectedFailure
-tests below: they are explicit, named, and will turn into
-unexpected successes (suite failure) when the gap is closed, so
-the allowlist cannot silently rot. PR-C (SQS queue) closed its
-gap and is a permanent guard in IamChecklistTest.
+from a function's policy fails the suite. PR-C (SQS queue) and
+PR-D (enqueue + sweeper) closed their Phase 1 gaps and are
+permanent guards in IamChecklistTest.
 """
 import ast
 import os
@@ -362,31 +359,32 @@ class IamChecklistTest(unittest.TestCase):
                     else origin for origin in origins]
         self.assertEqual(len(resolved), len(set(resolved)), resolved)
 
-
-class Phase1KnownGapsTest(unittest.TestCase):
-    """Explicit expected failures: closing a gap must update this
-    file in the same PR (unexpected success fails the suite)."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.template = _template()
-        cls.api = _function_section(cls.template, "ApiFunction",
-                                    "DerivativeFunction")
-        cls.derivative = _function_section(
-            cls.template, "DerivativeFunction", "DerivativeDLQ")
-        with open(os.path.join(
-                ROOT, ".github", "workflows",
-                "deploy-backend.yml")) as fh:
-            cls.workflow = fh.read()
-
-    @unittest.expectedFailure
-    def test_pr_d_sweeper_scan_grant(self):
-        # PR-D sweeper scans media + event-media for stale
-        # processing/uploaded rows; DerivativeFunction has Scan
-        # only on galleries/events today.
-        for sid in ("DynamoMedia", "DynamoEventMedia"):
-            self.assertIn("dynamodb:Scan",
-                          _sid_block(self.derivative, sid))
+    def test_pr_d_enqueue_and_sweeper_contract(self):
+        # PR-D permanent guard: Api enqueue env + SendMessage,
+        # Derivative sweeper Scan on media/event-media + queue
+        # send, 10-minute sweeper schedule with marker input, and
+        # still no S3 notification cutover (PR-E).
+        self.assertIn("DERIVATIVE_QUEUE_URL: !Ref DerivativeQueue",
+                      self.api)
+        self.assertIn("DERIVATIVE_QUEUE_URL: !Ref DerivativeQueue",
+                      self.derivative)
+        api_send = _sid_block(self.api, "SqsEnqueueDerivative")
+        self.assertIn("sqs:SendMessage", api_send)
+        self.assertIn("DerivativeQueue.Arn", api_send)
+        for sid, table in (("DynamoMedia", "MediaTable.Arn"),
+                           ("DynamoEventMedia",
+                            "EventMediaTable.Arn")):
+            block = _sid_block(self.derivative, sid)
+            self.assertIn("dynamodb:Scan", block, sid)
+            self.assertIn(table, block, sid)
+        send = _sid_block(self.derivative, "SqsSendDerivativeQueues")
+        self.assertIn("sqs:SendMessage", send)
+        self.assertIn("DerivativeQueue.Arn", send)
+        self.assertIn("DerivativeSweeper:", self.derivative)
+        self.assertIn("Schedule: rate(10 minutes)", self.derivative)
+        self.assertIn('Input: \'{"sweeper": true}\'',
+                      self.derivative)
+        self.assertNotIn("QueueConfigurations", self.template)
 
 
 if __name__ == "__main__":
