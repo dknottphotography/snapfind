@@ -11,7 +11,9 @@ no derivatives, no face indexing, no expiry deletion.
 Handler: derivative_handler.derivative_handler (template.yaml).
 """
 import json
+import os
 import urllib.parse
+from datetime import datetime, timedelta, timezone
 
 import events_service
 import gallery_s3
@@ -296,6 +298,192 @@ def _process_s3_records(store, records):
     return results
 
 
+
+_sqs_client = None
+
+
+def _get_sqs_client():
+    global _sqs_client
+    if _sqs_client is None:
+        import boto3
+        from botocore.config import Config as _BotoConfig
+        _sqs_client = boto3.client(
+            "sqs",
+            region_name=os.environ.get("AWS_REGION", "ap-southeast-2"),
+            config=_BotoConfig(connect_timeout=2, read_timeout=5,
+                               retries={"max_attempts": 2,
+                                        "mode": "standard"}))
+    return _sqs_client
+
+
+def _send_queue_message(payload):
+    queue_url = (os.environ.get("DERIVATIVE_QUEUE_URL") or "").strip()
+    if not queue_url:
+        raise RuntimeError("DERIVATIVE_QUEUE_URL is not set")
+    _get_sqs_client().send_message(
+        QueueUrl=queue_url, MessageBody=json.dumps(payload))
+
+
+def _parse_stamp(raw):
+    try:
+        stamp = datetime.fromisoformat(str(raw))
+    except (TypeError, ValueError):
+        return None
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone(timezone.utc).replace(tzinfo=None)
+    return stamp
+
+
+def _sweeper_candidates(store, now):
+    """Stale uploaded/processing rows, oldest first.
+
+    Stale = created/queued stamp at least 10 minutes old.
+    Cooldown = reprocess_queued_at within 15 minutes is never
+    requeued, so a queued bulk burst drains through SQS instead
+    of the sweeper piling duplicate messages on top of it.
+    """
+    candidates = []
+    for kind, rows in (("media", store.list_all_media()),
+                       ("event_media", store.list_all_event_media())):
+        for item in rows or []:
+            if getattr(item, "status", None) not in (
+                    "uploaded", "processing"):
+                continue
+            queued = _parse_stamp(
+                getattr(item, "reprocess_queued_at", None))
+            if queued is not None and \
+                    now - queued < timedelta(minutes=15):
+                continue
+            stamp = queued or _parse_stamp(
+                getattr(item, "created_at", None))
+            if stamp is None or now - stamp < timedelta(minutes=10):
+                continue
+            candidates.append((stamp, kind, item))
+    candidates.sort(key=lambda entry: entry[0])
+    return candidates
+
+
+def run_sweeper(store, now=None):
+    """PR-D stuck-upload sweeper (bounded, never deletes).
+
+    Requeues at most 50 stale uploaded/processing rows per run
+    through DerivativeQueue, only when the original object has
+    actually landed in S3. Missing/transient-check rows are
+    left untouched (originals/rows never deleted here, C-01);
+    the claim stamp is written before enqueue and reverted if
+    the send fails, so the next run can retry after cooldown.
+    """
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    summary = {"scanned_candidates": 0, "requeued": 0,
+               "skipped_missing_original": 0,
+               "skipped_check_failed": 0, "skipped_parent_gone": 0,
+               "enqueue_failed": 0}
+    if not (os.environ.get("DERIVATIVE_QUEUE_URL") or "").strip():
+        summary["skipped_no_queue"] = True
+        return summary
+    candidates = _sweeper_candidates(store, now)
+    summary["scanned_candidates"] = len(candidates)
+    for _stamp, kind, item in candidates:
+        if summary["requeued"] >= 50:
+            break
+        # Parent tombstone/expiry owns deletion; never resurrect.
+        if kind == "media":
+            gallery = store.get_gallery(item.gallery_id)
+            if gallery is None or \
+                    getattr(gallery, "status", "active") == "deleting":
+                summary["skipped_parent_gone"] += 1
+                continue
+        else:
+            event = store.get_event(item.event_id)
+            if event is None or \
+                    getattr(event, "status", "active") == "deleting" or \
+                    events_service.is_expired(event):
+                summary["skipped_parent_gone"] += 1
+                continue
+        try:
+            landed = bool(item.s3_key
+                          and gallery_s3.object_exists(item.s3_key))
+        except Exception as exc:
+            log_exception("sweeper_object_check_failed", exc,
+                          media_id=item.id, kind=kind)
+            summary["skipped_check_failed"] += 1
+            continue
+        if not landed:
+            summary["skipped_missing_original"] += 1
+            continue
+        previous_status = item.status
+        previous_queued = getattr(item, "reprocess_queued_at", None)
+        now_iso = now.isoformat()
+        claimed = store.update_fields(
+            kind, item.id,
+            {"status": "processing",
+             "reprocess_queued_at": now_iso},
+            expected={"status": previous_status})
+        if not claimed:
+            continue
+        payload = ({"type": "reprocess_media",
+                    "media_id": str(item.id), "force": False}
+                   if kind == "media" else
+                   {"type": "event_media",
+                    "event_id": str(item.event_id),
+                    "media_id": str(item.id)})
+        try:
+            _send_queue_message(payload)
+        except Exception as exc:
+            log_exception("sweeper_enqueue_failed", exc,
+                          media_id=item.id, kind=kind)
+            summary["enqueue_failed"] += 1
+            try:
+                store.update_fields(
+                    kind, item.id,
+                    {"status": previous_status,
+                     "reprocess_queued_at": previous_queued},
+                    expected={"status": "processing",
+                              "reprocess_queued_at": now_iso})
+            except Exception as revert_exc:
+                log_exception("sweeper_claim_revert_failed",
+                              revert_exc, media_id=item.id, kind=kind)
+            continue
+        summary["requeued"] += 1
+    log_event("info", "derivative_sweeper",
+              summary=str(summary)[:500])
+    return summary
+
+
+def _process_custom_message(store, body):
+    """PR-D custom queue messages (reprocess/repair/sweeper).
+
+    Unknown shapes raise so the message fails toward the DLQ
+    instead of being silently dropped. Transient worker
+    failures propagate from the gallery/event workers exactly
+    as on the S3 path (attempts<3 budget, originals kept).
+    """
+    msg_type = (body or {}).get("type")
+    if msg_type == "reprocess_media" or \
+            (body or {}).get("reprocess_media_ids"):
+        ids = ([body.get("media_id")] if msg_type else
+               list(body.get("reprocess_media_ids") or [])[:50])
+        results = []
+        for media_id in ids:
+            item = store.get_media(str(media_id or ""))
+            if item is None:
+                results.append({"id": str(media_id),
+                                "status": "ignored-no-record"})
+                continue
+            results.append(_process_gallery_media(
+                store, item, force=bool(body.get("force", True))))
+        return results
+    if msg_type == "event_media":
+        item = store.get_event_media(str(body.get("media_id") or ""))
+        if item is None or \
+                item.event_id != str(body.get("event_id") or ""):
+            return [{"id": str(body.get("media_id")),
+                     "status": "ignored-no-record"}]
+        return [_process_s3_key(store, item.s3_key)]
+    raise ValueError("unknown derivative queue message type: %r"
+                     % (msg_type,))
+
+
 def _is_sqs_event(event):
     records = (event or {}).get("Records") or []
     return bool(records) and all(
@@ -308,7 +496,7 @@ def _handle_sqs_event(store, event):
     """PR-C SQS consumer (ReportBatchItemFailures).
 
     Each message body is the JSON S3 event S3 sends to the queue
-    (PR-E cutover; PR-D custom messages come later). Transient
+    (PR-E cutover) or a PR-D custom reprocess/sweeper message. Transient
     worker failure -> only that messageId in batchItemFailures,
     so SQS redelivers it (maxReceiveCount 3 -> DLQ) without
     retrying healthy siblings. Permanent failure /
@@ -325,8 +513,13 @@ def _handle_sqs_event(store, event):
             if isinstance(body, dict) and \
                     body.get("Event") == "s3:TestEvent":
                 continue
-            _process_s3_records(
-                store, (body or {}).get("Records", []))
+            if isinstance(body, dict) and (
+                    body.get("type")
+                    or body.get("reprocess_media_ids")):
+                _process_custom_message(store, body)
+            else:
+                _process_s3_records(
+                    store, (body or {}).get("Records", []))
         except Exception as exc:
             log_exception("derivative_sqs_message_failed", exc,
                           message_id=message_id)
@@ -342,6 +535,11 @@ def derivative_handler(event, context):
     # is safe via already-ready/deleting idempotency).
     if _is_sqs_event(event):
         return _handle_sqs_event(store, event)
+    # PR-D sweeper schedule carries {"sweeper": true} and also
+    # source=aws.events; it must dispatch BEFORE the generic
+    # scheduled-event expiry branch below.
+    if (event or {}).get("sweeper"):
+        return {"sweeper": run_sweeper(store)}
     # Daily EventBridge schedule (template.yaml): expire old events.
     if (event or {}).get("source") == "aws.events" or \
             (event or {}).get("detail-type") == "Scheduled Event":

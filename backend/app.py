@@ -4879,6 +4879,7 @@ def _reprocess_one_sync(item, gallery):
 
 
 _lambda_client = None
+_sqs_client = None
 
 
 def _get_lambda_client():
@@ -4919,6 +4920,52 @@ def _invoke_derivative(media_ids):
                     {"reprocess_media_ids": [media_id]}).encode())
         except Exception as exc:
             log_exception("derivative_invoke_one_failed", exc,
+                          media_id=media_id)
+            failures[media_id] = exc
+    return failures
+
+
+def _get_sqs_client():
+    """Cached SQS client with bounded timeouts (PR-D enqueue)."""
+    global _sqs_client
+    if _sqs_client is None:
+        import boto3
+        from botocore.config import Config as _BotoConfig
+        _sqs_client = boto3.client(
+            "sqs",
+            region_name=os.environ.get("AWS_REGION", "ap-southeast-2"),
+            config=_BotoConfig(connect_timeout=2, read_timeout=5,
+                               retries={"max_attempts": 2,
+                                        "mode": "standard"}))
+    return _sqs_client
+
+
+def _enqueue_derivative(media_ids):
+    """Queue reprocess/logo-repair work (PR-D).
+
+    When DERIVATIVE_QUEUE_URL is set, one SQS message per photo
+    goes to DerivativeQueue so MaximumConcurrency caps workers
+    (direct invokes bypass the SQS poller cap). Without a queue
+    URL, fall back to the pre-PR-D direct async invoke. Returns
+    {media_id: error} for failures only, same contract as
+    _invoke_derivative. ZIP/purge/reindex stay direct invoke.
+    """
+    queue_url = (os.environ.get("DERIVATIVE_QUEUE_URL") or "").strip()
+    if not queue_url:
+        return _invoke_derivative(media_ids)
+    client = _get_sqs_client()
+    failures = {}
+    for media_id in media_ids:
+        try:
+            client.send_message(
+                QueueUrl=queue_url,
+                MessageBody=json.dumps({
+                    "type": "reprocess_media",
+                    "media_id": str(media_id),
+                    "force": True,
+                }))
+        except Exception as exc:
+            log_exception("derivative_enqueue_one_failed", exc,
                           media_id=media_id)
             failures[media_id] = exc
     return failures
@@ -4981,7 +5028,8 @@ def _queue_reprocess(items, gallery):
         queued.append(item)
     if not queued:
         return [], failures, False
-    if not os.environ.get("DERIVATIVE_FUNCTION_NAME"):
+    if not os.environ.get("DERIVATIVE_FUNCTION_NAME") and \
+            not (os.environ.get("DERIVATIVE_QUEUE_URL") or "").strip():
         done = []
         for item in queued:
             ok, error = _reprocess_one_sync(item, gallery)
@@ -5028,9 +5076,9 @@ def _queue_reprocess(items, gallery):
     if not queued:
         return [], failures, False
     try:
-        invoke_failures = _invoke_derivative([m.id for m in queued])
+        invoke_failures = _enqueue_derivative([m.id for m in queued])
     except Exception as exc:
-        # Whole-client failure (tests may stub _invoke_derivative
+        # Whole-client failure (tests may stub _enqueue_derivative
         # to raise): every queued item fails retryably, none deleted.
         log_exception("derivative_invoke_failed", exc,
                       request_id=_request_id(), queued=len(queued))
