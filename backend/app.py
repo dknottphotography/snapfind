@@ -912,7 +912,8 @@ def _gallery_media(gallery):
 MEDIA_LIST_LIGHT_FIELDS = (
     "filename", "media_type", "status", "folder", "sort_order",
     "quarantined", "processing_error", "processing_error_code",
-    "processing_attempts", "s3_preview_key", "s3_thumb_key",
+    "processing_attempts", "s3_preview_key", "s3_thumb_key", "s3_preview_webp_key",
+                    "s3_thumb_webp_key",
     "s3_full_key", "width", "height", "size_bytes", "poster_status",
     "wm_apply", "wm_printed", "wm_state_version", "logo_override",
     "wm_size", "wm_position", "wm_opacity", "derivative_version",
@@ -1607,6 +1608,7 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
     status = item.status or "ready"
     quarantined = _is_quarantined(item)
     url = display_url = download_url = thumb_url = ""
+    thumb_webp_url = display_webp_url = ""
     download_original_url = download_optimized_url = ""
     download_mode = "off"
     if quarantined:
@@ -1621,6 +1623,10 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
             thumb_key = getattr(item, "s3_thumb_key", None)
             thumb_url = (gallery_s3.presigned_url(thumb_key)
                          if thumb_key else None) or display_url
+            display_webp_url = gallery_s3.presigned_url(
+                getattr(item, "s3_preview_webp_key", None)) or ""
+            thumb_webp_url = gallery_s3.presigned_url(
+                getattr(item, "s3_thumb_webp_key", None)) or ""
             download_name = os.path.splitext(item.filename or "photo")[0] + ".jpg"
             mode = "optimized" if admin or gallery is None else (
                 getattr(gallery, "client_download", None) if role == "client"
@@ -1691,6 +1697,8 @@ def gallery_media_payload(item, admin=False, gallery=None, role="client",
         "url": url,
         "display_url": display_url,
         "thumb_url": thumb_url,
+        "thumb_webp_url": thumb_webp_url,
+        "display_webp_url": display_webp_url,
         "download_url": download_url,
         "download_mode": download_mode,
         "download_original_url": download_original_url,
@@ -4274,6 +4282,8 @@ def presign_gallery_media(gallery_id):
         item.s3_preview_key = keys["s3_preview_key"]
         item.s3_full_key = keys["s3_full_key"]
         item.s3_thumb_key = keys.get("s3_thumb_key")
+        item.s3_preview_webp_key = keys.get("s3_preview_webp_key")
+        item.s3_thumb_webp_key = keys.get("s3_thumb_webp_key")
         upload = _upload_payload(
             item, filename, content_type, client_index)
         if not upload:
@@ -4432,13 +4442,16 @@ def complete_gallery_media(gallery_id):
                     "logo_score", "wm_printed", "wm_state_version",
                     "derivative_version", "s3_preview_key",
                     "s3_full_key", "width", "height",
-                    "processing_attempts", "s3_thumb_key",
+                    "processing_attempts", "s3_thumb_key", "s3_preview_webp_key",
+                    "s3_thumb_webp_key",
                     "content_sha256", "perceptual_hash"):
                 fresh = store().get_media(media_id)
                 if fresh is None or fresh.status == "deleting":
                     gallery_s3.delete_media([
                         item.s3_preview_key, item.s3_full_key,
-                        getattr(item, "s3_thumb_key", None)])
+                        getattr(item, "s3_thumb_key", None),
+                        getattr(item, "s3_preview_webp_key", None),
+                        getattr(item, "s3_thumb_webp_key", None)])
                     errors.append(
                         f"{item.filename}: deleted — upload discarded.")
                     continue
@@ -4551,6 +4564,8 @@ def upload_gallery_media(gallery_id):
         item.s3_preview_key = keys["s3_preview_key"]
         item.s3_full_key = keys["s3_full_key"]
         item.s3_thumb_key = keys.get("s3_thumb_key")
+        item.s3_preview_webp_key = keys.get("s3_preview_webp_key")
+        item.s3_thumb_webp_key = keys.get("s3_thumb_webp_key")
         store().put_media(item)
         try:
             up = gallery_s3.upload_media(
@@ -4581,6 +4596,8 @@ def upload_gallery_media(gallery_id):
         item.s3_preview_key = up.get("s3_preview_key")
         item.s3_full_key = up.get("s3_full_key")
         item.s3_thumb_key = up.get("s3_thumb_key")
+        item.s3_preview_webp_key = up.get("s3_preview_webp_key")
+        item.s3_thumb_webp_key = up.get("s3_thumb_webp_key")
         item.wm_variant = up.get("wm_variant") or wm_variant
         item.has_logo = bool(up.get("has_logo"))
         item.logo_score = float(up.get("logo_score") or 0)
@@ -4596,7 +4613,8 @@ def upload_gallery_media(gallery_id):
         item.perceptual_hash = perceptual_hash
         if _save_fields(
                 "media", item, "status", "size_bytes", "s3_key",
-                "s3_preview_key", "s3_full_key", "s3_thumb_key",
+                "s3_preview_key", "s3_full_key", "s3_thumb_key", "s3_preview_webp_key",
+                    "s3_thumb_webp_key",
                 "wm_variant", "poster_status", "width", "height",
                 "has_logo", "logo_score", "logo_position",
                  "logo_needs_review", "wm_printed", "wm_state_version",
@@ -4846,7 +4864,8 @@ def _reprocess_one_sync(item, gallery):
             item.s3_thumb_key = gallery_s3.thumb_key_for_preview(
                 item.s3_preview_key)
         _save_fields("media", item, "s3_preview_key", "s3_full_key",
-                     "s3_thumb_key")
+                     "s3_thumb_key", "s3_preview_webp_key",
+                     "s3_thumb_webp_key")
     try:
         variant = _generate_derivatives(item)
     except GalleryStorageError as exc:
@@ -4873,7 +4892,8 @@ def _reprocess_one_sync(item, gallery):
                  "wm_printed", "wm_state_version", "derivative_version",
                  "s3_preview_key", "s3_full_key",
                  "width", "height", "processing_attempts",
-                 "s3_thumb_key")
+                 "s3_thumb_key", "s3_preview_webp_key",
+                     "s3_thumb_webp_key")
     return True, None
 
 
@@ -5013,7 +5033,8 @@ def _queue_reprocess(items, gallery):
                     item.s3_preview_key)
             try:
                 _save_fields("media", item, "s3_preview_key",
-                             "s3_full_key", "s3_thumb_key")
+                             "s3_full_key", "s3_thumb_key", "s3_preview_webp_key",
+                     "s3_thumb_webp_key")
             except Exception as exc:
                 # Throttled store: this photo fails retryably, the
                 # rest of the batch still queues (never a whole-
@@ -5468,7 +5489,8 @@ def set_media_watermark(media_id):
                  "logo_needs_review", "wm_printed", "wm_state_version",
                  "derivative_version", "s3_preview_key", "s3_full_key",
                  "width", "height",
-                 "s3_thumb_key")
+                 "s3_thumb_key", "s3_preview_webp_key",
+                     "s3_thumb_webp_key")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
 
@@ -5532,7 +5554,8 @@ def set_media_edit(media_id):
                  "logo_needs_review", "wm_printed", "wm_state_version",
                  "derivative_version", "s3_preview_key", "s3_full_key",
                  "width", "height",
-                 "s3_thumb_key")
+                 "s3_thumb_key", "s3_preview_webp_key",
+                     "s3_thumb_webp_key")
     return jsonify({"media": gallery_media_payload(item, admin=True)})
 
 
@@ -5572,7 +5595,8 @@ def set_gallery_watermark(gallery_id):
                  "logo_needs_review", "wm_printed", "wm_state_version",
                  "derivative_version", "s3_preview_key", "s3_full_key",
                  "width", "height",
-                     "s3_thumb_key")
+                     "s3_thumb_key", "s3_preview_webp_key",
+                     "s3_thumb_webp_key")
         updated += 1
     payload = {
         # One page only; frontend refreshes (paginated) for the rest.
@@ -5598,7 +5622,9 @@ def _delete_gallery_media_files(item) -> bool:
     return gallery_s3.delete_media(
         [item.s3_key, item.s3_preview_key, item.s3_full_key,
          getattr(item, "s3_thumb_key", None)
-         or gallery_s3.thumb_key_for_preview(item.s3_preview_key)])
+         or gallery_s3.thumb_key_for_preview(item.s3_preview_key),
+         getattr(item, "s3_preview_webp_key", None),
+         getattr(item, "s3_thumb_webp_key", None)])
 
 
 # ------------------------------------------------- SnapFind Events
@@ -5717,8 +5743,15 @@ def event_payload(event, media=None) -> dict:
 def event_media_payload(item, similarity=None) -> dict:
     """Presigned preview/full only — clean originals are never exposed."""
     preview_url = full_url = download_url = ""
+    thumb_url = thumb_webp_url = display_webp_url = ""
     if item.status == "ready" and not _is_quarantined(item):
         preview_url = gallery_s3.presigned_url(item.s3_preview_key) or ""
+        thumb_url = gallery_s3.presigned_url(
+            getattr(item, "s3_thumb_key", None)) or preview_url
+        display_webp_url = gallery_s3.presigned_url(
+            getattr(item, "s3_preview_webp_key", None)) or ""
+        thumb_webp_url = gallery_s3.presigned_url(
+            getattr(item, "s3_thumb_webp_key", None)) or ""
         full_url = gallery_s3.presigned_url(item.s3_full_key) or preview_url
         download_name = os.path.splitext(item.filename or "photo")[0] + ".jpg"
         download_url = gallery_s3.presigned_url(
@@ -5734,6 +5767,9 @@ def event_media_payload(item, similarity=None) -> dict:
         "face_count": item.face_count or 0,
         "preview_url": preview_url,
         "display_url": preview_url,
+        "thumb_url": thumb_url,
+        "thumb_webp_url": thumb_webp_url,
+        "display_webp_url": display_webp_url,
         "full_url": full_url,
         "url": full_url,
         "download_url": download_url,
@@ -6165,6 +6201,11 @@ def presign_event_media(event_id):
         item.s3_key = keys["s3_key"]
         item.s3_preview_key = keys["s3_preview_key"]
         item.s3_full_key = keys["s3_full_key"]
+        item.s3_thumb_key = keys.get("s3_thumb_key")
+        item.s3_preview_webp_key = keys.get("s3_preview_webp_key")
+        item.s3_thumb_webp_key = keys.get("s3_thumb_webp_key")
+        item.s3_preview_webp_key = keys.get("s3_preview_webp_key")
+        item.s3_thumb_webp_key = keys.get("s3_thumb_webp_key")
         upload = _upload_payload(
             item, filename, content_type, client_index)
         if not upload:
@@ -6451,7 +6492,10 @@ def delete_event_media(media_id):
                         "be deleted yet; please retry."}), 502
     if gallery_s3.configured() and not gallery_s3.delete_media(
             [claimed.s3_key, claimed.s3_preview_key,
-             claimed.s3_full_key]):
+             claimed.s3_full_key,
+             getattr(claimed, "s3_thumb_key", None),
+             getattr(claimed, "s3_preview_webp_key", None),
+             getattr(claimed, "s3_thumb_webp_key", None)]):
         _restore_tombstoned_media("event_media", claimed, original)
         return jsonify({"ok": False, "error": "The file could not "
                         "be deleted from storage yet; please retry."}), 502

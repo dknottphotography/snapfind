@@ -425,6 +425,10 @@ class GalleryMedia:
     # 400px grid thumb (gallery_s3.make_thumb_derivative); None on
     # legacy photos / videos — payload falls back to the preview.
     s3_thumb_key: str = None
+    # Optional WebP display copies (JPEG preview/thumb remain the
+    # compatibility fallback). None on legacy rows / encode failure.
+    s3_preview_webp_key: str = None
+    s3_thumb_webp_key: str = None
     # processing (presigned, not confirmed) -> uploaded (original in S3,
     # derivatives pending) -> ready (derivatives done / video playable)
     status: str = "ready"
@@ -557,6 +561,9 @@ class EventMedia:
     s3_key: str = None
     s3_preview_key: str = None
     s3_full_key: str = None
+    s3_thumb_key: str = None
+    s3_preview_webp_key: str = None
+    s3_thumb_webp_key: str = None
     # processing (presigned) -> uploaded (original in S3) -> ready
     # (watermarked derivatives done; see index_status for faces)
     status: str = "processing"

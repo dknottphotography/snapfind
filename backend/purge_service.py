@@ -50,7 +50,9 @@ def _media_keys(items):
         keys.extend([getattr(item, "s3_key", None),
                      getattr(item, "s3_preview_key", None),
                      getattr(item, "s3_full_key", None),
-                     getattr(item, "s3_thumb_key", None)])
+                     getattr(item, "s3_thumb_key", None),
+                     getattr(item, "s3_preview_webp_key", None),
+                     getattr(item, "s3_thumb_webp_key", None)])
     return [k for k in keys if k]
 
 

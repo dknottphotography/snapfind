@@ -28,6 +28,7 @@ import {
 } from "../lib/api";
 import ShareSheet from "../components/ShareSheet";
 import BrandingLogo from "../components/BrandingLogo";
+import ResponsivePhoto from "../components/ResponsivePhoto";
 
 // Guest event flow: QR landing -> selfie -> only-my-photos.
 // Strict gating: no photo URLs are shown before a successful selfie
@@ -922,11 +923,16 @@ export default function EventPage() {
                             className="group relative block overflow-hidden rounded-[16px] text-left ring-1 ring-hairline transition hover:ring-wine"
                             aria-label={`Open photo ${i + 1} of ${photos.length}`}
                           >
-                            <img
-                              src={resolveUrl(photo.thumb_url || photo.display_url || photo.url)}
+                            <ResponsivePhoto
+                              item={{ ...photo,
+                                thumb_url: resolveUrl(photo.thumb_url),
+                                display_url: resolveUrl(photo.display_url),
+                                thumb_webp_url: resolveUrl(photo.thumb_webp_url),
+                                display_webp_url: resolveUrl(photo.display_webp_url),
+                                url: resolveUrl(photo.url) }}
                               alt={photo.alt || photo.filename || "Your matched event photo"}
                               className="aspect-[4/3] w-full object-cover object-[center_20%] transition duration-500 group-hover:scale-[1.03]"
-                              loading="lazy" decoding="async"
+                              priority={i < 8}
                             />
                             <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-sage px-2.5 py-1 text-[11px] font-bold text-ink">
                               <span className="text-success">

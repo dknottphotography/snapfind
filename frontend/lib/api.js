@@ -1744,6 +1744,9 @@ function normalizeAdminEventMedia(raw) {
   return {
     id: raw.id || raw.media_id,
     thumb_url: raw.thumb_url || "",
+    thumb_webp_url: raw.thumb_webp_url || "",
+    display_url: raw.display_url || raw.preview_url || "",
+    display_webp_url: raw.display_webp_url || "",
     url,
     full_url: raw.full_url || raw.url || url,
     filename: raw.filename || "photo.jpg",

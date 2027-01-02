@@ -7,7 +7,7 @@ export function preloadViewerNeighbours(items, index) {
     if (i === index) return;
     const it = items[i];
     if (!it || it.media_type === "video") return;
-    const src = it.display_url || it.thumb_url || it.clean_url;
+    const src = it.display_webp_url || it.display_url || it.thumb_webp_url || it.thumb_url || it.clean_url;
     if (!src) return;
     const img = new window.Image(); img.decoding = "async"; img.src = src;
   });
@@ -15,8 +15,11 @@ export function preloadViewerNeighbours(items, index) {
 
 export default function ViewerImage({ item, zoom = false, onDoubleClick, onError, fallbackSrc = "" }) {
   const candidates = useMemo(() => [...new Set([
-    fallbackSrc, item?.display_url, item?.thumb_url, item?.clean_url, item?.url,
-  ].filter(Boolean))], [fallbackSrc, item?.display_url, item?.thumb_url, item?.clean_url, item?.url]);
+    fallbackSrc, item?.display_webp_url, item?.display_url,
+    item?.thumb_webp_url, item?.thumb_url, item?.clean_url, item?.url,
+  ].filter(Boolean))], [fallbackSrc, item?.display_webp_url,
+    item?.display_url, item?.thumb_webp_url, item?.thumb_url,
+    item?.clean_url, item?.url]);
   const full = item?.url && candidates[0] !== item.url ? item.url : "";
   const [previewIndex, setPreviewIndex] = useState(0);
   const [previewReady, setPreviewReady] = useState(false);

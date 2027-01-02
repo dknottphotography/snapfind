@@ -6,6 +6,7 @@ import Dropdown from "./Dropdown";
 import ConfirmDialog from "./ConfirmDialog";
 import UploadWatermarkPanel from "./UploadWatermarkPanel";
 import DuplicateReportDialog from "./DuplicateWarningDialog";
+import ResponsivePhoto from "./ResponsivePhoto";
 import { IconCopy, IconDownload, IconLock, IconRefresh, IconShare } from "./icons";
 import {
   createEvent,
@@ -1624,8 +1625,16 @@ export default function AdminEvents({ demoMode = false }) {
                       <figure key={item.id} className="min-w-0 overflow-hidden rounded-[14px] border border-hairline bg-white">
                         <div className="relative aspect-square w-full bg-[var(--admin-soft)]">
                           {item.thumb_url || item.url ? (
-                            <img src={resolveUrl(item.thumb_url || item.url)} alt={item.filename}
-                              className="absolute inset-0 h-full w-full object-contain" loading="lazy" decoding="async" />
+                            <ResponsivePhoto
+                              item={{ ...item,
+                                thumb_url: resolveUrl(item.thumb_url),
+                                display_url: resolveUrl(item.display_url),
+                                thumb_webp_url: resolveUrl(item.thumb_webp_url),
+                                display_webp_url: resolveUrl(item.display_webp_url),
+                                url: resolveUrl(item.url) }}
+                              alt={item.filename}
+                              pictureClassName="absolute inset-0 block"
+                              className="h-full w-full object-contain" />
                           ) : (
                             <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs font-semibold text-warmgrey">
                               {item.status === "failed"
