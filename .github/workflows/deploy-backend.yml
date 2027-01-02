@@ -58,9 +58,9 @@ jobs:
       - name: Install dev requirements
         run: pip install -r backend/requirements-dev.txt
 
-      - name: Run backend tests
+      - name: Run backend tests (full discovery, H-05)
         working-directory: backend
-        run: python -m unittest test_moments_lambda -v
+        run: python -m unittest discover -s . -p "test_*.py" -v
 
   deploy:
     name: Deploy to AWS (Sydney)
@@ -77,11 +77,10 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
           missing=0
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY ADMIN_EMAIL ADMIN_PASSWORD JWT_SECRET; do
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY ADMIN_EMAIL JWT_SECRET; do
             if [ -z "${!name}" ]; then
               echo "::error::$name is not set (repo Settings -> Secrets and variables -> Actions)"
               missing=1
@@ -96,6 +95,9 @@ jobs:
       - uses: aws-actions/setup-sam@v2
         with:
           use-installer: true
+
+      - name: Install boto3 (pinned)
+        run: pip install --quiet boto3==1.45.8 botocore==1.45.8
 
       - name: Configure AWS credentials (IAM user key)
         uses: aws-actions/configure-aws-credentials@v4
@@ -115,7 +117,6 @@ jobs:
       - name: Generate samconfig.toml from env (secrets never echoed)
         env:
           ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
           python3 - <<'PY'
@@ -143,20 +144,20 @@ jobs:
       - name: SAM deploy
         env:
           ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          ENABLE_OPS_RESOURCES: ${{ vars.ENABLE_OPS_RESOURCES }}
+          ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
         run: |
           sam deploy --parameter-overrides \
             "AdminEmail=$ADMIN_EMAIL" \
             "AdminName=Admin" \
-            "AdminPassword=$ADMIN_PASSWORD" \
+            "AdminPassword=" \
             "JwtSecret=$JWT_SECRET" \
-            "FrontendUrl=https://dknottai.dknottphotography.in" \
+            "FrontendUrl=https://dknott.dknottphotography.in" \
             "BucketName=$BUCKET_NAME" \
-            "GalleryTokenTtlHours=24"
-
-      - name: Install boto3 for post-deploy steps
-        run: pip install --quiet boto3
+            "GalleryTokenTtlHours=6" \
+            "EnableOpsResources=${ENABLE_OPS_RESOURCES:-false}" \
+            "AlertEmail=${ALERT_EMAIL:-}"
 
       - name: Stack outputs
         id: outputs
@@ -207,9 +208,7 @@ jobs:
           s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
           desired = {
               "AllowedOrigins": [
-                  "https://dknottai.dknottphotography.in",
-                  "https://moments.dknottphotography.in",
-                  "http://localhost:3000",
+                  "https://dknott.dknottphotography.in",
               ],
               "AllowedMethods": ["PUT", "GET", "HEAD"],
               "AllowedHeaders": ["*"],
@@ -225,14 +224,22 @@ jobs:
           if desired in existing:
               print("Bucket CORS already correct; nothing to do.")
           else:
-              # Preserve any extra origins/methods/headers already
+              # Preserve any extra origins/methods already
               # configured by merging them into our rule.
+              legacy_origins = {
+                  "https://dknottai.dknottphotography.in",
+                  "https://moments.dknottphotography.in",
+                  "http://localhost:3000",
+              }
               merged = dict(desired)
               for rule in existing:
                   for field in ("AllowedOrigins", "AllowedMethods",
-                                "AllowedHeaders", "ExposeHeaders"):
+                                "ExposeHeaders"):
                       for value in rule.get(field, []):
-                          if value not in merged[field]:
+                          if value not in merged[field] and not (
+                              field == "AllowedOrigins"
+                              and value in legacy_origins
+                          ):
                               merged[field].append(value)
                   merged["MaxAgeSeconds"] = max(
                       merged["MaxAgeSeconds"], rule.get("MaxAgeSeconds", 0)
@@ -257,31 +264,52 @@ jobs:
 
           bucket = os.environ["BUCKET_NAME"]
           s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
-          ours = {
-              "Id": "moments-derivatives",
-              "LambdaFunctionArn": os.environ["DERIVATIVE_ARN"],
-              "Events": ["s3:ObjectCreated:*"],
-              "Filter": {
-                  "Key": {
-                      "FilterRules": [{"Name": "prefix", "Value": "originals/"}]
-                  }
+          ours = [
+              {
+                  "Id": "moments-derivatives",
+                  "LambdaFunctionArn": os.environ["DERIVATIVE_ARN"],
+                  "Events": ["s3:ObjectCreated:*"],
+                  "Filter": {
+                      "Key": {
+                          "FilterRules": [
+                              {"Name": "prefix", "Value": "originals/"}
+                          ]
+                      }
+                  },
               },
-          }
+              {
+                  "Id": "snapfind-events-derivatives",
+                  "LambdaFunctionArn": os.environ["DERIVATIVE_ARN"],
+                  "Events": ["s3:ObjectCreated:*"],
+                  "Filter": {
+                      "Key": {
+                          "FilterRules": [
+                              {"Name": "prefix",
+                               "Value": "snapfind/events/"}
+                          ]
+                      }
+                  },
+              },
+          ]
           current = s3.get_bucket_notification_configuration(Bucket=bucket)
           current.pop("ResponseMetadata", None)
           lambda_configs = [
               c for c in current.get("LambdaFunctionConfigurations", [])
-              if c.get("Id") != "moments-derivatives"
+              if c.get("Id") not in {
+                  "moments-derivatives",
+                  "snapfind-events-derivatives",
+              }
           ]
           if lambda_configs or current.get("TopicConfigurations") \
                   or current.get("QueueConfigurations") \
                   or current.get("EventBridgeConfiguration"):
               print("Existing unrelated notification config found; preserving it.")
-          current["LambdaFunctionConfigurations"] = lambda_configs + [ours]
+          current["LambdaFunctionConfigurations"] = lambda_configs + ours
           s3.put_bucket_notification_configuration(
               Bucket=bucket, NotificationConfiguration=current
           )
-          print("Bucket notification set: originals/ -> derivative Lambda.")
+          print("Bucket notifications set: originals/ and "
+                "snapfind/events/ -> derivative Lambda.")
           PY
 
       - name: Bucket lifecycle (merge, idempotent)
