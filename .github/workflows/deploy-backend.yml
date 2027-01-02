@@ -184,12 +184,12 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"api_url={api_url}\n")
               fh.write(f"derivative_arn={derivative_arn}\n")
-            fh.write(f"queue_arn={queue_arn}\n")
+              fh.write(f"queue_arn={queue_arn}\n")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
               fh.write("## Moments backend deployed\n\n")
               fh.write(f"- **ApiUrl:** {api_url}\n")
               fh.write(f"- **DerivativeFunctionArn:** `{derivative_arn}`\n")
-            fh.write(f"- **DerivativeQueueArn:** `{queue_arn}`\n")
+              fh.write(f"- **DerivativeQueueArn:** `{queue_arn}`\n")
               fh.write(f"- **Bucket:** `{os.environ['BUCKET_NAME']}`\n")
           print(f"ApiUrl: {api_url}")
           PY
